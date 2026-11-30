@@ -167,29 +167,33 @@ export function DataTable<T extends Record<string, any>>({
     <div className="space-y-4">
       {/* Search and Filters Bar */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-        <div className="flex flex-1 items-center gap-2 max-w-md">
+        <div className="flex flex-1 items-center gap-2 flex-wrap sm:flex-nowrap">
           {search ? (
-            <div className="relative w-full">
+            <div className="relative w-64 sm:w-80 shrink-0">
               <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
               <Input
                 placeholder={search.placeholder || searchPlaceholder}
                 value={search.value}
                 onChange={(e) => search.onChange(e.target.value)}
-                className="pl-9 h-9 text-sm"
+                className="pl-9 h-9 text-xs"
               />
             </div>
           ) : onSearch ? (
-            <div className="relative w-full">
+            <div className="relative w-64 sm:w-80 shrink-0">
               <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
               <Input
                 placeholder={searchPlaceholder}
                 value={internalSearch}
                 onChange={(e) => setInternalSearch(e.target.value)}
-                className="pl-9 h-9 text-sm"
+                className="pl-9 h-9 text-xs"
               />
             </div>
           ) : null}
-          {filterSlot}
+          {filterSlot && (
+            <div className="flex items-center gap-2 shrink-0">
+              {filterSlot}
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-2">

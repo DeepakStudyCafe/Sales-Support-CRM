@@ -26,11 +26,13 @@ import {
   ListTodo,
   CalendarDays,
   CheckCheck,
+  SlidersHorizontal,
 } from 'lucide-react';
 import api from '@/services/api';
 import { toast } from 'sonner';
 import Link from 'next/link';
 import { useAuth } from '@/contexts/AuthContext';
+import { QuickManageModal } from '@/components/shared/QuickManageModal';
 
 export default function FollowUpsPage() {
   const { user: currentUser } = useAuth();
@@ -48,6 +50,7 @@ export default function FollowUpsPage() {
   const [isAllFilteredSelected, setIsAllFilteredSelected] = useState(false);
 
   // Modals
+  const [quickManageTask, setQuickManageTask] = useState<any | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isBulkAssignOpen, setIsBulkAssignOpen] = useState(false);
@@ -255,7 +258,17 @@ export default function FollowUpsPage() {
       key: 'actions',
       header: 'Actions',
       cell: (row) => (
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setQuickManageTask(row)}
+            className="h-7 gap-1 text-[11px] text-indigo-600 border-indigo-200 hover:bg-indigo-50 dark:hover:bg-indigo-950/20"
+            title="Quick Manage, Remarks & Status"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" /> Manage
+          </Button>
+
           {row.status !== 'Completed' && (
             <Button
               size="sm"
@@ -550,6 +563,19 @@ export default function FollowUpsPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      {/* Quick Manage, Remarks & Status Modal */}
+      {quickManageTask && (
+        <QuickManageModal
+          isOpen={!!quickManageTask}
+          onClose={() => setQuickManageTask(null)}
+          entityType="task"
+          entity={quickManageTask}
+          onSuccess={() => {
+            fetchTasks();
+          }}
+        />
+      )}
     </div>
   );
 }

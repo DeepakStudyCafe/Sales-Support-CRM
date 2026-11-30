@@ -45,6 +45,7 @@ import {
   Search,
   AlertCircle,
   Info,
+  SlidersHorizontal,
 } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams, useRouter } from 'next/navigation';
@@ -56,6 +57,7 @@ import { LeadPipelineTab } from '@/components/leads/LeadPipelineTab';
 import { LeadAssignmentTab } from '@/components/leads/LeadAssignmentTab';
 import { LeadSourcesTab } from '@/components/leads/LeadSourcesTab';
 import { LostLeadsTab } from '@/components/leads/LostLeadsTab';
+import { QuickManageModal } from '@/components/shared/QuickManageModal';
 
 export default function LeadsPage() {
   const router = useRouter();
@@ -134,6 +136,9 @@ export default function LeadsPage() {
   // Convert modal
   const [convertingLead, setConvertingLead] = useState<Lead | null>(null);
   const [isConverting, setIsConverting] = useState(false);
+
+  // Quick Manage Modal
+  const [quickManageLead, setQuickManageLead] = useState<Lead | null>(null);
 
   // Fetch Users for Bulk Assignment
   useEffect(() => {
@@ -541,6 +546,16 @@ export default function LeadsPage() {
           <Button
             size="icon"
             variant="ghost"
+            className="h-8 w-8 text-indigo-600 hover:bg-indigo-50 hover:text-indigo-700"
+            onClick={() => setQuickManageLead(lead)}
+            title="Quick Manage, Remarks & Status"
+          >
+            <SlidersHorizontal className="h-4 w-4" />
+          </Button>
+
+          <Button
+            size="icon"
+            variant="ghost"
             className="h-8 w-8 text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700"
             onClick={() => setCallingLead(lead)}
             title="Click-to-Call Customer"
@@ -637,59 +652,7 @@ export default function LeadsPage() {
           </span>
         </button>
 
-        {/* Tab 2: Add Lead */}
-        <button
-          onClick={() => handleTabChange('add')}
-          className={`flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg transition-all ${
-            activeTab === 'add'
-              ? 'bg-primary text-primary-foreground shadow-sm'
-              : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
-          }`}
-        >
-          <Plus className="h-3.5 w-3.5" />
-          Add Lead
-        </button>
-
-        {/* Tab 3: Lead Pipeline */}
-        <button
-          onClick={() => handleTabChange('pipeline')}
-          className={`flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg transition-all ${
-            activeTab === 'pipeline'
-              ? 'bg-primary text-primary-foreground shadow-sm'
-              : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
-          }`}
-        >
-          <Kanban className="h-3.5 w-3.5" />
-          Lead Pipeline
-        </button>
-
-        {/* Tab 4: Lead Assignment */}
-        <button
-          onClick={() => handleTabChange('assignment')}
-          className={`flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg transition-all ${
-            activeTab === 'assignment'
-              ? 'bg-primary text-primary-foreground shadow-sm'
-              : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
-          }`}
-        >
-          <UserPlus className="h-3.5 w-3.5" />
-          Lead Assignment
-        </button>
-
-        {/* Tab 5: Lead Sources */}
-        <button
-          onClick={() => handleTabChange('sources')}
-          className={`flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg transition-all ${
-            activeTab === 'sources'
-              ? 'bg-primary text-primary-foreground shadow-sm'
-              : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
-          }`}
-        >
-          <Compass className="h-3.5 w-3.5" />
-          Lead Sources
-        </button>
-
-        {/* Tab 6: Lead Batches & Campaigns */}
+        {/* Tab 2: Lead Batches */}
         <button
           onClick={() => handleTabChange('batches')}
           className={`flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg transition-all ${
@@ -705,7 +668,46 @@ export default function LeadsPage() {
           </span>
         </button>
 
-        {/* Tab 7: Lost Leads */}
+        {/* Tab 3: Lead Assignment */}
+        <button
+          onClick={() => handleTabChange('assignment')}
+          className={`flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg transition-all ${
+            activeTab === 'assignment'
+              ? 'bg-primary text-primary-foreground shadow-sm'
+              : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
+          }`}
+        >
+          <UserPlus className="h-3.5 w-3.5" />
+          Lead Assignment
+        </button>
+
+        {/* Tab 4: Lead Sources */}
+        <button
+          onClick={() => handleTabChange('sources')}
+          className={`flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg transition-all ${
+            activeTab === 'sources'
+              ? 'bg-primary text-primary-foreground shadow-sm'
+              : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
+          }`}
+        >
+          <Compass className="h-3.5 w-3.5" />
+          Lead Sources
+        </button>
+
+        {/* Tab 5: Lead Pipeline */}
+        <button
+          onClick={() => handleTabChange('pipeline')}
+          className={`flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg transition-all ${
+            activeTab === 'pipeline'
+              ? 'bg-primary text-primary-foreground shadow-sm'
+              : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
+          }`}
+        >
+          <Kanban className="h-3.5 w-3.5" />
+          Lead Pipeline
+        </button>
+
+        {/* Tab 6: Lost Leads */}
         <button
           onClick={() => handleTabChange('lost')}
           className={`flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg transition-all ${
@@ -1643,6 +1645,19 @@ export default function LeadsPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      {/* Quick Manage, Remarks & Status Modal */}
+      {quickManageLead && (
+        <QuickManageModal
+          isOpen={!!quickManageLead}
+          onClose={() => setQuickManageLead(null)}
+          entityType="lead"
+          entity={quickManageLead}
+          onSuccess={() => {
+            fetchLeads();
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -27,6 +27,8 @@ import {
   Archive,
   AlertCircle,
   Users,
+  Eye,
+  SlidersHorizontal,
 } from 'lucide-react';
 import api from '@/services/api';
 import Link from 'next/link';
@@ -37,6 +39,7 @@ import { LoadingSpinner } from '@/components/shared/LoadingSpinner';
 import { CreateTicketTab } from '@/components/tickets/CreateTicketTab';
 import { TicketCategoriesTab } from '@/components/tickets/TicketCategoriesTab';
 import { SLAManagementTab } from '@/components/tickets/SLAManagementTab';
+import { QuickManageModal } from '@/components/shared/QuickManageModal';
 
 type TicketTab = 'all' | 'my' | 'assigned' | 'escalations' | 'resolved' | 'create' | 'categories' | 'sla';
 
@@ -64,6 +67,7 @@ function TicketsPageContent() {
   const [isAllFilteredSelected, setIsAllFilteredSelected] = useState(false);
 
   // Modals
+  const [quickManageTicket, setQuickManageTicket] = useState<any | null>(null);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isBulkAssignOpen, setIsBulkAssignOpen] = useState(false);
   const [isBulkStatusOpen, setIsBulkStatusOpen] = useState(false);
@@ -293,6 +297,34 @@ function TicketsPageContent() {
         <span className="text-xs text-muted-foreground">{formatDate(t.created_at)}</span>
       ),
     },
+    {
+      key: 'actions',
+      header: 'Actions',
+      render: (t) => (
+        <div className="flex items-center gap-1">
+          <Button
+            size="icon"
+            variant="ghost"
+            className="h-8 w-8 text-indigo-600 hover:bg-indigo-50 hover:text-indigo-700"
+            onClick={() => setQuickManageTicket(t)}
+            title="Quick Manage, Remarks & Status"
+          >
+            <SlidersHorizontal className="h-4 w-4" />
+          </Button>
+
+          <Link href={`/tickets/${t.id}`}>
+            <Button
+              size="icon"
+              variant="ghost"
+              className="h-8 w-8 text-muted-foreground hover:text-foreground"
+              title="View Ticket Details"
+            >
+              <Eye className="h-4 w-4" />
+            </Button>
+          </Link>
+        </div>
+      ),
+    },
   ];
 
   return (
@@ -396,18 +428,6 @@ function TicketsPageContent() {
         </button>
 
         <button
-          onClick={() => handleTabChange('create')}
-          className={`flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg transition-all whitespace-nowrap ${
-            activeTab === 'create'
-              ? 'bg-primary text-primary-foreground shadow-sm'
-              : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
-          }`}
-        >
-          <Plus className="h-3.5 w-3.5" />
-          Create Ticket
-        </button>
-
-        <button
           onClick={() => handleTabChange('categories')}
           className={`flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg transition-all whitespace-nowrap ${
             activeTab === 'categories'
@@ -479,7 +499,7 @@ function TicketsPageContent() {
               },
             ]}
             filterSlot={
-              <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex items-center gap-2 flex-nowrap shrink-0">
                 {activeTab === 'assigned' && (
                   <Select
                     value={agentFilter}
@@ -632,6 +652,19 @@ function TicketsPageContent() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Quick Manage, Remarks & Status Modal */}
+      {quickManageTicket && (
+        <QuickManageModal
+          isOpen={!!quickManageTicket}
+          onClose={() => setQuickManageTicket(null)}
+          entityType="ticket"
+          entity={quickManageTicket}
+          onSuccess={() => {
+            fetchTickets();
+          }}
+        />
+      )}
     </div>
   );
 }
