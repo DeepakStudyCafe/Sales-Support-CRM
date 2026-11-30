@@ -4,6 +4,104 @@ import { sendSuccess, sendError } from '../utils/response';
 
 const router = Router();
 
+// GET /api/v1/contact-360/directory - Paginated directory of all leads and customers for 360 exploration
+router.get('/directory', async (req: Request, res: Response) => {
+  if (!req.user) {
+    sendError(res, 'Not authenticated', 401);
+    return;
+  }
+
+  const pool = getPool();
+  const search = (req.query.search as string || '').trim();
+  const contactType = (req.query.type as string || 'all').trim(); // 'all' | 'Lead' | 'Customer'
+  const page = Math.max(1, parseInt(req.query.page as string || '1', 10));
+  const limit = Math.min(50, Math.max(5, parseInt(req.query.limit as string || '15', 10)));
+  const offset = (page - 1) * limit;
+
+  try {
+    const searchPattern = search ? `%${search}%` : null;
+
+    let leadFilter = 'l.deleted_at IS NULL';
+    let custFilter = 'c.deleted_at IS NULL';
+
+    if (searchPattern) {
+      leadFilter += ` AND (l.first_name LIKE @search OR l.last_name LIKE @search OR l.phone LIKE @search OR l.company LIKE @search OR l.email LIKE @search)`;
+      custFilter += ` AND (c.first_name LIKE @search OR c.last_name LIKE @search OR c.phone LIKE @search OR c.company LIKE @search OR c.email LIKE @search)`;
+    }
+
+    let unionQuery = '';
+    if (contactType === 'Lead') {
+      unionQuery = `
+        SELECT
+          l.id, l.first_name, l.last_name, l.phone, l.company, l.email, l.city, l.state, l.status, l.priority,
+          l.created_at, 'Lead' as contact_type,
+          CONCAT(u.first_name, ' ', u.last_name) as assigned_to_name
+        FROM leads l
+        LEFT JOIN users u ON l.assigned_to = u.id
+        WHERE ${leadFilter}
+      `;
+    } else if (contactType === 'Customer') {
+      unionQuery = `
+        SELECT
+          c.id, c.first_name, c.last_name, c.phone, c.company, c.email, c.city, c.state,
+          'Active' as status, 'High' as priority,
+          c.created_at, 'Customer' as contact_type,
+          CONCAT(u.first_name, ' ', u.last_name) as assigned_to_name
+        FROM customers c
+        LEFT JOIN users u ON c.assigned_to = u.id
+        WHERE ${custFilter}
+      `;
+    } else {
+      unionQuery = `
+        SELECT
+          l.id, l.first_name, l.last_name, l.phone, l.company, l.email, l.city, l.state, l.status, l.priority,
+          l.created_at, 'Lead' as contact_type,
+          CONCAT(u.first_name, ' ', u.last_name) as assigned_to_name
+        FROM leads l
+        LEFT JOIN users u ON l.assigned_to = u.id
+        WHERE ${leadFilter}
+        UNION ALL
+        SELECT
+          c.id, c.first_name, c.last_name, c.phone, c.company, c.email, c.city, c.state,
+          'Active' as status, 'High' as priority,
+          c.created_at, 'Customer' as contact_type,
+          CONCAT(u.first_name, ' ', u.last_name) as assigned_to_name
+        FROM customers c
+        LEFT JOIN users u ON c.assigned_to = u.id
+        WHERE ${custFilter}
+      `;
+    }
+
+    const countReq = pool.request();
+    if (searchPattern) countReq.input('search', sql.NVarChar, searchPattern);
+    const countRes = await countReq.query(`SELECT COUNT(*) as total FROM (${unionQuery}) as t`);
+    const total = countRes.recordset[0]?.total || 0;
+
+    const dataReq = pool.request();
+    if (searchPattern) dataReq.input('search', sql.NVarChar, searchPattern);
+    dataReq.input('offset', sql.Int, offset);
+    dataReq.input('limit', sql.Int, limit);
+
+    const dataRes = await dataReq.query(`
+      SELECT * FROM (${unionQuery}) as t
+      ORDER BY created_at DESC
+      OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY
+    `);
+
+    sendSuccess(res, {
+      contacts: dataRes.recordset,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit) || 1,
+      },
+    });
+  } catch (err: any) {
+    sendError(res, err.message, 500);
+  }
+});
+
 // GET /api/v1/contact-360 - Fetch comprehensive 360-degree profile for any lead, customer, or caller
 router.get('/', async (req: Request, res: Response) => {
   if (!req.user) {
@@ -239,7 +337,7 @@ router.get('/', async (req: Request, res: Response) => {
       }
     }
 
-    // 4. Fetch Full Call History (Pahle kise bat hui, kab kab kis agent se bat hui)
+    // 4. Fetch Full Call History
     const cleanDigits = (contactPhone || '').replace(/\D/g, '');
     const phoneLast10 = cleanDigits.length >= 10 ? cleanDigits.slice(-10) : cleanDigits;
 
@@ -356,7 +454,7 @@ router.get('/', async (req: Request, res: Response) => {
       followUps = followResult.recordset;
     }
 
-    // 7. Fetch Activity History / Audit trail if lead
+    // 7. Fetch Activity History / Audit trail if lead (using performed_by column)
     let activities: any[] = [];
     if (leadId) {
       const actResult = await pool.request()
@@ -366,7 +464,7 @@ router.get('/', async (req: Request, res: Response) => {
             a.*,
             CONCAT(u.first_name, ' ', u.last_name) as performed_by_name
           FROM lead_activities a
-          LEFT JOIN users u ON a.user_id = u.id
+          LEFT JOIN users u ON a.performed_by = u.id
           WHERE a.lead_id = @leadId
           ORDER BY a.created_at DESC
         `);

@@ -3,24 +3,31 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { PageHeader } from '@/components/layout/PageHeader';
-import { DataTable, ColumnDef } from '@/components/tables/DataTable';
-import { StatusBadge } from '@/components/shared/StatusBadge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
+import { Card, CardContent } from '@/components/ui/card';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
-import { PaginationMeta } from '@/types/api';
-import { formatDate } from '@/lib/utils';
+import { LoadingSpinner } from '@/components/shared/LoadingSpinner';
 import {
-  PhoneCall,
   PhoneIncoming,
   PhoneOutgoing,
   PhoneMissed,
   Volume2,
-  RefreshCw,
-  Search,
   User,
+  Search,
+  RefreshCw,
   Copy,
+  Clock,
+  Calendar,
+  Headphones,
+  ArrowRight,
+  ChevronLeft,
+  ChevronRight,
+  PhoneCall,
+  CheckCircle2,
+  XCircle,
+  AlertTriangle,
 } from 'lucide-react';
 import api from '@/services/api';
 import { toast } from 'sonner';
@@ -31,50 +38,46 @@ export interface CallLogsHubProps {
 }
 
 export function CallLogsHub({ initialTab = 'inbound' }: CallLogsHubProps) {
-  const searchParams = useSearchParams();
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const tabFromQuery = searchParams.get('tab') as 'inbound' | 'outbound' | 'missed' | null;
 
-  // Tab state: 'inbound' | 'outbound' | 'missed'
-  const paramTab = searchParams.get('tab') as 'inbound' | 'outbound' | 'missed' | null;
   const [activeTab, setActiveTab] = useState<'inbound' | 'outbound' | 'missed'>(
-    paramTab || initialTab
+    tabFromQuery || initialTab
   );
 
   const [calls, setCalls] = useState<any[]>([]);
-  const [pagination, setPagination] = useState<PaginationMeta>({
-    page: 1,
-    limit: 10,
-    total: 0,
-    totalPages: 1,
-  });
   const [isLoading, setIsLoading] = useState(true);
   const [isSyncing, setIsSyncing] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Keep active tab in sync with URL
-  useEffect(() => {
-    if (paramTab && (paramTab === 'inbound' || paramTab === 'outbound' || paramTab === 'missed')) {
-      setActiveTab(paramTab);
-    }
-  }, [paramTab]);
+  const [pagination, setPagination] = useState({
+    page: 1,
+    limit: 15,
+    total: 0,
+    totalPages: 1,
+  });
 
+  // Sync tab change with URL query parameter
   const handleTabChange = (val: string) => {
     const newTab = val as 'inbound' | 'outbound' | 'missed';
     setActiveTab(newTab);
-    setSearchQuery('');
-    setPagination(p => ({ ...p, page: 1 }));
-    router.replace(`/calling/inbound?tab=${newTab}`, { scroll: false });
+    setPagination((prev) => ({ ...prev, page: 1 }));
+    router.replace(`/calling/inbound?tab=${newTab}`);
   };
 
-  // Fetch call logs based on active tab
+  // Fetch calls based on activeTab
   const fetchCalls = useCallback(async () => {
     setIsLoading(true);
     try {
       const params: any = {
         page: pagination.page,
         limit: pagination.limit,
-        search: searchQuery || undefined,
       };
+
+      if (searchQuery.trim()) {
+        params.search = searchQuery.trim();
+      }
 
       if (activeTab === 'inbound') {
         params.direction = 'inbound';
@@ -85,9 +88,11 @@ export function CallLogsHub({ initialTab = 'inbound' }: CallLogsHubProps) {
       }
 
       const res = await api.get('/calls/history', { params });
-      if (res.data.success && res.data.data) {
+      if (res.data?.success && res.data?.data) {
         setCalls(res.data.data);
-        if (res.data.pagination) setPagination(res.data.pagination);
+        if (res.data.pagination) {
+          setPagination(res.data.pagination);
+        }
       }
     } catch {
       toast.error(`Failed to load ${activeTab} call logs`);
@@ -110,7 +115,7 @@ export function CallLogsHub({ initialTab = 'inbound' }: CallLogsHubProps) {
         fetchCalls();
       }
     } catch (err: any) {
-      toast.error(err.response?.data?.message || 'Failed to sync logs from IVR Solutions');
+      toast.error(err?.response?.data?.message || 'Failed to sync logs from IVR Solutions');
     } finally {
       setIsSyncing(false);
     }
@@ -137,220 +142,82 @@ export function CallLogsHub({ initialTab = 'inbound' }: CallLogsHubProps) {
     if (call.lead_id || call.resolved_lead_id) {
       return `/contact-360?id=${call.lead_id || call.resolved_lead_id}`;
     }
-    // If no direct ID, open 360 profile by phone
-    const phone = activeTab === 'outbound' ? (call.customer_number || call.caller_number) : (call.caller_number || call.customer_number);
+    const phone =
+      activeTab === 'outbound'
+        ? call.customer_number || call.caller_number
+        : call.caller_number || call.customer_number;
     return `/contact-360?phone=${encodeURIComponent(phone || '')}`;
   };
 
-  // The 8 requested columns:
-  // 1. Name
-  // 2. Phone Number
-  // 3. Destination DID
-  // 4. Status
-  // 5. Duration
-  // 6. Call Audio Recordings
-  // 7. Received At (IST)
-  // 8. View User
-  const columns: ColumnDef<any>[] = [
-    // 1. Name
-    {
-      key: 'name',
-      header: 'Name',
-      render: (c) => {
-        const displayName = c.contact_name || c.customer_name || c.lead_name;
-        const isCustomer = !!(c.customer_id || c.customer_name);
-        const isLead = !!(c.lead_id || c.lead_name);
+  // Format IST Date & Time
+  const formatIST = (dateStr?: string) => {
+    if (!dateStr) return { date: '-', time: '-' };
+    const d = new Date(dateStr);
+    const dateFormatted = d.toLocaleDateString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+    const timeFormatted = d.toLocaleTimeString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+    return { date: dateFormatted, time: `${timeFormatted} IST` };
+  };
 
-        return (
-          <div className="flex flex-col gap-0.5">
-            <span className="font-semibold text-foreground text-sm">
-              {displayName || (
-                <span className="text-muted-foreground italic text-xs">Unknown / New Contact</span>
-              )}
-            </span>
-            <div className="flex items-center gap-1.5">
-              {isCustomer ? (
-                <Badge variant="outline" className="text-[10px] h-4 bg-emerald-500/10 text-emerald-600 border-emerald-500/20 px-1 py-0">
-                  Customer
-                </Badge>
-              ) : isLead ? (
-                <Badge variant="outline" className="text-[10px] h-4 bg-blue-500/10 text-blue-600 border-blue-500/20 px-1 py-0">
-                  Lead
-                </Badge>
-              ) : (
-                <Badge variant="outline" className="text-[10px] h-4 bg-muted text-muted-foreground border-border px-1 py-0">
-                  Unmatched
-                </Badge>
-              )}
-              {c.agent_name && (
-                <span className="text-[11px] text-muted-foreground truncate max-w-[120px]">
-                  • {c.agent_name}
-                </span>
-              )}
-            </div>
-          </div>
-        );
-      },
-    },
-
-    // 2. Phone Number
-    {
-      key: 'phone',
-      header: 'Phone Number',
-      render: (c) => {
-        const phone = activeTab === 'outbound'
-          ? (c.customer_number || c.caller_number)
-          : (c.caller_number || c.customer_number);
-
-        return (
-          <div className="flex items-center gap-1.5 font-mono text-xs font-semibold text-foreground">
-            <span>{phone || '-'}</span>
-            {phone && (
-              <button
-                type="button"
-                onClick={() => copyToClipboard(phone)}
-                className="text-muted-foreground hover:text-foreground transition-colors p-0.5"
-                title="Copy Number"
-              >
-                <Copy className="h-3 w-3" />
-              </button>
-            )}
-          </div>
-        );
-      },
-    },
-
-    // 3. Destination DID
-    {
-      key: 'destination_did',
-      header: 'Destination DID',
-      render: (c) => {
-        const did = activeTab === 'outbound'
-          ? (c.caller_number || 'Default DID')
-          : (c.customer_number || '01140005000');
-
-        return (
-          <div className="flex items-center gap-1 text-xs">
-            <span className="font-mono text-muted-foreground bg-muted/50 px-1.5 py-0.5 rounded border border-border/60">
-              {did}
-            </span>
-          </div>
-        );
-      },
-    },
-
-    // 4. Status
-    {
-      key: 'status',
-      header: 'Status',
-      render: (c) => {
-        const st = (c.status || 'initiated').toLowerCase();
-        return <StatusBadge status={st} />;
-      },
-    },
-
-    // 5. Duration
-    {
-      key: 'duration',
-      header: 'Duration',
-      render: (c) => (
-        <span className="text-xs font-mono text-foreground font-medium">
-          {formatDuration(c.duration)}
+  // Status renderer with light pastel badge colors
+  const renderStatusBadge = (status?: string) => {
+    const st = (status || 'initiated').toLowerCase();
+    if (st === 'answered' || st === 'completed') {
+      return (
+        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800">
+          <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 shrink-0" />
+          Answered
         </span>
-      ),
-    },
-
-    // 6. Call Audio Recordings
-    {
-      key: 'recording',
-      header: 'Call Audio Recordings',
-      render: (c) => {
-        if (c.recording_url) {
-          return (
-            <div className="flex items-center gap-2">
-              <audio
-                controls
-                src={c.recording_url}
-                className="h-7 w-44 rounded"
-                preload="none"
-              />
-            </div>
-          );
-        }
-        return (
-          <span className="text-xs text-muted-foreground/60 italic flex items-center gap-1">
-            <Volume2 className="h-3 w-3 opacity-40" /> No recording
-          </span>
-        );
-      },
-    },
-
-    // 7. Received At (IST)
-    {
-      key: 'received_at',
-      header: activeTab === 'outbound' ? 'Dialed At (IST)' : 'Received At (IST)',
-      render: (c) => {
-        if (!c.initiated_at) return <span className="text-xs text-muted-foreground">-</span>;
-        const d = new Date(c.initiated_at);
-        const dateStr = d.toLocaleDateString('en-IN', {
-          timeZone: 'Asia/Kolkata',
-          day: '2-digit',
-          month: 'short',
-          year: 'numeric',
-        });
-        const timeStr = d.toLocaleTimeString('en-IN', {
-          timeZone: 'Asia/Kolkata',
-          hour: '2-digit',
-          minute: '2-digit',
-          hour12: true,
-        });
-
-        return (
-          <div className="flex flex-col text-xs leading-snug">
-            <span className="text-muted-foreground/90 font-medium">{dateStr}</span>
-            <span className="text-[11px] text-muted-foreground/60 font-mono mt-0.5">{timeStr}</span>
-          </div>
-        );
-      },
-    },
-
-    // 8. View User
-    {
-      key: 'view_user',
-      header: 'View User',
-      render: (c) => {
-        const url = getViewUserLink(c);
-        return (
-          <Link href={url}>
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-8 px-2.5 text-xs font-semibold gap-1.5 text-primary hover:bg-primary/10 hover:text-primary transition-colors border-primary/30"
-              title="Open full interaction history, tickets, and user details"
-            >
-              <User className="h-3.5 w-3.5 text-primary" />
-              View User
-            </Button>
-          </Link>
-        );
-      },
-    },
-  ];
+      );
+    }
+    if (st === 'missed') {
+      return (
+        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800">
+          <span className="w-1.5 h-1.5 rounded-full bg-rose-600 shrink-0" />
+          Missed
+        </span>
+      );
+    }
+    if (st === 'busy' || st === 'no-answer' || st === 'no answer') {
+      return (
+        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800">
+          <span className="w-1.5 h-1.5 rounded-full bg-amber-600 shrink-0" />
+          Busy
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800">
+        <span className="w-1.5 h-1.5 rounded-full bg-blue-600 shrink-0" />
+        {status || 'Initiated'}
+      </span>
+    );
+  };
 
   return (
-    <div className="space-y-6 pb-16">
+    <div className="space-y-6 pb-16 max-w-7xl mx-auto">
+      {/* 1. Page Header */}
       <PageHeader
         title="Telephony Calls Hub"
-        subtitle="Consolidated CDR records for Inbound, Outbound, and Missed Calls with recordings and User 360 lookup"
+        subtitle="Unified CDR call records for Inbound, Outbound, and Missed calls with cloud audio recordings and instant User 360 lookup"
         breadcrumbs={[
           { label: 'Calling & IVR', href: '/calling' },
-          { label: 'Telephony Calls' },
+          { label: 'Telephony Calls Hub' },
         ]}
         actions={
           <div className="flex items-center gap-2">
             <Link href="/contact-360">
-              <Button size="sm" variant="outline" className="h-9 gap-1.5 text-xs font-semibold shadow-2xs">
-                <User className="h-3.5 w-3.5 text-primary" /> Client 360 Explorer
+              <Button size="sm" variant="outline" className="h-9 gap-1.5 text-xs font-semibold border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xs">
+                <User className="h-3.5 w-3.5 text-indigo-600" /> Client 360 Explorer
               </Button>
             </Link>
 
@@ -368,82 +235,280 @@ export function CallLogsHub({ initialTab = 'inbound' }: CallLogsHubProps) {
         }
       />
 
-      {/* Tabs for Inbound Calls, Outbound Calls, and Missed Calls & Callbacks */}
+      {/* 2. Tabs Bar for Inbound, Outbound, and Missed Calls */}
       <Tabs value={activeTab} onValueChange={handleTabChange} className="w-full space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-3">
-          <TabsList className="bg-muted/70 p-1 rounded-xl h-auto flex flex-wrap gap-1">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-slate-900/60 p-3 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
+          <TabsList className="bg-slate-100 dark:bg-slate-800 p-1 rounded-lg h-auto flex flex-wrap gap-1">
             <TabsTrigger
               value="inbound"
-              className="px-4 py-2 text-xs font-bold gap-2 rounded-lg data-[state=active]:bg-background data-[state=active]:text-primary data-[state=active]:shadow-sm transition-all"
+              className="px-4 py-1.5 text-xs font-bold gap-2 rounded-md data-[state=active]:bg-white dark:data-[state=active]:bg-slate-900 data-[state=active]:text-blue-700 dark:data-[state=active]:text-blue-400 data-[state=active]:shadow-2xs transition-all"
             >
-              <PhoneIncoming className="h-3.5 w-3.5 text-blue-500" />
+              <PhoneIncoming className="h-3.5 w-3.5 text-blue-600" />
               Inbound Calls
             </TabsTrigger>
 
             <TabsTrigger
               value="outbound"
-              className="px-4 py-2 text-xs font-bold gap-2 rounded-lg data-[state=active]:bg-background data-[state=active]:text-primary data-[state=active]:shadow-sm transition-all"
+              className="px-4 py-1.5 text-xs font-bold gap-2 rounded-md data-[state=active]:bg-white dark:data-[state=active]:bg-slate-900 data-[state=active]:text-emerald-700 dark:data-[state=active]:text-emerald-400 data-[state=active]:shadow-2xs transition-all"
             >
-              <PhoneOutgoing className="h-3.5 w-3.5 text-emerald-500" />
+              <PhoneOutgoing className="h-3.5 w-3.5 text-emerald-600" />
               Outbound Calls
             </TabsTrigger>
 
             <TabsTrigger
               value="missed"
-              className="px-4 py-2 text-xs font-bold gap-2 rounded-lg data-[state=active]:bg-background data-[state=active]:text-primary data-[state=active]:shadow-sm transition-all"
+              className="px-4 py-1.5 text-xs font-bold gap-2 rounded-md data-[state=active]:bg-white dark:data-[state=active]:bg-slate-900 data-[state=active]:text-rose-700 dark:data-[state=active]:text-rose-400 data-[state=active]:shadow-2xs transition-all"
             >
-              <PhoneMissed className="h-3.5 w-3.5 text-rose-500" />
+              <PhoneMissed className="h-3.5 w-3.5 text-rose-600" />
               Missed Calls & Callbacks
             </TabsTrigger>
           </TabsList>
 
           {/* Search bar inside current tab */}
-          <div className="relative w-full sm:w-72">
-            <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
+          <div className="relative w-full sm:w-80">
+            <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
             <Input
-              placeholder={`Search ${activeTab} by phone, name...`}
+              placeholder={`Search ${activeTab} calls by phone, agent, name...`}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="h-9 pl-8 text-xs bg-card"
+              className="h-9 pl-8 text-xs bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700"
             />
           </div>
         </div>
 
-        {/* Tab 1: Inbound Calls */}
-        <TabsContent value="inbound" className="m-0 space-y-4">
-          <DataTable
-            columns={columns}
-            data={calls}
-            pagination={pagination}
-            isLoading={isLoading}
-            onPageChange={(p) => setPagination((prev) => ({ ...prev, page: p }))}
-            onLimitChange={(l) => setPagination((prev) => ({ ...prev, limit: l, page: 1 }))}
-          />
-        </TabsContent>
+        {/* 3. Enhanced Call Logs Table with 8 Required Columns */}
+        <Card className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 shadow-xs overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-50/90 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
+                  <th className="py-3 px-4">1. Name</th>
+                  <th className="py-3 px-4">2. Phone Number</th>
+                  <th className="py-3 px-3">3. Destination DID</th>
+                  <th className="py-3 px-3">4. Status</th>
+                  <th className="py-3 px-3">5. Duration</th>
+                  <th className="py-3 px-4">6. Call Audio Recordings</th>
+                  <th className="py-3 px-4">
+                    7. {activeTab === 'outbound' ? 'Dialed At (IST)' : 'Received At (IST)'}
+                  </th>
+                  <th className="py-3 px-4 text-right">8. View User</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
+                {isLoading ? (
+                  <tr>
+                    <td colSpan={8} className="py-14 text-center">
+                      <LoadingSpinner size="md" text={`Loading ${activeTab} call logs...`} />
+                    </td>
+                  </tr>
+                ) : calls.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-14 text-center text-slate-500">
+                      <div className="max-w-xs mx-auto space-y-2">
+                        <PhoneCall className="h-8 w-8 mx-auto text-slate-300 dark:text-slate-600" />
+                        <p className="font-semibold text-slate-700 dark:text-slate-300">
+                          No {activeTab} calls found
+                        </p>
+                        <p className="text-xs text-slate-400">
+                          {searchQuery
+                            ? 'No call records matched your search query.'
+                            : 'Click "Sync IVR Logs" above to fetch latest CDR entries.'}
+                        </p>
+                      </div>
+                    </td>
+                  </tr>
+                ) : (
+                  calls.map((c, idx) => {
+                    const displayName = c.contact_name || c.customer_name || c.lead_name;
+                    const isCustomer = Boolean(c.customer_id || c.customer_name);
+                    const isLead = Boolean(c.lead_id || c.lead_name);
 
-        {/* Tab 2: Outbound Calls */}
-        <TabsContent value="outbound" className="m-0 space-y-4">
-          <DataTable
-            columns={columns}
-            data={calls}
-            pagination={pagination}
-            isLoading={isLoading}
-            onPageChange={(p) => setPagination((prev) => ({ ...prev, page: p }))}
-            onLimitChange={(l) => setPagination((prev) => ({ ...prev, limit: l, page: 1 }))}
-          />
-        </TabsContent>
+                    const phone =
+                      activeTab === 'outbound'
+                        ? c.customer_number || c.caller_number
+                        : c.caller_number || c.customer_number;
 
-        {/* Tab 3: Missed Calls & Callbacks */}
-        <TabsContent value="missed" className="m-0 space-y-4">
-          <DataTable
-            columns={columns}
-            data={calls}
-            pagination={pagination}
-            isLoading={isLoading}
-            onPageChange={(p) => setPagination((prev) => ({ ...prev, page: p }))}
-            onLimitChange={(l) => setPagination((prev) => ({ ...prev, limit: l, page: 1 }))}
-          />
-        </TabsContent>
+                    const did =
+                      activeTab === 'outbound'
+                        ? c.caller_number || 'Default DID'
+                        : c.customer_number || '01140005000';
+
+                    const { date: istDate, time: istTime } = formatIST(c.initiated_at);
+                    const viewUserUrl = getViewUserLink(c);
+
+                    // Alternating subtle zebra row background
+                    const isEven = idx % 2 === 0;
+
+                    return (
+                      <tr
+                        key={c.id || idx}
+                        className={`transition-colors hover:bg-slate-50/90 dark:hover:bg-slate-800/50 ${
+                          isEven ? 'bg-white dark:bg-slate-900/40' : 'bg-slate-50/30 dark:bg-slate-900/80'
+                        }`}
+                      >
+                        {/* 1. Name */}
+                        <td className="py-3 px-4">
+                          <div className="flex items-center gap-2.5">
+                            <div
+                              className={`w-7 h-7 rounded-full flex items-center justify-center font-bold text-xs shrink-0 ${
+                                isCustomer
+                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950 dark:text-emerald-300'
+                                  : isLead
+                                  ? 'bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-950 dark:text-indigo-300'
+                                  : 'bg-slate-100 text-slate-600 border border-slate-200 dark:bg-slate-800 dark:text-slate-400'
+                              }`}
+                            >
+                              {(displayName?.[0] || 'U').toUpperCase()}
+                            </div>
+                            <div className="flex flex-col min-w-0">
+                              <span className="font-bold text-slate-900 dark:text-slate-100 truncate max-w-[150px]">
+                                {displayName || 'Unknown Contact'}
+                              </span>
+                              <div className="flex items-center gap-1.5 mt-0.5">
+                                {isCustomer ? (
+                                  <span className="inline-flex items-center px-1.5 py-0 rounded text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                    Customer
+                                  </span>
+                                ) : isLead ? (
+                                  <span className="inline-flex items-center px-1.5 py-0 rounded text-[9px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                    Lead
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center px-1.5 py-0 rounded text-[9px] font-medium bg-slate-100 text-slate-600 border border-slate-200">
+                                    Caller
+                                  </span>
+                                )}
+                                {c.agent_name && (
+                                  <span className="text-[11px] text-slate-500 truncate max-w-[110px]" title={c.agent_name}>
+                                    • {c.agent_name}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+
+                        {/* 2. Phone Number */}
+                        <td className="py-3 px-4">
+                          <div className="flex items-center gap-1.5 font-mono text-slate-800 dark:text-slate-200 font-semibold text-xs">
+                            <span className="bg-slate-100/80 dark:bg-slate-800/80 px-2 py-0.5 rounded border border-slate-200/80 dark:border-slate-700">
+                              {phone || '-'}
+                            </span>
+                            {phone && (
+                              <button
+                                type="button"
+                                onClick={() => copyToClipboard(phone)}
+                                className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-0.5 transition-colors"
+                                title="Copy Number"
+                              >
+                                <Copy className="h-3 w-3" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+
+                        {/* 3. Destination DID */}
+                        <td className="py-3 px-3">
+                          <span className="font-mono text-slate-600 dark:text-slate-400 text-[11px] bg-slate-50 dark:bg-slate-800 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700">
+                            {did}
+                          </span>
+                        </td>
+
+                        {/* 4. Status */}
+                        <td className="py-3 px-3">
+                          {renderStatusBadge(c.status)}
+                        </td>
+
+                        {/* 5. Duration */}
+                        <td className="py-3 px-3">
+                          <div className="flex items-center gap-1 font-mono text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            <Clock className="h-3 w-3 text-slate-400" />
+                            <span>{formatDuration(c.duration)}</span>
+                          </div>
+                        </td>
+
+                        {/* 6. Call Audio Recordings */}
+                        <td className="py-3 px-4">
+                          {c.recording_url ? (
+                            <div className="flex items-center gap-1.5">
+                              <audio
+                                controls
+                                src={c.recording_url}
+                                className="h-7 w-44 rounded"
+                                preload="none"
+                              />
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-slate-400 italic flex items-center gap-1">
+                              <Volume2 className="h-3 w-3 opacity-40" /> No recording
+                            </span>
+                          )}
+                        </td>
+
+                        {/* 7. Received At (IST) */}
+                        <td className="py-3 px-4">
+                          <div className="flex flex-col text-xs leading-snug">
+                            <span className="text-slate-700 dark:text-slate-300 font-medium">
+                              {istDate}
+                            </span>
+                            <span className="text-[11px] text-slate-500 font-mono mt-0.5">
+                              {istTime}
+                            </span>
+                          </div>
+                        </td>
+
+                        {/* 8. View User */}
+                        <td className="py-3 px-4 text-right">
+                          <Link href={viewUserUrl}>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-7 px-2.5 text-[11px] font-bold text-indigo-600 hover:text-indigo-700 hover:bg-indigo-50 border-indigo-200 dark:border-indigo-800 gap-1 shadow-2xs"
+                              title="Inspect full user interaction history and tickets in Contact 360"
+                            >
+                              <User className="h-3 w-3" />
+                              View User
+                            </Button>
+                          </Link>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Pagination Footer */}
+          {pagination.totalPages > 1 && (
+            <div className="p-3.5 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/40 flex items-center justify-between text-xs">
+              <span className="text-slate-500">
+                Page <span className="font-bold text-slate-800 dark:text-slate-200">{pagination.page}</span> of{' '}
+                <span className="font-bold text-slate-800 dark:text-slate-200">{pagination.totalPages}</span> ({pagination.total} total calls)
+              </span>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={pagination.page <= 1}
+                  onClick={() => setPagination((prev) => ({ ...prev, page: Math.max(1, prev.page - 1) }))}
+                  className="h-8 px-2.5 text-xs font-semibold"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5 mr-1" /> Previous
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={pagination.page >= pagination.totalPages}
+                  onClick={() => setPagination((prev) => ({ ...prev, page: Math.min(prev.totalPages, prev.page + 1) }))}
+                  className="h-8 px-2.5 text-xs font-semibold"
+                >
+                  Next <ChevronRight className="h-3.5 w-3.5 ml-1" />
+                </Button>
+              </div>
+            </div>
+          )}
+        </Card>
       </Tabs>
     </div>
   );

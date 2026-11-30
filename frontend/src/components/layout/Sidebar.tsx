@@ -89,9 +89,7 @@ const menuItems: MenuItem[] = [
     icon: PhoneCall,
     module: 'calling',
     children: [
-      { title: 'Inbound Calls', href: '/calling/inbound?tab=inbound', module: 'calling', submodule: 'history' },
-      { title: 'Outbound Calls', href: '/calling/inbound?tab=outbound', module: 'calling', submodule: 'history' },
-      { title: 'Missed Calls & Callbacks', href: '/calling/inbound?tab=missed', module: 'calling', submodule: 'history' },
+      { title: 'Call Logs Hub', href: '/calling/inbound', module: 'calling', submodule: 'history' },
       { title: 'All Call History', href: '/calling/history', module: 'calling', submodule: 'history' },
       { title: 'Click-to-Call', href: '/calling/click-to-call', module: 'calling', submodule: 'click-to-call' },
       { title: 'Call Recordings', href: '/calling/recordings', module: 'calling', submodule: 'recordings' },
