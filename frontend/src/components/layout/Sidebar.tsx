@@ -72,15 +72,10 @@ const menuItems: MenuItem[] = [
     icon: Briefcase,
     module: 'leads',
     children: [
-      { title: 'All Leads', href: '/leads?tab=all', module: 'leads', submodule: 'all' },
-      { title: 'Add Lead', href: '/leads?tab=add', module: 'leads', submodule: 'all', action: 'create' },
-      { title: 'Lead Pipeline', href: '/leads?tab=pipeline', module: 'leads', submodule: 'pipeline' },
-      { title: 'Lead Assignment', href: '/leads?tab=assignment', module: 'leads', submodule: 'assignment' },
-      { title: 'Lead Sources', href: '/leads?tab=sources', module: 'leads', submodule: 'sources' },
+      { title: 'Leads Hub', href: '/leads', module: 'leads', submodule: 'all' },
       { title: 'Opportunities', href: '/opportunities', module: 'opportunities', submodule: 'all' },
       { title: 'Quotations', href: '/quotations', module: 'quotations', submodule: 'all' },
       { title: 'Customers', href: '/customers', module: 'customers', submodule: 'all' },
-      { title: 'Lost Leads', href: '/leads?tab=lost', module: 'leads', submodule: 'all' },
       { title: 'Follow-ups', href: '/follow-ups', module: 'followups', submodule: 'all' },
     ],
   },
@@ -126,9 +121,6 @@ const menuItems: MenuItem[] = [
     module: 'tickets',
     children: [
       { title: 'Tickets Hub', href: '/tickets', module: 'tickets', submodule: 'all' },
-      { title: 'Create Ticket', href: '/tickets?tab=create', module: 'tickets', submodule: 'all', action: 'create' },
-      { title: 'Ticket Categories', href: '/tickets?tab=categories', module: 'tickets', submodule: 'categories' },
-      { title: 'SLA Management', href: '/tickets?tab=sla', module: 'tickets', submodule: 'sla' },
     ],
   },
   {
@@ -362,11 +354,14 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
                         const childBase = childParts[0];
                         const childTab = childParts[1];
 
+                        const isHub = ['/leads', '/tickets', '/calling/inbound'].includes(childBase);
                         let isActive = false;
                         if (childTab) {
                           isActive = pathname === childBase && currentTab === childTab;
+                        } else if (isHub) {
+                          isActive = pathname === childBase || (childBase === '/calling/inbound' && ['/calling/inbound', '/calling/outbound', '/calling/missed'].includes(pathname));
                         } else {
-                          isActive = pathname === childBase && (!currentTab || currentTab === 'all');
+                          isActive = pathname === childBase;
                         }
                         return (
                           <Link
