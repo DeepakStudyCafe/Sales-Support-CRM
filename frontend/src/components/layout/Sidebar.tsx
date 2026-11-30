@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/contexts/AuthContext';
 import { cn } from '@/lib/utils';
 import {
@@ -125,14 +125,10 @@ const menuItems: MenuItem[] = [
     icon: Headphones,
     module: 'tickets',
     children: [
-      { title: 'All Tickets', href: '/tickets', module: 'tickets', submodule: 'all' },
-      { title: 'Create Ticket', href: '/tickets/create', module: 'tickets', submodule: 'all', action: 'create' },
-      { title: 'My Tickets', href: '/tickets/my', module: 'tickets', submodule: 'all' },
-      { title: 'Assigned Tickets', href: '/tickets/assigned', module: 'tickets', submodule: 'all' },
-      { title: 'Ticket Categories', href: '/tickets/categories', module: 'tickets', submodule: 'categories' },
-      { title: 'SLA Management', href: '/tickets/sla', module: 'tickets', submodule: 'sla' },
-      { title: 'Escalations', href: '/tickets/escalations', module: 'tickets', submodule: 'escalations' },
-      { title: 'Resolved Tickets', href: '/tickets/resolved', module: 'tickets', submodule: 'all' },
+      { title: 'Tickets Hub', href: '/tickets', module: 'tickets', submodule: 'all' },
+      { title: 'Create Ticket', href: '/tickets?tab=create', module: 'tickets', submodule: 'all', action: 'create' },
+      { title: 'Ticket Categories', href: '/tickets?tab=categories', module: 'tickets', submodule: 'categories' },
+      { title: 'SLA Management', href: '/tickets?tab=sla', module: 'tickets', submodule: 'sla' },
     ],
   },
   {
@@ -203,11 +199,14 @@ interface SidebarProps {
 
 export function Sidebar({ isOpen, onClose }: SidebarProps) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const currentTab = searchParams.get('tab');
   const { hasPermission, user } = useAuth();
   const [expandedModules, setExpandedModules] = useState<Record<string, boolean>>({
     Dashboard: true,
     Sales: true,
     'Calling & IVR': true,
+    Support: true,
   });
 
   // Auto-expand the active section based on current pathname
@@ -215,7 +214,10 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
     menuItems.forEach((item) => {
       if (
         item.children?.some(
-          (child) => pathname === child.href || (child.href !== '/dashboard' && pathname.startsWith(child.href))
+          (child) => {
+            const basePath = child.href.split('?')[0];
+            return pathname === child.href || pathname === basePath || (basePath !== '/dashboard' && pathname.startsWith(basePath));
+          }
         )
       ) {
         setExpandedModules((prev) => ({
@@ -307,9 +309,10 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
 
             const isChildActive =
               hasChildren &&
-              item.children?.some(
-                (child) => pathname === child.href || (child.href !== '/dashboard' && pathname.startsWith(child.href))
-              );
+              item.children?.some((child) => {
+                const basePath = child.href.split('?')[0];
+                return pathname === child.href || pathname === basePath || (basePath !== '/dashboard' && pathname.startsWith(basePath));
+              });
 
             return (
               <div key={item.title} className="mb-1">
@@ -355,7 +358,16 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
                 {hasChildren && isExpanded && (
                   <div className="ml-4 mt-1 pl-3 border-l border-border/60 space-y-0.5">
                     {item.children?.map((child) => {
-                        const isActive = pathname === child.href;
+                        const childParts = child.href.split('?tab=');
+                        const childBase = childParts[0];
+                        const childTab = childParts[1];
+
+                        let isActive = false;
+                        if (childTab) {
+                          isActive = pathname === childBase && currentTab === childTab;
+                        } else {
+                          isActive = pathname === childBase && (!currentTab || currentTab === 'all');
+                        }
                         return (
                           <Link
                             key={child.href}

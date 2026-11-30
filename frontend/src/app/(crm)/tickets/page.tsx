@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, Suspense } from 'react';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { DataTable, ColumnDef } from '@/components/tables/DataTable';
 import { Button } from '@/components/ui/button';
@@ -21,18 +21,33 @@ import {
   CheckCircle2,
   FileSpreadsheet,
   Flame,
-  ListTodo,
   User,
   ShieldCheck,
   FolderTree,
   Archive,
+  AlertCircle,
+  Users,
 } from 'lucide-react';
 import api from '@/services/api';
 import Link from 'next/link';
+import { useSearchParams, useRouter } from 'next/navigation';
+import { useAuth } from '@/hooks/useAuth';
 import { toast } from 'sonner';
+import { LoadingSpinner } from '@/components/shared/LoadingSpinner';
+import { CreateTicketTab } from '@/components/tickets/CreateTicketTab';
+import { TicketCategoriesTab } from '@/components/tickets/TicketCategoriesTab';
+import { SLAManagementTab } from '@/components/tickets/SLAManagementTab';
 
-export default function AllTicketsPage() {
-  const [activeTab, setActiveTab] = useState<'all' | 'my' | 'assigned' | 'sla' | 'categories' | 'resolved'>('all');
+type TicketTab = 'all' | 'my' | 'assigned' | 'escalations' | 'resolved' | 'create' | 'categories' | 'sla';
+
+function TicketsPageContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const tabParam = searchParams.get('tab') as TicketTab | null;
+
+  const { user } = useAuth();
+  const [activeTab, setActiveTab] = useState<TicketTab>(tabParam || 'all');
+
   const [tickets, setTickets] = useState<any[]>([]);
   const [pagination, setPagination] = useState<PaginationMeta>({
     page: 1,
@@ -43,6 +58,7 @@ export default function AllTicketsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('all');
   const [priorityFilter, setPriorityFilter] = useState('all');
+  const [agentFilter, setAgentFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [isAllFilteredSelected, setIsAllFilteredSelected] = useState(false);
@@ -56,7 +72,20 @@ export default function AllTicketsPage() {
   const [agentsList, setAgentsList] = useState<any[]>([]);
 
   useEffect(() => {
-    api.get('/users?limit=50').then((res) => {
+    if (tabParam && tabParam !== activeTab) {
+      setActiveTab(tabParam);
+    }
+  }, [tabParam]);
+
+  const handleTabChange = (tab: TicketTab) => {
+    setActiveTab(tab);
+    setPagination((prev) => ({ ...prev, page: 1 }));
+    setSelectedIds([]);
+    router.replace(`/tickets?tab=${tab}`, { scroll: false });
+  };
+
+  useEffect(() => {
+    api.get('/users?limit=100').then((res) => {
       if (res.data?.success && res.data?.data) {
         setAgentsList(res.data.data);
       }
@@ -64,6 +93,10 @@ export default function AllTicketsPage() {
   }, []);
 
   const fetchTickets = useCallback(async () => {
+    if (['create', 'categories', 'sla'].includes(activeTab)) {
+      return;
+    }
+
     setIsLoading(true);
     try {
       const params: any = {
@@ -74,20 +107,51 @@ export default function AllTicketsPage() {
         search: searchQuery || undefined,
       };
 
-      if (activeTab === 'resolved') params.status = 'Resolved';
+      if (activeTab === 'my') {
+        params.assignedTo = user?.id;
+      } else if (activeTab === 'assigned') {
+        if (agentFilter !== 'all') {
+          params.assignedTo = agentFilter;
+        }
+      } else if (activeTab === 'resolved') {
+        params.status = statusFilter !== 'all' ? statusFilter : 'Resolved';
+      }
 
       const res = await api.get('/tickets', { params });
 
       if (res.data.success && res.data.data) {
-        setTickets(res.data.data);
-        if (res.data.pagination) setPagination(res.data.pagination);
+        let ticketData = res.data.data;
+
+        // If activeTab is escalations, filter overdue or Urgent/Critical pending tickets
+        if (activeTab === 'escalations') {
+          const now = new Date();
+          ticketData = ticketData.filter((t: any) => {
+            const isOverdue = t.resolution_due_at && new Date(t.resolution_due_at) < now;
+            const isHighSev = ['Urgent', 'Critical'].includes(t.priority);
+            const isPending = !['Resolved', 'Closed'].includes(t.status);
+            return isPending && (isOverdue || isHighSev);
+          });
+        }
+
+        setTickets(ticketData);
+        if (res.data.pagination) {
+          if (activeTab === 'escalations') {
+            setPagination({
+              ...res.data.pagination,
+              total: ticketData.length,
+              totalPages: Math.max(1, Math.ceil(ticketData.length / pagination.limit)),
+            });
+          } else {
+            setPagination(res.data.pagination);
+          }
+        }
       }
     } catch {
       toast.error('Failed to load tickets');
     } finally {
       setIsLoading(false);
     }
-  }, [pagination.page, pagination.limit, statusFilter, priorityFilter, searchQuery, activeTab]);
+  }, [pagination.page, pagination.limit, statusFilter, priorityFilter, agentFilter, searchQuery, activeTab, user?.id]);
 
   useEffect(() => {
     fetchTickets();
@@ -253,20 +317,22 @@ export default function AllTicketsPage() {
 
             <ExcelExportButton module="tickets" selectedIds={selectedIds} label="Export Excel" />
 
-            <Link href="/tickets/create">
-              <Button size="sm" className="h-9 gap-1.5 text-xs font-semibold bg-primary hover:bg-primary/90 text-primary-foreground">
-                <Plus className="h-3.5 w-3.5" /> Create Ticket
-              </Button>
-            </Link>
+            <Button
+              size="sm"
+              onClick={() => handleTabChange('create')}
+              className="h-9 gap-1.5 text-xs font-semibold bg-primary hover:bg-primary/90 text-primary-foreground"
+            >
+              <Plus className="h-3.5 w-3.5" /> Create Ticket
+            </Button>
           </div>
         }
       />
 
       {/* Sub-module Navigation Tabs */}
-      <div className="flex items-center gap-2 border-b border-border pb-1 overflow-x-auto">
+      <div className="flex items-center gap-1.5 border-b border-border pb-2 overflow-x-auto">
         <button
-          onClick={() => { setActiveTab('all'); setPagination(p => ({ ...p, page: 1 })); }}
-          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg transition-all ${
+          onClick={() => handleTabChange('all')}
+          className={`flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg transition-all whitespace-nowrap ${
             activeTab === 'all'
               ? 'bg-primary text-primary-foreground shadow-sm'
               : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
@@ -274,129 +340,213 @@ export default function AllTicketsPage() {
         >
           <Headphones className="h-3.5 w-3.5" />
           All Tickets
-          <span className="ml-1 px-1.5 py-0.5 rounded-full text-[10px] bg-white/20">
-            {pagination.total}
-          </span>
+          {activeTab === 'all' && (
+            <span className="ml-1 px-1.5 py-0.5 rounded-full text-[10px] bg-white/20">
+              {pagination.total}
+            </span>
+          )}
         </button>
 
-        <Link href="/tickets/my">
-          <button className="flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-all">
-            <User className="h-3.5 w-3.5" />
-            My Tickets
-          </button>
-        </Link>
-
-        <Link href="/tickets/assigned">
-          <button className="flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-all">
-            <UserCheck className="h-3.5 w-3.5" />
-            Assigned Queue
-          </button>
-        </Link>
-
-        <Link href="/tickets/sla">
-          <button className="flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-all">
-            <ShieldCheck className="h-3.5 w-3.5" />
-            SLA & Escalations
-          </button>
-        </Link>
-
-        <Link href="/tickets/categories">
-          <button className="flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-all">
-            <FolderTree className="h-3.5 w-3.5" />
-            Categories
-          </button>
-        </Link>
+        <button
+          onClick={() => handleTabChange('my')}
+          className={`flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg transition-all whitespace-nowrap ${
+            activeTab === 'my'
+              ? 'bg-primary text-primary-foreground shadow-sm'
+              : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
+          }`}
+        >
+          <User className="h-3.5 w-3.5" />
+          My Tickets
+        </button>
 
         <button
-          onClick={() => { setActiveTab('resolved'); setPagination(p => ({ ...p, page: 1 })); }}
-          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg transition-all ${
+          onClick={() => handleTabChange('assigned')}
+          className={`flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg transition-all whitespace-nowrap ${
+            activeTab === 'assigned'
+              ? 'bg-primary text-primary-foreground shadow-sm'
+              : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
+          }`}
+        >
+          <UserCheck className="h-3.5 w-3.5" />
+          Assigned Queue
+        </button>
+
+        <button
+          onClick={() => handleTabChange('escalations')}
+          className={`flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg transition-all whitespace-nowrap ${
+            activeTab === 'escalations'
+              ? 'bg-primary text-primary-foreground shadow-sm'
+              : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
+          }`}
+        >
+          <Flame className="h-3.5 w-3.5 text-rose-500" />
+          Escalations & Overdue
+        </button>
+
+        <button
+          onClick={() => handleTabChange('resolved')}
+          className={`flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg transition-all whitespace-nowrap ${
             activeTab === 'resolved'
               ? 'bg-primary text-primary-foreground shadow-sm'
               : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
           }`}
         >
-          <Archive className="h-3.5 w-3.5" />
+          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
           Resolved & Closed
+        </button>
+
+        <button
+          onClick={() => handleTabChange('create')}
+          className={`flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg transition-all whitespace-nowrap ${
+            activeTab === 'create'
+              ? 'bg-primary text-primary-foreground shadow-sm'
+              : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
+          }`}
+        >
+          <Plus className="h-3.5 w-3.5" />
+          Create Ticket
+        </button>
+
+        <button
+          onClick={() => handleTabChange('categories')}
+          className={`flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg transition-all whitespace-nowrap ${
+            activeTab === 'categories'
+              ? 'bg-primary text-primary-foreground shadow-sm'
+              : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
+          }`}
+        >
+          <FolderTree className="h-3.5 w-3.5" />
+          Ticket Categories
+        </button>
+
+        <button
+          onClick={() => handleTabChange('sla')}
+          className={`flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg transition-all whitespace-nowrap ${
+            activeTab === 'sla'
+              ? 'bg-primary text-primary-foreground shadow-sm'
+              : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
+          }`}
+        >
+          <ShieldCheck className="h-3.5 w-3.5" />
+          SLA Management
         </button>
       </div>
 
-      {/* Tickets Table with Bulk Operations */}
-      <DataTable
-        columns={columns}
-        data={tickets}
-        pagination={pagination}
-        isLoading={isLoading}
-        onPageChange={(p) => setPagination((prev) => ({ ...prev, page: p }))}
-        onLimitChange={(l) => setPagination((prev) => ({ ...prev, limit: l, page: 1 }))}
-        onSearch={(q) => {
-          setSearchQuery(q);
-          setPagination((prev) => ({ ...prev, page: 1 }));
-        }}
-        searchPlaceholder="Search ticket subject or number..."
-        selectedIds={selectedIds}
-        onSelectChange={setSelectedIds}
-        onSelectAllFiltered={handleSelectAllFiltered}
-        isAllFilteredSelected={isAllFilteredSelected}
-        bulkActions={[
-          {
-            label: 'Assign Agent',
-            icon: <UserCheck className="h-3.5 w-3.5" />,
-            onClick: () => setIsBulkAssignOpen(true),
-          },
-          {
-            label: 'Update Status',
-            icon: <CheckCircle2 className="h-3.5 w-3.5" />,
-            onClick: () => setIsBulkStatusOpen(true),
-          },
-          {
-            label: 'Escalate to Critical',
-            icon: <Flame className="h-3.5 w-3.5 text-rose-400" />,
-            onClick: handleBulkEscalate,
-          },
-        ]}
-        filterSlot={
-          <div className="flex gap-2">
-            <Select
-              value={statusFilter}
-              onValueChange={(val) => {
-                setStatusFilter(val);
-                setPagination((prev) => ({ ...prev, page: 1 }));
-              }}
-            >
-              <SelectTrigger className="w-[120px] h-9 text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Status</SelectItem>
-                <SelectItem value="Open">Open</SelectItem>
-                <SelectItem value="In Progress">In Progress</SelectItem>
-                <SelectItem value="Waiting for Customer">Waiting</SelectItem>
-                <SelectItem value="Resolved">Resolved</SelectItem>
-                <SelectItem value="Closed">Closed</SelectItem>
-              </SelectContent>
-            </Select>
+      {/* Render Active Tab Content */}
+      {activeTab === 'create' ? (
+        <CreateTicketTab
+          onSuccess={() => handleTabChange('all')}
+          onCancel={() => handleTabChange('all')}
+        />
+      ) : activeTab === 'categories' ? (
+        <TicketCategoriesTab />
+      ) : activeTab === 'sla' ? (
+        <SLAManagementTab />
+      ) : (
+        <>
+          {/* Tickets Table with Bulk Operations */}
+          <DataTable
+            columns={columns}
+            data={tickets}
+            pagination={pagination}
+            isLoading={isLoading}
+            onPageChange={(p) => setPagination((prev) => ({ ...prev, page: p }))}
+            onLimitChange={(l) => setPagination((prev) => ({ ...prev, limit: l, page: 1 }))}
+            onSearch={(q) => {
+              setSearchQuery(q);
+              setPagination((prev) => ({ ...prev, page: 1 }));
+            }}
+            searchPlaceholder="Search ticket subject or number..."
+            selectedIds={selectedIds}
+            onSelectChange={setSelectedIds}
+            onSelectAllFiltered={handleSelectAllFiltered}
+            isAllFilteredSelected={isAllFilteredSelected}
+            bulkActions={[
+              {
+                label: 'Assign Agent',
+                icon: <UserCheck className="h-3.5 w-3.5" />,
+                onClick: () => setIsBulkAssignOpen(true),
+              },
+              {
+                label: 'Update Status',
+                icon: <CheckCircle2 className="h-3.5 w-3.5" />,
+                onClick: () => setIsBulkStatusOpen(true),
+              },
+              {
+                label: 'Escalate to Critical',
+                icon: <Flame className="h-3.5 w-3.5 text-rose-400" />,
+                onClick: handleBulkEscalate,
+              },
+            ]}
+            filterSlot={
+              <div className="flex items-center gap-2 flex-wrap">
+                {activeTab === 'assigned' && (
+                  <Select
+                    value={agentFilter}
+                    onValueChange={(val) => {
+                      setAgentFilter(val);
+                      setPagination((prev) => ({ ...prev, page: 1 }));
+                    }}
+                  >
+                    <SelectTrigger className="w-[140px] h-9 text-xs">
+                      <SelectValue placeholder="All Agents" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Agents</SelectItem>
+                      {agentsList.map((a) => (
+                        <SelectItem key={a.id} value={a.id}>
+                          {a.first_name} {a.last_name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
 
-            <Select
-              value={priorityFilter}
-              onValueChange={(val) => {
-                setPriorityFilter(val);
-                setPagination((prev) => ({ ...prev, page: 1 }));
-              }}
-            >
-              <SelectTrigger className="w-[110px] h-9 text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Priority</SelectItem>
-                <SelectItem value="Low">Low</SelectItem>
-                <SelectItem value="Medium">Medium</SelectItem>
-                <SelectItem value="High">High</SelectItem>
-                <SelectItem value="Critical">Critical</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-        }
-      />
+                {activeTab !== 'resolved' && (
+                  <Select
+                    value={statusFilter}
+                    onValueChange={(val) => {
+                      setStatusFilter(val);
+                      setPagination((prev) => ({ ...prev, page: 1 }));
+                    }}
+                  >
+                    <SelectTrigger className="w-[120px] h-9 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Status</SelectItem>
+                      <SelectItem value="Open">Open</SelectItem>
+                      <SelectItem value="In Progress">In Progress</SelectItem>
+                      <SelectItem value="Waiting for Customer">Waiting</SelectItem>
+                      <SelectItem value="Resolved">Resolved</SelectItem>
+                      <SelectItem value="Closed">Closed</SelectItem>
+                    </SelectContent>
+                  </Select>
+                )}
+
+                <Select
+                  value={priorityFilter}
+                  onValueChange={(val) => {
+                    setPriorityFilter(val);
+                    setPagination((prev) => ({ ...prev, page: 1 }));
+                  }}
+                >
+                  <SelectTrigger className="w-[110px] h-9 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Priority</SelectItem>
+                    <SelectItem value="Low">Low</SelectItem>
+                    <SelectItem value="Medium">Medium</SelectItem>
+                    <SelectItem value="High">High</SelectItem>
+                    <SelectItem value="Critical">Critical</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            }
+          />
+        </>
+      )}
 
       {/* Excel Import Modal */}
       <ExcelImportModal
@@ -483,5 +633,13 @@ export default function AllTicketsPage() {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+export default function AllTicketsPage() {
+  return (
+    <Suspense fallback={<div className="py-20 text-center"><LoadingSpinner size="lg" text="Loading Support Tickets..." /></div>}>
+      <TicketsPageContent />
+    </Suspense>
   );
 }

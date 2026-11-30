@@ -68,11 +68,6 @@ export default function Contact360Page() {
   const [directoryTotalPages, setDirectoryTotalPages] = useState(1);
   const [directoryTotal, setDirectoryTotal] = useState(0);
 
-  // Quick switch search input (for the detail header)
-  const [switchSearch, setSwitchSearch] = useState('');
-  const [switchResults, setSwitchResults] = useState<any[]>([]);
-  const [isSwitching, setIsSwitching] = useState(false);
-
   // Determine whether to show Detail View or Directory View
   const isDetailView = Boolean(paramId || paramPhone);
 
@@ -148,30 +143,7 @@ export default function Contact360Page() {
     fetchDirectory();
   };
 
-  // Switch search inside Detail View
-  const handleSwitchSearchSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!switchSearch.trim()) return;
-
-    setIsSwitching(true);
-    try {
-      const res = await api.get('/contact-360', { params: { search: switchSearch.trim() } });
-      if (res.data?.success && res.data.data?.matches) {
-        setSwitchResults(res.data.data.matches);
-        if (res.data.data.matches.length === 0) {
-          toast.info('No matching contacts found');
-        }
-      }
-    } catch {
-      toast.error('Search failed');
-    } finally {
-      setIsSwitching(false);
-    }
-  };
-
   const handleSelectContact = (item: any) => {
-    setSwitchResults([]);
-    setSwitchSearch('');
     if (item.id) {
       router.push(`/contact-360?id=${item.id}`);
     } else if (item.phone) {
@@ -234,52 +206,37 @@ export default function Contact360Page() {
 
   return (
     <div className="space-y-6 pb-20 max-w-7xl mx-auto">
-      {/* 1. Page Header */}
-      <PageHeader
-        title={isDetailView ? "Client 360° Profile & Engagement History" : "Comprehensive Client & User 360° Directory"}
-        subtitle={
-          isDetailView
-            ? "Complete chronological conversation timeline, agent interactions, support ticket lifecycle, and audio recordings"
-            : "Browse and select any customer or lead in the CRM to inspect their unified 360° omnichannel communication records"
-        }
-        breadcrumbs={[
-          { label: 'Dashboard', href: '/dashboard' },
-          { label: 'Client 360 Explorer', href: '/contact-360' },
-          ...(isDetailView && contact ? [{ label: `${contact.first_name} ${contact.last_name || ''}`.trim() }] : []),
-        ]}
-        actions={
-          <div className="flex items-center gap-2">
-            {isDetailView && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={handleBackToDirectory}
-                className="h-9 gap-1.5 text-xs font-semibold border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
-              >
-                <ArrowLeft className="h-3.5 w-3.5 text-slate-600 dark:text-slate-400" /> Back to Client Directory
-              </Button>
-            )}
-            <Link href="/calling/inbound">
-              <Button size="sm" variant="outline" className="h-9 gap-1.5 text-xs font-semibold border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900">
-                <PhoneIncoming className="h-3.5 w-3.5 text-blue-600" /> Call Logs Hub
-              </Button>
-            </Link>
-            <Link href="/leads">
-              <Button size="sm" variant="outline" className="h-9 gap-1.5 text-xs font-semibold border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900">
-                <UserCheck className="h-3.5 w-3.5 text-indigo-600" /> Leads Hub
-              </Button>
-            </Link>
-          </div>
-        }
-      />
-
       {/* ========================================================================= */}
       {/* VIEW A: DIRECTORY TABLE (Displayed when no specific contact is selected) */}
       {/* ========================================================================= */}
-      {!isDetailView && (
-        <div className="space-y-4">
+      {!isDetailView ? (
+        <div className="space-y-6">
+          {/* Directory Header */}
+          <PageHeader
+            title="Comprehensive Client & User 360° Directory"
+            subtitle="Browse and select any customer or lead in the CRM to inspect their unified 360° omnichannel communication records"
+            breadcrumbs={[
+              { label: 'Dashboard', href: '/dashboard' },
+              { label: 'Client 360 Explorer' },
+            ]}
+            actions={
+              <div className="flex items-center gap-2">
+                <Link href="/calling/inbound">
+                  <Button size="sm" variant="outline" className="h-9 gap-1.5 text-xs font-semibold border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900">
+                    <PhoneIncoming className="h-3.5 w-3.5 text-blue-600" /> Call Logs Hub
+                  </Button>
+                </Link>
+                <Link href="/leads">
+                  <Button size="sm" variant="outline" className="h-9 gap-1.5 text-xs font-semibold border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900">
+                    <UserCheck className="h-3.5 w-3.5 text-indigo-600" /> Leads Hub
+                  </Button>
+                </Link>
+              </div>
+            }
+          />
+
           {/* Filter & Search Bar */}
-          <Card className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 shadow-xs">
+          <Card className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs">
             <CardContent className="p-4">
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                 {/* Search Form */}
@@ -290,7 +247,7 @@ export default function Contact360Page() {
                       placeholder="Search by client name, phone number, company, or email..."
                       value={directorySearch}
                       onChange={(e) => setDirectorySearch(e.target.value)}
-                      className="h-9 pl-9 text-xs bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700"
+                      className="h-9 pl-9 text-xs bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700"
                     />
                   </div>
                   <Button
@@ -319,7 +276,7 @@ export default function Contact360Page() {
                 {/* Contact Type Filter Tabs */}
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Filter Type:</span>
-                  <div className="flex items-center rounded-lg border border-slate-200 dark:border-slate-800 p-0.5 bg-slate-100 dark:bg-slate-800">
+                  <div className="flex items-center rounded-lg border border-slate-200 dark:border-slate-800 p-0.5 bg-slate-50 dark:bg-slate-800">
                     <button
                       type="button"
                       onClick={() => {
@@ -369,7 +326,7 @@ export default function Contact360Page() {
           </Card>
 
           {/* Directory Table */}
-          <Card className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 shadow-xs overflow-hidden">
+          <Card className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs overflow-hidden">
             <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Users className="h-4 w-4 text-indigo-600" />
@@ -378,7 +335,7 @@ export default function Contact360Page() {
                 </h3>
               </div>
               <span className="text-xs text-slate-500">
-                Click any contact or &quot;Explore 360° Profile&quot; to view complete interaction history
+                Click any client to view their 360° interaction profile
               </span>
             </div>
 
@@ -421,9 +378,8 @@ export default function Contact360Page() {
                         <tr
                           key={c.id}
                           onClick={() => handleSelectContact(c)}
-                          className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 cursor-pointer transition-colors"
+                          className="hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer transition-colors"
                         >
-                          {/* Name */}
                           <td className="py-3 px-4">
                             <div className="flex items-center gap-2.5">
                               <div
@@ -441,7 +397,6 @@ export default function Contact360Page() {
                             </div>
                           </td>
 
-                          {/* Type */}
                           <td className="py-3 px-3">
                             <span
                               className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${
@@ -454,7 +409,6 @@ export default function Contact360Page() {
                             </span>
                           </td>
 
-                          {/* Phone */}
                           <td className="py-3 px-4">
                             <div className="flex items-center gap-1.5 font-mono text-slate-700 dark:text-slate-300 font-medium">
                               <span>{c.phone || '-'}</span>
@@ -474,7 +428,6 @@ export default function Contact360Page() {
                             </div>
                           </td>
 
-                          {/* Company */}
                           <td className="py-3 px-4 text-slate-600 dark:text-slate-400">
                             {c.company ? (
                               <div className="truncate max-w-[150px]" title={c.company}>
@@ -485,7 +438,6 @@ export default function Contact360Page() {
                             )}
                           </td>
 
-                          {/* Email */}
                           <td className="py-3 px-4 text-slate-600 dark:text-slate-400">
                             {c.email ? (
                               <div className="truncate max-w-[160px]" title={c.email}>
@@ -496,12 +448,10 @@ export default function Contact360Page() {
                             )}
                           </td>
 
-                          {/* Status */}
                           <td className="py-3 px-3">
                             <StatusBadge status={c.status || 'Active'} />
                           </td>
 
-                          {/* Assigned Agent */}
                           <td className="py-3 px-4 text-slate-700 dark:text-slate-300">
                             {c.assigned_to_name ? (
                               <span className="font-medium text-slate-800 dark:text-slate-200">
@@ -512,12 +462,10 @@ export default function Contact360Page() {
                             )}
                           </td>
 
-                          {/* Onboarding Date */}
                           <td className="py-3 px-4 text-slate-500 font-mono text-[11px]">
                             {formatDate(c.created_at)}
                           </td>
 
-                          {/* Action */}
                           <td className="py-3 px-4 text-right" onClick={(e) => e.stopPropagation()}>
                             <Button
                               size="sm"
@@ -567,80 +515,62 @@ export default function Contact360Page() {
             )}
           </Card>
         </div>
-      )}
+      ) : (
+        /* ========================================================================= */
+        /* VIEW B: COMPREHENSIVE 360° DETAIL PROFILE (Clean, minimal, no heavy backgrounds) */
+        /* ========================================================================= */
+        <div className="space-y-5">
+          {/* 1. Clean Top Bar (No large PageHeader, no switch search bar) */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
+            <div className="flex items-center gap-3">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={handleBackToDirectory}
+                className="h-8 px-2.5 text-xs font-semibold gap-1.5 border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:text-slate-900"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" /> Back to Directory
+              </Button>
 
-      {/* ========================================================================= */}
-      {/* VIEW B: COMPREHENSIVE 360° DETAIL PROFILE (Displayed when contact selected) */}
-      {/* ========================================================================= */}
-      {isDetailView && (
-        <>
-          {/* Quick Contact Switcher & Search Bar */}
-          <Card className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 shadow-xs">
-            <CardContent className="p-3.5 space-y-3">
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-                <form onSubmit={handleSwitchSearchSubmit} className="flex items-center gap-2 flex-1 max-w-xl">
-                  <div className="relative flex-1">
-                    <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-                    <Input
-                      placeholder="Switch contact: search by name, phone (+91...), company..."
-                      value={switchSearch}
-                      onChange={(e) => setSwitchSearch(e.target.value)}
-                      className="h-9 pl-9 text-xs bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700"
-                    />
-                  </div>
-                  <Button
-                    type="submit"
-                    disabled={isSwitching || !switchSearch.trim()}
-                    size="sm"
-                    className="h-9 px-4 text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white shrink-0"
-                  >
-                    {isSwitching ? 'Searching...' : 'Find Contact'}
-                  </Button>
-                </form>
-
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={handleBackToDirectory}
-                  className="h-9 gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 border-slate-300 dark:border-slate-700"
-                >
-                  <ArrowLeft className="h-3.5 w-3.5" /> Back to All Clients
-                </Button>
+              <div className="flex items-center gap-2 text-xs text-slate-500">
+                <Link href="/dashboard" className="hover:text-slate-800 dark:hover:text-slate-200">Dashboard</Link>
+                <span>/</span>
+                <button type="button" onClick={handleBackToDirectory} className="hover:text-slate-800 dark:hover:text-slate-200">
+                  Client Directory
+                </button>
+                <span>/</span>
+                <span className="font-bold text-slate-900 dark:text-slate-100">
+                  {contact ? `${contact.first_name} ${contact.last_name || ''}`.trim() : 'Client Profile'}
+                </span>
               </div>
+            </div>
 
-              {/* Live Switch Results Dropdown */}
-              {switchResults.length > 0 && (
-                <div className="p-2 border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 shadow-md space-y-1 max-h-56 overflow-y-auto">
-                  <div className="px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    Select Contact ({switchResults.length} matches):
-                  </div>
-                  {switchResults.map((item) => (
-                    <button
-                      type="button"
-                      key={item.id || item.phone}
-                      onClick={() => handleSelectContact(item)}
-                      className="w-full flex items-center justify-between p-2 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800 text-left transition-colors text-xs"
-                    >
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-slate-900 dark:text-slate-100">
-                          {item.first_name} {item.last_name || ''}
-                        </span>
-                        <span className="font-mono text-slate-500 text-[11px]">({item.phone})</span>
-                        {item.company && <span className="text-slate-400 text-[11px]">• {item.company}</span>}
-                      </div>
-                      <Badge variant="outline" className="text-[10px] px-1.5 py-0">
-                        {item.contact_type || 'Lead'}
-                      </Badge>
-                    </button>
-                  ))}
-                </div>
+            {/* Quick Actions */}
+            <div className="flex items-center gap-2">
+              <Button
+                onClick={handleInitiateCall}
+                disabled={isCalling}
+                className="h-8 px-3.5 font-bold text-xs gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs"
+              >
+                <PhoneOutgoing className="h-3.5 w-3.5" />
+                {isCalling ? 'Connecting Bridge...' : 'Call Customer Now'}
+              </Button>
+
+              {contact?.id && (
+                <Link href={`/tickets/create?leadId=${contact.id}`}>
+                  <Button variant="outline" size="sm" className="h-8 px-3 text-xs font-semibold gap-1.5 border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900">
+                    <Headphones className="h-3.5 w-3.5 text-indigo-600" /> Create Ticket
+                  </Button>
+                </Link>
               )}
-            </CardContent>
-          </Card>
+            </div>
+          </div>
 
           {/* Loading state */}
           {isLoadingDetail ? (
-            <LoadingSpinner size="lg" text="Loading comprehensive Client 360 profile..." />
+            <div className="py-24 text-center">
+              <LoadingSpinner size="lg" text="Loading client profile..." />
+            </div>
           ) : !contact ? (
             <Card className="border border-slate-200 dark:border-slate-800 text-center py-12 bg-white dark:bg-slate-900">
               <CardContent className="space-y-3">
@@ -658,16 +588,16 @@ export default function Contact360Page() {
             </Card>
           ) : (
             <>
-              {/* 2. Hero Profile Card (Client Onboarding Date & Core Identity) */}
-              <Card className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 shadow-xs overflow-hidden">
-                <CardContent className="p-6">
-                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-                    {/* Left: Contact Identity */}
-                    <div className="flex items-start gap-4">
+              {/* 2. Client Profile Card (Minimal Backgrounds, Crisp Typography) */}
+              <Card className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs">
+                <CardContent className="p-5">
+                  <div className="flex flex-col md:flex-row md:items-start justify-between gap-5">
+                    {/* Identity & Details */}
+                    <div className="flex items-start gap-3.5">
                       <div
-                        className={`w-14 h-14 rounded-xl flex items-center justify-center font-bold text-xl shrink-0 ${
+                        className={`w-12 h-12 rounded-full flex items-center justify-center font-bold text-lg shrink-0 border ${
                           contact.contact_type === 'Customer'
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950 dark:text-emerald-300 dark:border-emerald-800'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950 dark:text-emerald-300 dark:border-emerald-800'
                             : 'bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-950 dark:text-indigo-300 dark:border-indigo-800'
                         }`}
                       >
@@ -675,16 +605,16 @@ export default function Contact360Page() {
                       </div>
 
                       <div className="space-y-1.5">
-                        <div className="flex flex-wrap items-center gap-2.5">
-                          <h2 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100 tracking-tight">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100 tracking-tight">
                             {contact.first_name} {contact.last_name || ''}
                           </h2>
                           <StatusBadge status={contact.status || 'Active'} />
                           {contact.priority && <PriorityBadge priority={contact.priority} />}
                           <span
-                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold ${
+                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold border ${
                               contact.contact_type === 'Customer'
-                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-400 dark:border-emerald-800'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-400 dark:border-emerald-800'
                                 : 'bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-400 dark:border-indigo-800'
                             }`}
                           >
@@ -692,14 +622,15 @@ export default function Contact360Page() {
                           </span>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-600 dark:text-slate-400">
-                          <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-800 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 font-mono font-bold text-xs text-slate-900 dark:text-slate-100">
+                        {/* Clean Contact Info (No background boxes) */}
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-400 pt-0.5">
+                          <div className="flex items-center gap-1.5 font-mono font-semibold text-slate-900 dark:text-slate-100">
                             <Phone className="h-3.5 w-3.5 text-emerald-600" />
                             <span>{contact.phone}</span>
                             <button
                               type="button"
                               onClick={() => copyPhone(contact.phone)}
-                              className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors ml-1"
+                              className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-0.5"
                               title="Copy Phone"
                             >
                               <Copy className="h-3 w-3" />
@@ -707,7 +638,7 @@ export default function Contact360Page() {
                           </div>
 
                           {contact.company && (
-                            <span className="flex items-center gap-1 font-medium text-slate-800 dark:text-slate-200">
+                            <span className="flex items-center gap-1 text-slate-700 dark:text-slate-300 font-medium">
                               <Building className="h-3.5 w-3.5 text-slate-400" /> {contact.company}
                             </span>
                           )}
@@ -720,67 +651,47 @@ export default function Contact360Page() {
 
                           {(contact.city || contact.state) && (
                             <span className="flex items-center gap-1 text-slate-600 dark:text-slate-400">
-                              <MapPin className="h-3.5 w-3.5 text-slate-400" /> {contact.city}
-                              {contact.city && contact.state ? ', ' : ''}
-                              {contact.state}
+                              <MapPin className="h-3.5 w-3.5 text-slate-400" />
+                              {contact.city}{contact.city && contact.state ? ', ' : ''}{contact.state}
                             </span>
                           )}
                         </div>
 
-                        {/* Client Onboarding Date & Source */}
-                        <div className="flex flex-wrap items-center gap-2.5 pt-2 text-xs">
-                          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300">
-                            <Calendar className="h-3.5 w-3.5 text-indigo-600" />
-                            <span className="text-slate-500">Client Onboarding Date:</span>
-                            <span className="font-bold text-slate-800 dark:text-slate-200">
-                              {formatDate(contact.created_at)}
-                            </span>
-                          </div>
+                        {/* Clean Metadata Line (Plain text with bullets, no background boxes) */}
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 pt-1.5 border-t border-slate-100 dark:border-slate-800 mt-2">
+                          <span className="flex items-center gap-1">
+                            <Calendar className="h-3.5 w-3.5 text-slate-400" />
+                            Onboarded: <strong className="text-slate-800 dark:text-slate-200 font-medium">{formatDate(contact.created_at)}</strong>
+                          </span>
 
                           {contact.source_name && (
-                            <div className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-500">
-                              <span>Origin Channel:</span>
-                              <span className="font-semibold text-slate-800 dark:text-slate-200">{contact.source_name}</span>
-                            </div>
+                            <>
+                              <span>•</span>
+                              <span>
+                                Source: <strong className="text-slate-800 dark:text-slate-200 font-medium">{contact.source_name}</strong>
+                              </span>
+                            </>
                           )}
 
                           {contact.assigned_to_name && (
-                            <div className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-indigo-50/60 dark:bg-indigo-950/40 border border-indigo-200/60 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300">
-                              <UserCheck className="h-3.5 w-3.5" />
-                              <span>Assigned Executive:</span>
-                              <span className="font-bold">{contact.assigned_to_name}</span>
-                            </div>
+                            <>
+                              <span>•</span>
+                              <span className="flex items-center gap-1">
+                                <UserCheck className="h-3.5 w-3.5 text-indigo-600" />
+                                Assigned: <strong className="text-indigo-600 dark:text-indigo-400 font-medium">{contact.assigned_to_name}</strong>
+                              </span>
+                            </>
                           )}
                         </div>
                       </div>
-                    </div>
-
-                    {/* Right: Quick Action Buttons */}
-                    <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 shrink-0">
-                      <Button
-                        onClick={handleInitiateCall}
-                        disabled={isCalling}
-                        className="h-9 px-4 font-semibold text-xs gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs"
-                      >
-                        <PhoneOutgoing className="h-3.5 w-3.5" />
-                        {isCalling ? 'Connecting Bridge...' : 'Call Customer Now'}
-                      </Button>
-
-                      {contact.id && (
-                        <Link href={`/tickets/create?leadId=${contact.id}`}>
-                          <Button variant="outline" className="h-9 px-3.5 text-xs font-semibold gap-1.5 border-slate-300 dark:border-slate-700">
-                            <Headphones className="h-3.5 w-3.5 text-indigo-600" /> Create Ticket
-                          </Button>
-                        </Link>
-                      )}
                     </div>
                   </div>
                 </CardContent>
               </Card>
 
-              {/* 3. KPI Metric Cards */}
+              {/* 3. KPI Metric Cards (Crisp White/Dark Backgrounds, Clean Hairline Borders) */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <Card className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 shadow-xs">
+                <Card className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs">
                   <CardContent className="p-4 space-y-1">
                     <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                       Total Calls Logged
@@ -797,7 +708,7 @@ export default function Contact360Page() {
                   </CardContent>
                 </Card>
 
-                <Card className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 shadow-xs">
+                <Card className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs">
                   <CardContent className="p-4 space-y-1">
                     <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                       Initial Point of Contact
@@ -811,7 +722,7 @@ export default function Contact360Page() {
                   </CardContent>
                 </Card>
 
-                <Card className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 shadow-xs">
+                <Card className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs">
                   <CardContent className="p-4 space-y-1">
                     <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                       Agents Involved
@@ -823,7 +734,7 @@ export default function Contact360Page() {
                   </CardContent>
                 </Card>
 
-                <Card className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 shadow-xs">
+                <Card className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs">
                   <CardContent className="p-4 space-y-1">
                     <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                       Support Tickets
@@ -831,9 +742,9 @@ export default function Contact360Page() {
                     <div className="flex items-baseline justify-between">
                       <h4 className="text-2xl font-bold text-slate-900 dark:text-slate-100">{metrics.totalTickets ?? 0}</h4>
                       <span
-                        className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                        className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold border ${
                           metrics.openTickets > 0
-                            ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                            ? 'bg-amber-50 text-amber-700 border-amber-200'
                             : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                         }`}
                       >
@@ -847,12 +758,12 @@ export default function Contact360Page() {
                 </Card>
               </div>
 
-              {/* 4. Highlight Box: Initial Interaction Record */}
+              {/* 4. Highlight Box: Initial Interaction Record (Clean White Card) */}
               {firstInteraction && (
-                <Card className="border border-indigo-100 dark:border-indigo-900/60 bg-indigo-50/30 dark:bg-indigo-950/20 shadow-xs">
-                  <CardHeader className="pb-2">
+                <Card className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs">
+                  <CardHeader className="pb-3 border-b border-slate-100 dark:border-slate-800">
                     <div className="flex items-center justify-between">
-                      <CardTitle className="text-xs font-bold uppercase tracking-wider flex items-center gap-2 text-indigo-900 dark:text-indigo-300">
+                      <CardTitle className="text-xs font-bold uppercase tracking-wider flex items-center gap-2 text-indigo-600 dark:text-indigo-400">
                         <Sparkles className="h-3.5 w-3.5 text-indigo-600" />
                         Initial Interaction Record
                       </CardTitle>
@@ -860,15 +771,12 @@ export default function Contact360Page() {
                         First Point of Contact
                       </Badge>
                     </div>
-                    <CardDescription className="text-xs text-slate-500">
-                      The very first telephony conversation logged with this client
-                    </CardDescription>
                   </CardHeader>
-                  <CardContent>
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+                  <CardContent className="pt-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                       <div className="space-y-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-bold text-xs text-slate-900 dark:text-slate-100">
+                        <div className="flex items-center gap-2 flex-wrap text-xs">
+                          <span className="font-bold text-slate-900 dark:text-slate-100">
                             First Agent: <span className="text-indigo-600 dark:text-indigo-400">{firstInteraction.firstAgentName}</span>
                           </span>
                           {firstInteraction.firstAgentExtension && (
@@ -890,7 +798,7 @@ export default function Contact360Page() {
                         </div>
 
                         {firstInteraction.firstCallNotes && (
-                          <p className="text-xs text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-slate-800 p-2 rounded border border-slate-200 dark:border-slate-700 mt-2">
+                          <p className="text-xs text-slate-700 dark:text-slate-300 pt-1">
                             <span className="font-semibold text-slate-500">Remarks: </span>
                             {firstInteraction.firstCallNotes}
                           </p>
@@ -910,7 +818,7 @@ export default function Contact360Page() {
                 </Card>
               )}
 
-              {/* 5. Tabs: Detailed Interaction History */}
+              {/* 5. Detailed Interaction Tabs */}
               <Tabs defaultValue="calls" className="w-full space-y-4">
                 <TabsList className="bg-slate-100 dark:bg-slate-800 p-1 rounded-lg h-auto flex flex-wrap gap-1">
                   <TabsTrigger
@@ -948,7 +856,7 @@ export default function Contact360Page() {
 
                 {/* TAB 1: ALL CALLS & CHRONOLOGICAL AGENT TIMELINE */}
                 <TabsContent value="calls" className="m-0 space-y-4">
-                  <Card className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 shadow-xs">
+                  <Card className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs">
                     <CardHeader className="pb-3 border-b border-slate-100 dark:border-slate-800">
                       <div className="flex items-center justify-between">
                         <div>
@@ -966,7 +874,7 @@ export default function Contact360Page() {
                           variant="outline"
                           onClick={handleInitiateCall}
                           disabled={isCalling}
-                          className="h-8 text-xs font-semibold gap-1.5 border-slate-300 dark:border-slate-700"
+                          className="h-8 text-xs font-semibold gap-1.5 border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
                         >
                           <PhoneOutgoing className="h-3.5 w-3.5 text-emerald-600" /> Call Client Now
                         </Button>
@@ -988,8 +896,8 @@ export default function Contact360Page() {
                                 key={cl.id || idx}
                                 className={`p-3.5 rounded-lg border transition-all ${
                                   isLatest
-                                    ? 'bg-indigo-50/20 dark:bg-indigo-950/10 border-indigo-200 dark:border-indigo-800/80'
-                                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
+                                    ? 'border-indigo-300 dark:border-indigo-800 bg-white dark:bg-slate-900 shadow-2xs'
+                                    : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
                                 }`}
                               >
                                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1024,7 +932,7 @@ export default function Contact360Page() {
                                     </div>
 
                                     {cl.notes && (
-                                      <p className="text-xs text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-slate-800 p-2 rounded border border-slate-200 dark:border-slate-700 mt-2">
+                                      <p className="text-xs text-slate-700 dark:text-slate-300 pt-1">
                                         <span className="font-semibold text-slate-500">Call Notes: </span>
                                         {cl.notes}
                                       </p>
@@ -1056,7 +964,7 @@ export default function Contact360Page() {
 
                 {/* TAB 2: SUPPORT TICKETS */}
                 <TabsContent value="tickets" className="m-0 space-y-4">
-                  <Card className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 shadow-xs">
+                  <Card className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs">
                     <CardHeader className="pb-3 border-b border-slate-100 dark:border-slate-800">
                       <div className="flex items-center justify-between">
                         <div>
@@ -1118,7 +1026,7 @@ export default function Contact360Page() {
                               </div>
 
                               <Link href={`/tickets/${t.id}`}>
-                                <Button size="sm" variant="outline" className="h-7 text-xs font-semibold gap-1 shrink-0">
+                                <Button size="sm" variant="outline" className="h-7 text-xs font-semibold gap-1 shrink-0 border-slate-300 dark:border-slate-700">
                                   Ticket Details <ArrowRight className="h-3 w-3" />
                                 </Button>
                               </Link>
@@ -1132,7 +1040,7 @@ export default function Contact360Page() {
 
                 {/* TAB 3: FOLLOW-UPS & REMINDERS */}
                 <TabsContent value="followups" className="m-0 space-y-4">
-                  <Card className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 shadow-xs">
+                  <Card className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs">
                     <CardHeader className="pb-3 border-b border-slate-100 dark:border-slate-800">
                       <div className="flex items-center justify-between">
                         <div>
@@ -1188,7 +1096,7 @@ export default function Contact360Page() {
 
                 {/* TAB 4: AUDIT ACTIVITY LOG */}
                 <TabsContent value="activities" className="m-0 space-y-4">
-                  <Card className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 shadow-xs">
+                  <Card className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs">
                     <CardHeader className="pb-3 border-b border-slate-100 dark:border-slate-800">
                       <CardTitle className="text-sm font-bold flex items-center gap-2 text-slate-900 dark:text-slate-100">
                         <History className="h-4 w-4 text-indigo-600" />
@@ -1230,7 +1138,7 @@ export default function Contact360Page() {
               </Tabs>
             </>
           )}
-        </>
+        </div>
       )}
     </div>
   );
