@@ -47,14 +47,38 @@ import {
   Info,
 } from 'lucide-react';
 import Link from 'next/link';
+import { useSearchParams, useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import api from '@/services/api';
 import { useAuth } from '@/contexts/AuthContext';
+import { AddLeadTab } from '@/components/leads/AddLeadTab';
+import { LeadPipelineTab } from '@/components/leads/LeadPipelineTab';
+import { LeadAssignmentTab } from '@/components/leads/LeadAssignmentTab';
+import { LeadSourcesTab } from '@/components/leads/LeadSourcesTab';
+import { LostLeadsTab } from '@/components/leads/LostLeadsTab';
 
 export default function LeadsPage() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const tabFromQuery = searchParams.get('tab') as 'all' | 'add' | 'batches' | 'pipeline' | 'assignment' | 'sources' | 'lost' | null;
+
   const { user: currentUser } = useAuth();
   const isSuperAdmin = currentUser?.roleName === 'Super Admin';
-  const [activeTab, setActiveTab] = useState<'all' | 'batches' | 'pipeline' | 'assignment' | 'sources' | 'lost'>('all');
+  const [activeTab, setActiveTab] = useState<'all' | 'add' | 'batches' | 'pipeline' | 'assignment' | 'sources' | 'lost'>(
+    tabFromQuery || 'all'
+  );
+
+  useEffect(() => {
+    if (tabFromQuery && tabFromQuery !== activeTab) {
+      setActiveTab(tabFromQuery);
+    }
+  }, [tabFromQuery]);
+
+  const handleTabChange = (tab: 'all' | 'add' | 'batches' | 'pipeline' | 'assignment' | 'sources' | 'lost') => {
+    setActiveTab(tab);
+    setSelectedBatch(null);
+    router.replace(`/leads?tab=${tab}`, { scroll: false });
+  };
   const [leads, setLeads] = useState<Lead[]>([]);
   const [pagination, setPagination] = useState<PaginationMeta>({
     page: 1,
@@ -584,23 +608,23 @@ export default function LeadsPage() {
               label="Export Excel"
             />
 
-            <Link href="/leads/add">
-              <Button size="sm" className="h-9 gap-1.5 text-xs font-semibold bg-primary hover:bg-primary/90 text-primary-foreground">
-                <Plus className="h-3.5 w-3.5" /> Add Lead
-              </Button>
-            </Link>
+            <Button
+              size="sm"
+              onClick={() => handleTabChange('add')}
+              className="h-9 gap-1.5 text-xs font-semibold bg-primary hover:bg-primary/90 text-primary-foreground"
+            >
+              <Plus className="h-3.5 w-3.5" /> Add Lead
+            </Button>
           </div>
         }
       />
 
       {/* Unified Tabbed Navigation Hub */}
-      <div className="flex items-center gap-2 border-b border-border pb-1 overflow-x-auto">
+      <div className="flex items-center gap-2 border-b border-border pb-1 overflow-x-auto no-scrollbar">
+        {/* Tab 1: All Leads */}
         <button
-          onClick={() => {
-            setActiveTab('all');
-            setSelectedBatch(null);
-          }}
-          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg transition-all ${
+          onClick={() => handleTabChange('all')}
+          className={`flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg transition-all ${
             activeTab === 'all'
               ? 'bg-primary text-primary-foreground shadow-sm'
               : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
@@ -613,59 +637,86 @@ export default function LeadsPage() {
           </span>
         </button>
 
+        {/* Tab 2: Add Lead */}
         <button
-          onClick={() => {
-            setActiveTab('batches');
-            setSelectedBatch(null);
-          }}
-          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg transition-all ${
+          onClick={() => handleTabChange('add')}
+          className={`flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg transition-all ${
+            activeTab === 'add'
+              ? 'bg-primary text-primary-foreground shadow-sm'
+              : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
+          }`}
+        >
+          <Plus className="h-3.5 w-3.5" />
+          Add Lead
+        </button>
+
+        {/* Tab 3: Lead Pipeline */}
+        <button
+          onClick={() => handleTabChange('pipeline')}
+          className={`flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg transition-all ${
+            activeTab === 'pipeline'
+              ? 'bg-primary text-primary-foreground shadow-sm'
+              : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
+          }`}
+        >
+          <Kanban className="h-3.5 w-3.5" />
+          Lead Pipeline
+        </button>
+
+        {/* Tab 4: Lead Assignment */}
+        <button
+          onClick={() => handleTabChange('assignment')}
+          className={`flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg transition-all ${
+            activeTab === 'assignment'
+              ? 'bg-primary text-primary-foreground shadow-sm'
+              : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
+          }`}
+        >
+          <UserPlus className="h-3.5 w-3.5" />
+          Lead Assignment
+        </button>
+
+        {/* Tab 5: Lead Sources */}
+        <button
+          onClick={() => handleTabChange('sources')}
+          className={`flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg transition-all ${
+            activeTab === 'sources'
+              ? 'bg-primary text-primary-foreground shadow-sm'
+              : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
+          }`}
+        >
+          <Compass className="h-3.5 w-3.5" />
+          Lead Sources
+        </button>
+
+        {/* Tab 6: Lead Batches & Campaigns */}
+        <button
+          onClick={() => handleTabChange('batches')}
+          className={`flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg transition-all ${
             activeTab === 'batches'
               ? 'bg-primary text-primary-foreground shadow-sm'
               : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
           }`}
         >
           <Layers className="h-3.5 w-3.5" />
-          Lead Batches & Campaigns
+          Lead Batches
           <span className="ml-1 px-1.5 py-0.5 rounded-full text-[10px] bg-white/20">
             {batches.length}
           </span>
         </button>
 
-        <Link href="/leads/pipeline">
-          <button
-            className="flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-all"
-          >
-            <Kanban className="h-3.5 w-3.5" />
-            Pipeline Board
-          </button>
-        </Link>
-
-        <Link href="/leads/assignment">
-          <button
-            className="flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-all"
-          >
-            <UserPlus className="h-3.5 w-3.5" />
-            Lead Assignment
-          </button>
-        </Link>
-
-        <Link href="/leads/sources">
-          <button
-            className="flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-all"
-          >
-            <Compass className="h-3.5 w-3.5" />
-            Lead Sources
-          </button>
-        </Link>
-
-        <Link href="/leads/lost">
-          <button
-            className="flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-all"
-          >
-            <UserX className="h-3.5 w-3.5" />
-            Lost Leads & Winback
-          </button>
-        </Link>
+        {/* Tab 7: Lost Leads */}
+        <button
+          onClick={() => handleTabChange('lost')}
+          className={`flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg transition-all ${
+            activeTab === 'lost'
+              ? 'bg-primary text-primary-foreground shadow-sm'
+              : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
+          }`}
+        >
+          <UserX className="h-3.5 w-3.5" />
+          Lost Leads
+        </button>
       </div>
 
       {/* TAB 1: Main Leads Table (All Leads) */}
@@ -1249,6 +1300,37 @@ export default function LeadsPage() {
             </>
           )}
         </div>
+      )}
+
+      {/* TAB 3: Add Lead Form */}
+      {activeTab === 'add' && (
+        <AddLeadTab
+          onSuccess={() => {
+            handleTabChange('all');
+            fetchLeads();
+          }}
+          onCancel={() => handleTabChange('all')}
+        />
+      )}
+
+      {/* TAB 4: Lead Pipeline Kanban Board */}
+      {activeTab === 'pipeline' && (
+        <LeadPipelineTab onAddLead={() => handleTabChange('add')} />
+      )}
+
+      {/* TAB 5: Lead Assignment & Distribution */}
+      {activeTab === 'assignment' && (
+        <LeadAssignmentTab />
+      )}
+
+      {/* TAB 6: Lead Sources */}
+      {activeTab === 'sources' && (
+        <LeadSourcesTab />
+      )}
+
+      {/* TAB 7: Lost Leads & Winback */}
+      {activeTab === 'lost' && (
+        <LostLeadsTab />
       )}
 
       {/* Excel Import Modal */}
