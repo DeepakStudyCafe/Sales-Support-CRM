@@ -434,7 +434,7 @@ export class LeadRepository extends BaseRepository {
         await this.addActivity({
           leadId,
           activityType: 'NOTE',
-          description: `Remarks updated: ${notes.slice(0, 80)}${notes.length > 80 ? '...' : ''}`,
+          description: notes.trim(),
           performedBy: userId,
         });
       } catch {}

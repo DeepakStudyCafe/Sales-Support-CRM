@@ -129,22 +129,65 @@ export function QuickManageModal({
         }
       }
 
-      // Add background/creation note entry if entity has notes or description
-      const initialNotes = entity.notes || entity.description;
-      if (initialNotes && initialNotes.trim()) {
-        const hasBgAlready = fetched.some(
-          (a) => a.activity_type === 'BACKGROUND_NOTE' || (a.description && a.description === initialNotes)
-        );
-        if (!hasBgAlready) {
-          fetched.unshift({
-            id: 'background-initial',
-            activity_type: 'BACKGROUND_NOTE',
-            description: initialNotes,
-            performed_by_name: entity.created_by_name || 'Account Origin',
-            created_at: entity.created_at || new Date().toISOString(),
-            isBackground: true,
-          });
+      // Clean up activity descriptions (strip legacy "Remarks updated: " prefix)
+      fetched = fetched.map((a: any) => {
+        let cleanDesc = a.description || a.note || a.details || a.message || '';
+        if (cleanDesc.startsWith('Remarks updated: ')) {
+          cleanDesc = cleanDesc.replace(/^Remarks updated:\s*/, '');
         }
+        return {
+          ...a,
+          description: cleanDesc,
+        };
+      });
+
+      // Parse multi-part notes separated by dashes (---)
+      const rawNotes = entity.notes || entity.description || '';
+      if (rawNotes.trim()) {
+        const segments = rawNotes
+          .split(/\r?\n?-{3,}\r?\n?/)
+          .map((s: string) => s.trim())
+          .filter(Boolean);
+
+        segments.forEach((segment: string, idx: number) => {
+          const exists = fetched.some((a) => {
+            const desc = (a.description || '').trim();
+            return desc === segment || desc.includes(segment);
+          });
+
+          if (!exists) {
+            fetched.push({
+              id: `parsed-note-${idx}`,
+              activity_type: idx === 0 ? 'CLIENT_REQUIREMENT' : 'NOTE',
+              description: segment,
+              performed_by_name:
+                idx === 0
+                  ? entity.created_by_name || 'Account Origin'
+                  : entity.assigned_to_name || entity.assignedToName || 'Assigned Agent',
+              created_at:
+                idx === 0
+                  ? entity.created_at || new Date().toISOString()
+                  : entity.updated_at || entity.created_at || new Date().toISOString(),
+            });
+          }
+        });
+      }
+
+      // Add assignment milestone if assigned agent exists and not already in activities
+      const hasAssignmentActivity = fetched.some((a: any) => {
+        const t = (a.activity_type || '').toUpperCase();
+        const d = (a.description || '').toLowerCase();
+        return t.includes('ASSIGN') || d.includes('assigned to');
+      });
+
+      if (!hasAssignmentActivity && (entity.assigned_to_name || entity.assignedToName)) {
+        fetched.push({
+          id: 'initial-assignment-milestone',
+          activity_type: 'ASSIGNMENT',
+          description: `Assigned to ${entity.assigned_to_name || entity.assignedToName}`,
+          performed_by_name: entity.created_by_name || 'Admin / System',
+          created_at: entity.created_at || new Date().toISOString(),
+        });
       }
 
       // Sort by newest first
@@ -290,64 +333,64 @@ export function QuickManageModal({
   const entityEmail = entity.email || entity.customer_email || entity.lead_email;
   const entityCompany = entity.company || entity.customer_company;
 
+  // Helper to extract 2-letter initials for agent avatar
+  const getInitials = (name?: string) => {
+    if (!name || !name.trim()) return 'AG';
+    const parts = name.trim().split(/\s+/);
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  };
+
   // Render icon & category badge for each timeline event
   const getTimelineBadge = (act: any) => {
     const type = (act.activity_type || '').toUpperCase();
     const desc = (act.description || '').toLowerCase();
 
-    if (act.isBackground || type === 'BACKGROUND_NOTE') {
+    if (act.isBackground || type === 'BACKGROUND_NOTE' || type === 'CLIENT_REQUIREMENT' || desc.includes('requirement')) {
       return {
-        label: 'Background & Account Note',
-        icon: <FileText className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />,
-        badgeClass: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800',
-        ringColor: 'bg-amber-500',
+        label: 'Client Requirement',
+        icon: <FileText className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />,
+        badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800',
+        ringColor: 'bg-emerald-500',
       };
     }
-    if (type === 'MESSAGE' || type === 'NOTE' || desc.includes('remark') || desc.includes('notes')) {
+    if (type.includes('ASSIGN') || desc.includes('assigned to') || desc.includes('assign')) {
       return {
-        label: 'Agent Remark',
-        icon: <MessageSquare className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />,
-        badgeClass: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800',
-        ringColor: 'bg-blue-500',
+        label: 'Lead Assignment',
+        icon: <UserCheck className="h-3.5 w-3.5 text-purple-600 dark:text-purple-400" />,
+        badgeClass: 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800',
+        ringColor: 'bg-purple-500',
       };
     }
     if (type.includes('CALL') || desc.includes('call') || desc.includes('dial')) {
       return {
         label: 'Call Activity',
-        icon: <PhoneCall className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />,
-        badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800',
-        ringColor: 'bg-emerald-500',
+        icon: <PhoneCall className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />,
+        badgeClass: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800',
+        ringColor: 'bg-blue-500',
       };
     }
-    if (type.includes('STATUS') || desc.includes('status')) {
+    if (type.includes('STATUS') || desc.includes('status') || desc.includes('stage')) {
       return {
-        label: 'Status Change',
-        icon: <SlidersHorizontal className="h-3.5 w-3.5 text-purple-600 dark:text-purple-400" />,
-        badgeClass: 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800',
-        ringColor: 'bg-purple-500',
-      };
-    }
-    if (type.includes('ASSIGN') || desc.includes('assign')) {
-      return {
-        label: 'Assignment',
-        icon: <UserCheck className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />,
-        badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800',
-        ringColor: 'bg-indigo-500',
+        label: 'Stage Update',
+        icon: <SlidersHorizontal className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />,
+        badgeClass: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800',
+        ringColor: 'bg-amber-500',
       };
     }
     if (type.includes('TASK') || type.includes('FOLLOWUP') || desc.includes('follow-up') || desc.includes('callback')) {
       return {
         label: 'Follow-up Task',
-        icon: <Clock className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />,
-        badgeClass: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800',
-        ringColor: 'bg-amber-500',
+        icon: <Clock className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" />,
+        badgeClass: 'bg-cyan-50 text-cyan-700 border-cyan-200 dark:bg-cyan-950/60 dark:text-cyan-300 dark:border-cyan-800',
+        ringColor: 'bg-cyan-500',
       };
     }
     return {
-      label: 'Activity Event',
-      icon: <Sparkles className="h-3.5 w-3.5 text-slate-600 dark:text-slate-400" />,
-      badgeClass: 'bg-slate-50 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
-      ringColor: 'bg-slate-400',
+      label: 'Conversation & Remarks',
+      icon: <MessageSquare className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />,
+      badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800',
+      ringColor: 'bg-indigo-500',
     };
   };
 
@@ -561,93 +604,50 @@ export function QuickManageModal({
             </div>
           )}
 
-          {/* TAB 2: UNIFIED ACTIVITY TIMELINE AND NOTES & BACKGROUND */}
+          {/* TAB 2: UNIFIED ACTIVITY TIMELINE AND ENGAGEMENT HISTORY */}
           {activeTab === 'timeline' && (
-            <div className="space-y-4">
-              {/* 1. Background & Account Notes (Collapsible / Editable Banner) */}
-              <div className="p-4 rounded-xl border border-amber-200/80 bg-amber-50/50 dark:bg-amber-950/20 dark:border-amber-900/60 space-y-2">
+            <div className="space-y-3.5">
+              {/* 1. Sleek Discussion & Remarks Composer */}
+              <div className="p-3.5 rounded-xl border border-indigo-100 dark:border-indigo-950/60 bg-gradient-to-r from-indigo-50/40 via-background to-background dark:from-indigo-950/20 shadow-xs space-y-2">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-xs font-bold text-amber-900 dark:text-amber-200">
-                    <FileText className="h-4 w-4 text-amber-600" />
-                    Background Notes & Account Context
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-foreground">
+                    <MessageSquare className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                    Log Discussion & Conversation Remarks
                   </div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => setIsEditingNotes(!isEditingNotes)}
-                    className="h-7 px-2 text-[11px] font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-100/60 dark:hover:bg-amber-900/40 gap-1"
-                  >
-                    <Edit3 className="h-3 w-3" />
-                    {isEditingNotes ? 'Cancel Edit' : 'Edit Background'}
-                  </Button>
+                  <span className="text-[10px] text-muted-foreground">Appears in history timeline</span>
                 </div>
-
-                {isEditingNotes ? (
-                  <div className="space-y-2 pt-1">
-                    <Textarea
-                      value={notes}
-                      onChange={(e) => setNotes(e.target.value)}
-                      placeholder="Enter customer requirement, company background, or permanent instructions..."
-                      className="min-h-[80px] text-xs bg-white dark:bg-slate-900 border-amber-300 dark:border-amber-800"
-                    />
-                    <div className="flex justify-end">
-                      <Button
-                        type="button"
-                        size="sm"
-                        onClick={() => {
-                          setIsEditingNotes(false);
-                          toast.success('Background note updated. Click Save Changes to commit.');
-                        }}
-                        className="h-7 text-xs bg-amber-600 hover:bg-amber-700 text-white gap-1"
-                      >
-                        <Check className="h-3 w-3" /> Done
-                      </Button>
-                    </div>
-                  </div>
-                ) : (
-                  <p className="text-xs text-amber-950/90 dark:text-amber-200/90 leading-relaxed whitespace-pre-wrap">
-                    {notes && notes.trim()
-                      ? notes
-                      : 'No background description provided yet. Click "Edit Background" to record account details or instructions.'}
-                  </p>
-                )}
-              </div>
-
-              {/* 2. Quick Inline Remark / Note Poster */}
-              <form onSubmit={handlePostTimelineNote} className="flex items-center gap-2 pt-1">
-                <div className="relative flex-1">
+                <form onSubmit={handlePostTimelineNote} className="flex items-center gap-2">
                   <Input
-                    placeholder="Type a quick discussion remark or follow-up note to log into timeline..."
+                    placeholder="Type conversation notes, customer remarks, or discussion summary..."
                     value={newTimelineNote}
                     onChange={(e) => setNewTimelineNote(e.target.value)}
-                    className="h-9 text-xs pr-8 bg-background"
+                    className="h-8 text-xs bg-background flex-1"
                   />
-                </div>
-                <Button
-                  type="submit"
-                  size="sm"
-                  disabled={!newTimelineNote.trim() || isPostingNote}
-                  className="h-9 px-3.5 text-xs font-semibold gap-1.5 shrink-0 bg-primary hover:bg-primary/90 text-primary-foreground"
-                >
-                  {isPostingNote ? <LoadingSpinner size="sm" /> : <Send className="h-3.5 w-3.5" />}
-                  Post Remark
-                </Button>
-              </form>
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={!newTimelineNote.trim() || isPostingNote}
+                    className="h-8 px-3 text-xs font-semibold gap-1.5 shrink-0 bg-primary hover:bg-primary/90 text-primary-foreground"
+                  >
+                    {isPostingNote ? <LoadingSpinner size="sm" /> : <Send className="h-3 w-3" />}
+                    Add to History
+                  </Button>
+                </form>
+              </div>
 
-              {/* 3. Chronological Unified Timeline Stream */}
-              <div className="space-y-2 pt-2">
+              {/* 2. Chronological History Timeline Stream */}
+              <div className="space-y-2 pt-1">
                 <div className="flex items-center justify-between border-b border-border/60 pb-2">
                   <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
-                    <History className="h-3.5 w-3.5 text-indigo-600" />
+                    <History className="h-3.5 w-3.5 text-primary" />
                     Chronological Timeline & Discussion Feed ({activities.length})
                   </span>
-                  <span className="text-[11px] text-muted-foreground">Newest events first</span>
+                  <span className="text-[11px] text-muted-foreground">Newest interactions first</span>
                 </div>
 
                 {isLoadingActivities ? (
                   <div className="py-12 text-center">
-                    <LoadingSpinner size="md" text="Loading unified activity timeline..." />
+                    <LoadingSpinner size="md" text="Loading engagement timeline..." />
                   </div>
                 ) : activities.length === 0 ? (
                   <div className="py-12 text-center text-muted-foreground space-y-2">
@@ -656,41 +656,48 @@ export function QuickManageModal({
                     <p className="text-[11px]">Type a remark above or update status to create the first record.</p>
                   </div>
                 ) : (
-                  <div className="relative pl-6 border-l-2 border-border/80 space-y-3.5 my-3">
+                  <div className="relative pl-6 sm:pl-7 border-l-2 border-indigo-200 dark:border-indigo-950 space-y-3.5 my-3">
                     {activities.map((act, index) => {
                       const badge = getTimelineBadge(act);
+                      const actorName = act.performed_by_name || act.user_name || act.sent_by_name || 'System Executive';
+                      const initials = getInitials(actorName);
+
                       return (
                         <div key={act.id || index} className="relative group">
                           {/* Timeline dot */}
                           <div
-                            className={`absolute -left-[31px] top-1.5 w-3 h-3 rounded-full ${badge.ringColor} ring-4 ring-background shadow-xs`}
+                            className={`absolute -left-[31px] sm:-left-[35px] top-2 w-3.5 h-3.5 rounded-full ${badge.ringColor} ring-4 ring-background shadow-xs`}
                           />
 
                           {/* Event Card */}
                           <div className="p-3.5 rounded-xl border border-border/80 bg-card hover:border-primary/40 hover:shadow-xs transition-all space-y-2">
-                            {/* Card Header: Type Badge, Actor, Timestamp */}
-                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
+                            {/* Card Header: Agent Identity, Event Badge, Timestamp */}
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 border-b border-border/40 pb-2">
                               <div className="flex items-center gap-2 flex-wrap">
+                                <div className="h-6 w-6 rounded-full bg-primary/10 text-primary border border-primary/20 flex items-center justify-center text-[10px] font-bold shrink-0">
+                                  {initials}
+                                </div>
+                                <span className="text-xs font-bold text-foreground">
+                                  {actorName}
+                                </span>
                                 <span
                                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${badge.badgeClass}`}
                                 >
                                   {badge.icon}
                                   {badge.label}
                                 </span>
-                                <span className="text-xs font-bold text-foreground">
-                                  {act.performed_by_name || act.user_name || act.sent_by_name || 'System Executive'}
-                                </span>
                               </div>
 
-                              <span className="text-[11px] text-muted-foreground font-mono shrink-0">
+                              <span className="text-[11px] text-muted-foreground font-mono shrink-0 flex items-center gap-1 pl-8 sm:pl-0">
+                                <Clock className="h-3 w-3 text-muted-foreground/70" />
                                 {formatDate(act.created_at)}
                               </span>
                             </div>
 
-                            {/* Card Body: Description / Remark text */}
-                            <p className="text-xs text-foreground/90 leading-relaxed whitespace-pre-wrap bg-muted/20 p-2.5 rounded-lg border border-border/40">
-                              {act.description || act.note || act.details || act.message || act.activity_type}
-                            </p>
+                            {/* Card Body: Discussion Notes / Remarks Text */}
+                            <div className="bg-slate-50/80 dark:bg-slate-900/60 p-2.5 rounded-lg border border-slate-200/70 dark:border-slate-800 text-xs text-foreground/90 leading-relaxed whitespace-pre-wrap">
+                              {act.description || act.note || act.details || act.message || 'No remarks text recorded.'}
+                            </div>
                           </div>
                         </div>
                       );
