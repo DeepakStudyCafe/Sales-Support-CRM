@@ -27,6 +27,8 @@ import {
   CalendarPlus,
   Download,
   Loader2,
+  Sparkles,
+  ArrowRight,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -174,7 +176,7 @@ export default function OverviewDashboardPage() {
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
           <Link href="/leads/add" className="w-full">
             <Button variant="outline" className="w-full justify-start text-xs h-11 gap-2.5 font-medium border-slate-200 dark:border-slate-800 hover:border-indigo-400 dark:hover:border-indigo-500 hover:bg-indigo-50/50 dark:hover:bg-indigo-950/20">
               <div className="w-7 h-7 rounded-lg bg-blue-100 dark:bg-blue-950/60 text-blue-600 flex items-center justify-center">
@@ -183,6 +185,18 @@ export default function OverviewDashboardPage() {
               <div className="text-left">
                 <p className="font-semibold text-xs leading-none">Add Lead</p>
                 <span className="text-[10px] text-muted-foreground">New Prospect</span>
+              </div>
+            </Button>
+          </Link>
+
+          <Link href="/contact-360" className="w-full">
+            <Button variant="outline" className="w-full justify-start text-xs h-11 gap-2.5 font-medium border-slate-200 dark:border-slate-800 hover:border-blue-400 dark:hover:border-blue-500 hover:bg-blue-50/50 dark:hover:bg-blue-950/20">
+              <div className="w-7 h-7 rounded-lg bg-indigo-100 dark:bg-indigo-950/60 text-indigo-600 flex items-center justify-center">
+                <Users className="h-4 w-4" />
+              </div>
+              <div className="text-left">
+                <p className="font-semibold text-xs leading-none">Client 360</p>
+                <span className="text-[10px] text-muted-foreground">User Full History</span>
               </div>
             </Button>
           </Link>
@@ -239,6 +253,27 @@ export default function OverviewDashboardPage() {
             </Button>
           </Link>
         </div>
+      </div>
+
+      {/* Client 360 Quick Lookup Banner */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 bg-gradient-to-r from-blue-500/10 via-indigo-500/10 to-card rounded-xl border border-blue-500/20 shadow-2xs mb-6">
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 rounded-xl bg-blue-500/20 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+            <Sparkles className="h-4 w-4" />
+          </div>
+          <div>
+            <h4 className="text-xs font-bold text-foreground">Client & User 360° Interaction Hub</h4>
+            <p className="text-[11px] text-muted-foreground">
+              Review any user in the CRM: account creation date, first agent who spoke, full call recordings, status, and tickets.
+            </p>
+          </div>
+        </div>
+
+        <Link href="/contact-360" className="shrink-0">
+          <Button size="sm" className="h-8 px-3.5 text-xs font-bold gap-1.5 bg-primary text-primary-foreground shadow-2xs">
+            <Users className="h-3.5 w-3.5" /> Open Client 360 Explorer <ArrowRight className="h-3.5 w-3.5" />
+          </Button>
+        </Link>
       </div>
 
       {/* Live Progressive Dialer Lead Feed for Calling / Sales / Support Agents */}

@@ -8,7 +8,7 @@ import { StatusBadge } from '@/components/shared/StatusBadge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { PaginationMeta } from '@/types/api';
 import { formatDate } from '@/lib/utils';
-import { PhoneCall, Volume2, ArrowDownLeft, ArrowUpRight, RefreshCw } from 'lucide-react';
+import { PhoneCall, Volume2, ArrowDownLeft, ArrowUpRight, RefreshCw, User } from 'lucide-react';
 import api from '@/services/api';
 import Link from 'next/link';
 import { toast } from 'sonner';
@@ -155,6 +155,26 @@ export default function CallHistoryPage() {
       key: 'initiated_at',
       header: 'Date & Time (IST)',
       render: (c) => formatDate(c.initiated_at),
+    },
+    {
+      key: 'view_user',
+      header: 'View User',
+      render: (c) => {
+        let url = '/contact-360';
+        if (c.customer_id) url = `/contact-360?id=${c.customer_id}`;
+        else if (c.lead_id) url = `/contact-360?id=${c.lead_id}`;
+        else {
+          const ph = c.direction === 'outbound' ? (c.customer_number || c.caller_number) : (c.caller_number || c.customer_number);
+          url = `/contact-360?phone=${encodeURIComponent(ph || '')}`;
+        }
+        return (
+          <Link href={url}>
+            <Button size="sm" variant="outline" className="h-7 px-2 text-xs font-semibold gap-1 text-primary hover:bg-primary/10">
+              <User className="h-3 w-3" /> View 360
+            </Button>
+          </Link>
+        );
+      },
     },
   ];
 

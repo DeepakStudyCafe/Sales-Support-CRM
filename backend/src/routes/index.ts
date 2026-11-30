@@ -19,6 +19,7 @@ import campaignsRoutes from './campaigns.routes';
 import automationRoutes from './automation.routes';
 import teamsRoutes from './teams.routes';
 import bulkRoutes from './bulk.routes';
+import contact360Routes from './contact360.routes';
 
 const router = Router();
 
@@ -33,6 +34,7 @@ router.use(authenticate);
 
 // Core modules
 router.use('/dashboard', dashboardRoutes);
+router.use('/contact-360', contact360Routes);
 router.use('/bulk', bulkRoutes);
 router.use('/users', usersRoutes);
 router.use('/roles', rolesRoutes);

@@ -205,11 +205,16 @@ router.get('/history', requirePermission('calling', 'history', 'view'), async (r
   const where: string[] = [];
 
   if (!isAdmin) {
-    where.push('c.assigned_to = @user_id');
-    request.input('user_id', sql.UniqueIdentifier, req.user.userId);
+    if (req.query.direction === 'outbound') {
+      where.push('(c.assigned_to = @user_id OR c.assigned_to IS NULL)');
+      request.input('user_id', sql.UniqueIdentifier, req.user.userId);
+    } else {
+      where.push('(c.assigned_to = @user_id OR c.assigned_to IS NULL OR c.direction = \'inbound\')');
+      request.input('user_id', sql.UniqueIdentifier, req.user.userId);
+    }
   }
   if (req.query.search) {
-    where.push('(c.customer_number LIKE @search OR c.caller_number LIKE @search)');
+    where.push('(c.customer_number LIKE @search OR c.caller_number LIKE @search OR l.first_name LIKE @search OR l.last_name LIKE @search OR cu.first_name LIKE @search OR cu.last_name LIKE @search)');
     request.input('search', sql.NVarChar, `%${req.query.search}%`);
   }
   if (req.query.direction) {
@@ -232,14 +237,22 @@ router.get('/history', requirePermission('calling', 'history', 'view'), async (r
   const whereClause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
 
   const countRequest = pool.request();
-  if (!isAdmin) countRequest.input('user_id', sql.UniqueIdentifier, req.user.userId);
+  if (!isAdmin) {
+    countRequest.input('user_id', sql.UniqueIdentifier, req.user.userId);
+  }
   if (req.query.search) countRequest.input('search', sql.NVarChar, `%${req.query.search}%`);
   if (req.query.direction) countRequest.input('direction', sql.NVarChar, req.query.direction as string);
   if (req.query.status) countRequest.input('status', sql.NVarChar, req.query.status as string);
   if (req.query.dateFrom) countRequest.input('date_from', sql.DateTime2, parseDateFrom(req.query.dateFrom));
   if (req.query.dateTo) countRequest.input('date_to', sql.DateTime2, parseDateTo(req.query.dateTo));
 
-  const countResult = await countRequest.query<{ total: number }>(`SELECT COUNT(1) as total FROM calls c ${whereClause}`);
+  const countResult = await countRequest.query<{ total: number }>(`
+    SELECT COUNT(1) as total
+    FROM calls c
+    LEFT JOIN leads l ON c.lead_id = l.id
+    LEFT JOIN customers cu ON c.customer_id = cu.id
+    ${whereClause}
+  `);
 
   request.input('limit', sql.Int, limit);
   request.input('offset', sql.Int, offset);
@@ -248,7 +261,8 @@ router.get('/history', requirePermission('calling', 'history', 'view'), async (r
     SELECT c.*,
       CONCAT(u.first_name, ' ', u.last_name) as agent_name,
       l.first_name + ISNULL(' ' + l.last_name, '') as lead_name,
-      cu.first_name + ISNULL(' ' + cu.last_name, '') as customer_name
+      cu.first_name + ISNULL(' ' + cu.last_name, '') as customer_name,
+      COALESCE(cu.first_name + ISNULL(' ' + cu.last_name, ''), l.first_name + ISNULL(' ' + l.last_name, '')) as contact_name
     FROM calls c
     LEFT JOIN users u ON c.assigned_to = u.id
     LEFT JOIN leads l ON c.lead_id = l.id

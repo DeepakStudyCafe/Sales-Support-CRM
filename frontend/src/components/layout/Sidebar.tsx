@@ -48,6 +48,7 @@ const menuItems: MenuItem[] = [
     module: 'dashboard',
     children: [
       { title: 'Overview', href: '/dashboard', module: 'dashboard', submodule: 'overview' },
+      { title: 'Client 360 Explorer', href: '/contact-360', module: 'dashboard', submodule: 'overview' },
       { title: 'Sales Dashboard', href: '/dashboard/sales', module: 'leads', submodule: 'sales' },
       { title: 'Calling Dashboard', href: '/dashboard/calling', module: 'calling', submodule: 'calling' },
       { title: 'Support Dashboard', href: '/dashboard/support', module: 'tickets', submodule: 'support' },
@@ -88,10 +89,11 @@ const menuItems: MenuItem[] = [
     icon: PhoneCall,
     module: 'calling',
     children: [
+      { title: 'Inbound Calls', href: '/calling/inbound?tab=inbound', module: 'calling', submodule: 'history' },
+      { title: 'Outbound Calls', href: '/calling/inbound?tab=outbound', module: 'calling', submodule: 'history' },
+      { title: 'Missed Calls & Callbacks', href: '/calling/inbound?tab=missed', module: 'calling', submodule: 'history' },
+      { title: 'All Call History', href: '/calling/history', module: 'calling', submodule: 'history' },
       { title: 'Click-to-Call', href: '/calling/click-to-call', module: 'calling', submodule: 'click-to-call' },
-      { title: 'Call History', href: '/calling/history', module: 'calling', submodule: 'history' },
-      { title: 'Inbound Calls', href: '/calling/inbound', module: 'calling', submodule: 'history' },
-      { title: 'Missed Calls', href: '/calling/missed', module: 'calling', submodule: 'history' },
       { title: 'Call Recordings', href: '/calling/recordings', module: 'calling', submodule: 'recordings' },
       { title: 'Automatic Dialer', href: '/calling/dialer', module: 'calling', submodule: 'campaigns' },
       { title: 'Calling Campaigns', href: '/calling/campaigns', module: 'calling', submodule: 'campaigns' },
@@ -117,6 +119,7 @@ const menuItems: MenuItem[] = [
     module: 'customers',
     children: [
       { title: 'All Customers', href: '/customers', module: 'customers', submodule: 'all' },
+      { title: 'Client 360 View', href: '/contact-360', module: 'customers', submodule: 'all' },
     ],
   },
   {
