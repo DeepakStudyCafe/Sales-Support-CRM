@@ -20,6 +20,7 @@ import {
   Sparkles,
   Users,
   ShieldAlert,
+  Loader2,
 } from 'lucide-react';
 import api from '@/services/api';
 import { toast } from 'sonner';
@@ -287,7 +288,7 @@ export function CreateTicketTab({
   };
 
   return (
-    <div className="space-y-6 max-w-4xl mx-auto py-2">
+    <div className="space-y-6 max-w-4xl py-2">
       <form onSubmit={handleSubmit}>
         <Card className="border border-border/80 bg-card shadow-xs">
           <CardHeader className="border-b border-border/60 pb-3.5">
@@ -311,29 +312,34 @@ export function CreateTicketTab({
             {/* SECTION 1: CLIENT / USER INFORMATION (WITH AUTOCOMPLETE DROPDOWN) */}
             {/* ========================================================================= */}
             <div className="p-4 rounded-xl border border-indigo-100 dark:border-indigo-950/60 bg-indigo-50/20 dark:bg-indigo-950/10 space-y-3.5 relative" ref={dropdownRef}>
-              <div className="flex items-center justify-between">
+              {/* Clean Section Header */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-indigo-100 dark:border-indigo-950/80">
                 <div className="flex items-center gap-2">
-                  <User className="h-4 w-4 text-indigo-600" />
-                  <span className="text-xs font-bold text-foreground">
-                    Client & Contact Information
-                  </span>
-                  <span className="text-[10px] text-muted-foreground">
-                    (Auto-detects existing CRM customer or creates a new profile)
-                  </span>
+                  <div className="h-6 w-6 rounded-md bg-indigo-100 dark:bg-indigo-900/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                    <User className="h-3.5 w-3.5" />
+                  </div>
+                  <div className="flex items-baseline gap-1.5 flex-wrap">
+                    <span className="text-xs font-bold text-foreground">
+                      Client & Contact Information
+                    </span>
+                    <span className="text-[11px] text-muted-foreground">
+                      (Auto-detects existing CRM customer or creates a new profile)
+                    </span>
+                  </div>
                 </div>
 
                 {selectedContact && (
-                  <div className="flex items-center gap-2">
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300">
-                      <CheckCircle2 className="h-3 w-3" />
-                      Linked to {selectedContact.contact_type}: {formData.customerName}
+                  <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300">
+                      <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                      Linked {selectedContact.contact_type}: {formData.customerName}
                     </span>
                     <Button
                       type="button"
                       size="sm"
                       variant="ghost"
                       onClick={handleUnlinkContact}
-                      className="h-6 px-1.5 text-[10px] text-rose-600 hover:text-rose-700 hover:bg-rose-50"
+                      className="h-6 px-1.5 text-[10px] text-rose-600 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/40"
                       title="Unlink contact"
                     >
                       <X className="h-3 w-3 mr-0.5" /> Unlink
@@ -342,174 +348,182 @@ export function CreateTicketTab({
                 )}
               </div>
 
-              {/* Contact Input Fields */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                {/* Phone Number */}
-                <div className="space-y-1 relative">
-                  <Label htmlFor="cust_phone" className="text-xs font-semibold flex items-center justify-between">
-                    <span className="flex items-center gap-1">
-                      <Phone className="h-3 w-3 text-muted-foreground" />
-                      Phone Number <span className="text-rose-500">*</span>
-                    </span>
-                    {isSearching && (
-                      <span className="text-[10px] text-indigo-600 flex items-center gap-1 font-normal">
-                        <LoadingSpinner size="sm" /> Searching CRM...
+              {/* Contact Input Fields Container (Relative for Dropdown) */}
+              <div className="relative">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  {/* Phone Number */}
+                  <div className="space-y-1">
+                    <Label htmlFor="cust_phone" className="text-xs font-semibold flex items-center h-4">
+                      Phone Number <span className="text-rose-500 ml-0.5">*</span>
+                    </Label>
+                    <div className="relative">
+                      <Phone className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground/70 pointer-events-none" />
+                      <Input
+                        id="cust_phone"
+                        placeholder="e.g. +91 98765 43210"
+                        value={formData.customerPhone}
+                        onChange={handlePhoneChange}
+                        onFocus={() => {
+                          if (matchedContacts.length > 0 && !selectedContact) {
+                            setShowDropdown(true);
+                          }
+                        }}
+                        className="h-8 text-xs bg-background pl-8 pr-8"
+                        required
+                      />
+                      {isSearching && (
+                        <div className="absolute right-2.5 top-2 pointer-events-none">
+                          <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Email Address */}
+                  <div className="space-y-1">
+                    <Label htmlFor="cust_email" className="text-xs font-semibold flex items-center h-4">
+                      Email Address
+                    </Label>
+                    <div className="relative">
+                      <Mail className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground/70 pointer-events-none" />
+                      <Input
+                        id="cust_email"
+                        type="email"
+                        placeholder="e.g. customer@example.com"
+                        value={formData.customerEmail}
+                        onChange={handleEmailChange}
+                        onFocus={() => {
+                          if (matchedContacts.length > 0 && !selectedContact) {
+                            setShowDropdown(true);
+                          }
+                        }}
+                        className="h-8 text-xs bg-background pl-8"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Customer Name */}
+                  <div className="space-y-1">
+                    <Label htmlFor="cust_name" className="text-xs font-semibold flex items-center h-4">
+                      Customer Name <span className="text-rose-500 ml-0.5">*</span>
+                    </Label>
+                    <div className="relative">
+                      <User className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground/70 pointer-events-none" />
+                      <Input
+                        id="cust_name"
+                        placeholder="e.g. Rajesh Kumar"
+                        value={formData.customerName}
+                        onChange={handleNameChange}
+                        className="h-8 text-xs bg-background pl-8"
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  {/* Company Name */}
+                  <div className="space-y-1">
+                    <Label htmlFor="cust_company" className="text-xs font-semibold flex items-center h-4">
+                      Company / Organization (Optional)
+                    </Label>
+                    <div className="relative">
+                      <Building className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground/70 pointer-events-none" />
+                      <Input
+                        id="cust_company"
+                        placeholder="e.g. Acme Technologies Pvt Ltd"
+                        value={formData.company}
+                        onChange={(e) => setFormData((prev) => ({ ...prev, company: e.target.value }))}
+                        className="h-8 text-xs bg-background pl-8"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* FLOATING AUTO-SUGGEST DROPDOWN (Directly below inputs) */}
+                {showDropdown && matchedContacts.length > 0 && !selectedContact && (
+                  <div className="absolute left-0 right-0 top-full mt-1.5 z-50 rounded-xl border border-border shadow-2xl bg-card overflow-hidden animate-in fade-in-50 slide-in-from-top-1">
+                    <div className="p-2 px-3 border-b border-border/60 bg-muted/40 flex items-center justify-between">
+                      <span className="text-[11px] font-bold text-foreground flex items-center gap-1.5">
+                        <Sparkles className="h-3 w-3 text-indigo-600" />
+                        Matching CRM Contacts ({matchedContacts.length} found)
                       </span>
-                    )}
-                  </Label>
-                  <Input
-                    id="cust_phone"
-                    placeholder="e.g. +91 98765 43210"
-                    value={formData.customerPhone}
-                    onChange={handlePhoneChange}
-                    onFocus={() => {
-                      if (matchedContacts.length > 0 && !selectedContact) {
-                        setShowDropdown(true);
-                      }
-                    }}
-                    className="h-8 text-xs bg-background"
-                    required
-                  />
-                </div>
+                      <span className="text-[10px] text-muted-foreground">
+                        Click to auto-fill & link history timeline
+                      </span>
+                    </div>
 
-                {/* Email Address */}
-                <div className="space-y-1">
-                  <Label htmlFor="cust_email" className="text-xs font-semibold flex items-center gap-1">
-                    <Mail className="h-3 w-3 text-muted-foreground" />
-                    Email Address
-                  </Label>
-                  <Input
-                    id="cust_email"
-                    type="email"
-                    placeholder="e.g. customer@example.com"
-                    value={formData.customerEmail}
-                    onChange={handleEmailChange}
-                    onFocus={() => {
-                      if (matchedContacts.length > 0 && !selectedContact) {
-                        setShowDropdown(true);
-                      }
-                    }}
-                    className="h-8 text-xs bg-background"
-                  />
-                </div>
+                    <div className="max-h-56 overflow-y-auto divide-y divide-border/40">
+                      {matchedContacts.map((contact) => {
+                        const fullName = `${contact.first_name || ''} ${contact.last_name || ''}`.trim();
+                        const isCustomer = contact.contact_type === 'Customer';
+                        const initials = getInitials(fullName);
 
-                {/* Customer Name */}
-                <div className="space-y-1">
-                  <Label htmlFor="cust_name" className="text-xs font-semibold flex items-center gap-1">
-                    <User className="h-3 w-3 text-muted-foreground" />
-                    Customer Name <span className="text-rose-500">*</span>
-                  </Label>
-                  <Input
-                    id="cust_name"
-                    placeholder="e.g. Rajesh Kumar"
-                    value={formData.customerName}
-                    onChange={handleNameChange}
-                    className="h-8 text-xs bg-background"
-                    required
-                  />
-                </div>
+                        return (
+                          <button
+                            key={`${contact.contact_type}-${contact.id}`}
+                            type="button"
+                            onClick={() => handleSelectContact(contact)}
+                            className="w-full text-left p-2.5 px-3.5 hover:bg-muted/60 transition-colors flex items-center justify-between gap-3 group"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="h-7 w-7 rounded-full bg-primary/10 text-primary border border-primary/20 flex items-center justify-center text-[10px] font-bold shrink-0">
+                                {initials}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="text-xs font-bold text-foreground group-hover:text-primary transition-colors">
+                                    {fullName}
+                                  </span>
+                                  <span
+                                    className={`px-1.5 py-0.2 rounded text-[9px] font-bold border ${
+                                      isCustomer
+                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                        : 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300'
+                                    }`}
+                                  >
+                                    {contact.contact_type || 'Lead'}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-3 text-[11px] text-muted-foreground pt-0.5">
+                                  <span className="flex items-center gap-1 font-mono">
+                                    <Phone className="h-3 w-3 text-muted-foreground/60" /> {contact.phone}
+                                  </span>
+                                  {contact.email && (
+                                    <span className="flex items-center gap-1 truncate max-w-[160px]">
+                                      <Mail className="h-3 w-3 text-muted-foreground/60" /> {contact.email}
+                                    </span>
+                                  )}
+                                  {contact.company && (
+                                    <span className="flex items-center gap-1 truncate max-w-[120px]">
+                                      <Building className="h-3 w-3 text-muted-foreground/60" /> {contact.company}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
 
-                {/* Company Name */}
-                <div className="space-y-1">
-                  <Label htmlFor="cust_company" className="text-xs font-semibold flex items-center gap-1">
-                    <Building className="h-3 w-3 text-muted-foreground" />
-                    Company / Organization (Optional)
-                  </Label>
-                  <Input
-                    id="cust_company"
-                    placeholder="e.g. Acme Technologies Pvt Ltd"
-                    value={formData.company}
-                    onChange={(e) => setFormData((prev) => ({ ...prev, company: e.target.value }))}
-                    className="h-8 text-xs bg-background"
-                  />
-                </div>
+                            <div className="shrink-0 text-xs font-semibold text-primary opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1">
+                              Link <CheckCircle2 className="h-3.5 w-3.5" />
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
 
-              {/* FLOATING AUTO-SUGGEST DROPDOWN (Matches from CRM) */}
-              {showDropdown && matchedContacts.length > 0 && !selectedContact && (
-                <div className="absolute left-4 right-4 top-full mt-1 z-50 rounded-xl border border-border shadow-xl bg-card overflow-hidden animate-in fade-in-50 slide-in-from-top-1">
-                  <div className="p-2 px-3 border-b border-border/60 bg-muted/40 flex items-center justify-between">
-                    <span className="text-[11px] font-bold text-foreground flex items-center gap-1.5">
-                      <Sparkles className="h-3 w-3 text-indigo-600" />
-                      Matching CRM Contacts ({matchedContacts.length} found)
-                    </span>
-                    <span className="text-[10px] text-muted-foreground">
-                      Click to auto-fill & link history timeline
-                    </span>
-                  </div>
-
-                  <div className="max-h-56 overflow-y-auto divide-y divide-border/40">
-                    {matchedContacts.map((contact) => {
-                      const fullName = `${contact.first_name || ''} ${contact.last_name || ''}`.trim();
-                      const isCustomer = contact.contact_type === 'Customer';
-                      const initials = getInitials(fullName);
-
-                      return (
-                        <button
-                          key={`${contact.contact_type}-${contact.id}`}
-                          type="button"
-                          onClick={() => handleSelectContact(contact)}
-                          className="w-full text-left p-2.5 px-3.5 hover:bg-muted/60 transition-colors flex items-center justify-between gap-3 group"
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <div className="h-7 w-7 rounded-full bg-primary/10 text-primary border border-primary/20 flex items-center justify-center text-[10px] font-bold shrink-0">
-                              {initials}
-                            </div>
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="text-xs font-bold text-foreground group-hover:text-primary transition-colors">
-                                  {fullName}
-                                </span>
-                                <span
-                                  className={`px-1.5 py-0.2 rounded text-[9px] font-bold border ${
-                                    isCustomer
-                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300'
-                                      : 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300'
-                                  }`}
-                                >
-                                  {contact.contact_type || 'Lead'}
-                                </span>
-                              </div>
-                              <div className="flex items-center gap-3 text-[11px] text-muted-foreground pt-0.5">
-                                <span className="flex items-center gap-1 font-mono">
-                                  <Phone className="h-3 w-3 text-muted-foreground/60" /> {contact.phone}
-                                </span>
-                                {contact.email && (
-                                  <span className="flex items-center gap-1 truncate max-w-[160px]">
-                                    <Mail className="h-3 w-3 text-muted-foreground/60" /> {contact.email}
-                                  </span>
-                                )}
-                                {contact.company && (
-                                  <span className="flex items-center gap-1 truncate max-w-[120px]">
-                                    <Building className="h-3 w-3 text-muted-foreground/60" /> {contact.company}
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="shrink-0 text-xs font-semibold text-primary opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1">
-                            Link <CheckCircle2 className="h-3.5 w-3.5" />
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* Status Hint */}
-              <div className="text-[11px] text-muted-foreground pt-0.5">
+              {/* Status Hint (Stable fixed min-height to prevent layout shifts) */}
+              <div className="min-h-[18px] text-[11px] text-muted-foreground flex items-center">
                 {selectedContact ? (
-                  <p className="text-emerald-600 dark:text-emerald-400 font-medium flex items-center gap-1">
+                  <span className="text-emerald-600 dark:text-emerald-400 font-medium flex items-center gap-1">
                     <CheckCircle2 className="h-3.5 w-3.5" />
                     All prior sales conversations, calling audio records, and support tickets for this contact will be unified on their Contact 360 timeline.
-                  </p>
+                  </span>
                 ) : formData.customerPhone && matchedContacts.length === 0 && !isSearching ? (
-                  <p className="text-slate-500 flex items-center gap-1">
+                  <span className="text-slate-500 flex items-center gap-1">
                     <Sparkles className="h-3.5 w-3.5 text-indigo-500" />
                     New Contact: Creating this ticket will automatically register a new Customer record so their complete lifecycle timeline begins here.
-                  </p>
+                  </span>
                 ) : null}
               </div>
             </div>
