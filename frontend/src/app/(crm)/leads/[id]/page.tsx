@@ -465,64 +465,54 @@ export default function LeadDetailPage() {
           </Card>
         </div>
 
-        {/* Right Columns (2 spans): Unified Person History Timeline */}
-        <div className="lg:col-span-2 space-y-4">
-          {/* 1. Sleek Discussion & Remarks Composer */}
-          <div className="p-4 rounded-xl border border-indigo-100 dark:border-indigo-950/60 bg-gradient-to-r from-indigo-50/40 via-background to-background dark:from-indigo-950/20 shadow-xs space-y-2.5">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-xs font-bold text-foreground">
-                <MessageSquare className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-                Log Discussion & Conversation Remarks
-              </div>
-              <span className="text-[11px] text-muted-foreground font-medium">Adds event directly to timeline</span>
-            </div>
-            <form onSubmit={handlePostTimelineNote} className="space-y-2.5">
-              <Textarea
-                rows={2}
-                placeholder="Record discussion notes, what customer said, meeting summary, or next action..."
-                value={newTimelineNote}
-                onChange={(e) => setNewTimelineNote(e.target.value)}
-                className="text-xs resize-none bg-background border-border/80 focus-visible:ring-indigo-500"
-              />
-              <div className="flex justify-end items-center gap-2">
-                <Button
-                  type="submit"
-                  size="sm"
-                  disabled={!newTimelineNote.trim() || isPostingNote}
-                  className="h-8 px-3.5 text-xs font-semibold gap-1.5 bg-primary hover:bg-primary/90 text-primary-foreground"
-                >
-                  {isPostingNote ? <LoadingSpinner size="sm" /> : <Send className="h-3.5 w-3.5" />}
-                  Add to History
-                </Button>
-              </div>
-            </form>
-          </div>
-
-          {/* 2. Chronological History Timeline Feed */}
-          <Card className="shadow-xs border border-border/80">
-            <CardHeader className="py-3.5 px-4 border-b border-border/60">
+        {/* Right Columns (2 spans): Compact Person History Timeline */}
+        <div className="lg:col-span-2">
+          <Card className="shadow-xs border border-border/80 flex flex-col">
+            {/* 1. Header */}
+            <CardHeader className="py-2.5 px-3.5 border-b border-border/60">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <History className="h-4 w-4 text-primary" />
-                  <CardTitle className="text-sm font-bold">
-                    Complete Lead Engagement & Interaction History ({activities.length})
+                  <CardTitle className="text-xs sm:text-sm font-bold text-foreground">
+                    Lead History & Engagement Timeline
                   </CardTitle>
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-primary/10 text-primary border border-primary/20">
+                    {activities.length}
+                  </span>
                 </div>
-                <span className="text-[11px] text-muted-foreground font-medium">Newest interactions first</span>
+                <span className="text-[10px] text-muted-foreground font-medium">Newest first</span>
               </div>
-              <CardDescription className="text-xs pt-0.5">
-                Chronological record of conversations, agent assignments, calls, and status updates
-              </CardDescription>
             </CardHeader>
-            <CardContent className="p-4 sm:p-5">
+
+            {/* 2. Sleek Compact Composer */}
+            <form onSubmit={handlePostTimelineNote} className="flex items-center gap-2 p-2.5 border-b border-border/60 bg-muted/20">
+              <Input
+                placeholder="Log conversation notes, client remarks, or next steps..."
+                value={newTimelineNote}
+                onChange={(e) => setNewTimelineNote(e.target.value)}
+                className="h-8 text-xs bg-background border-border/80 flex-1"
+              />
+              <Button
+                type="submit"
+                size="sm"
+                disabled={!newTimelineNote.trim() || isPostingNote}
+                className="h-8 px-3 text-xs font-semibold gap-1.5 shrink-0 bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs"
+              >
+                {isPostingNote ? <LoadingSpinner size="sm" /> : <Send className="h-3 w-3" />}
+                Add Note
+              </Button>
+            </form>
+
+            {/* 3. Scrollable History Feed */}
+            <CardContent className="p-3 sm:p-3.5 max-h-[460px] overflow-y-auto">
               {activities.length === 0 ? (
-                <div className="text-center py-12 text-muted-foreground space-y-2">
-                  <History className="h-8 w-8 mx-auto opacity-30" />
+                <div className="text-center py-8 text-muted-foreground space-y-1.5">
+                  <History className="h-6 w-6 mx-auto opacity-30" />
                   <p className="text-xs font-medium">No timeline events recorded yet</p>
-                  <p className="text-[11px]">Log a discussion remark above to record the first conversation.</p>
+                  <p className="text-[11px]">Type a remark above to add the first conversation note.</p>
                 </div>
               ) : (
-                <div className="relative pl-6 sm:pl-7 border-l-2 border-indigo-200 dark:border-indigo-950 space-y-4 my-1">
+                <div className="relative pl-5 sm:pl-6 border-l-2 border-indigo-200 dark:border-indigo-950 space-y-2.5 my-1">
                   {activities.map((act, index) => {
                     const badge = getTimelineBadge(act);
                     const agentName = act.performed_by_name || act.user_name || 'System Executive';
@@ -530,45 +520,39 @@ export default function LeadDetailPage() {
 
                     return (
                       <div key={act.id || index} className="relative group">
-                        {/* Timeline node dot positioned on the vertical track */}
+                        {/* Compact timeline dot */}
                         <div
-                          className={`absolute -left-[31px] sm:-left-[35px] top-2.5 w-3.5 h-3.5 rounded-full ${badge.ringColor} ring-4 ring-background shadow-xs`}
+                          className={`absolute -left-[27px] sm:-left-[31px] top-2 w-2.5 h-2.5 rounded-full ${badge.ringColor} ring-3 ring-background shadow-xs`}
                         />
 
                         {/* Milestone Card */}
-                        <div className="p-4 rounded-xl border border-border/80 bg-card hover:border-primary/40 hover:shadow-xs transition-all space-y-2.5">
-                          {/* Card Header: Agent Identity, Event Badge, Timestamp */}
-                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-border/40 pb-2">
-                            <div className="flex items-center gap-2.5 flex-wrap">
-                              {/* Agent Avatar Bubble */}
-                              <div className="h-7 w-7 rounded-full bg-primary/10 text-primary border border-primary/20 flex items-center justify-center text-[10px] font-bold shrink-0">
+                        <div className="p-2.5 px-3 rounded-lg border border-border/70 bg-card hover:border-primary/40 hover:bg-muted/10 transition-colors space-y-1.5">
+                          {/* Header row: Avatar, Name, Badge, Time */}
+                          <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                            <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                              <div className="h-5 w-5 rounded-full bg-primary/10 text-primary border border-primary/20 flex items-center justify-center text-[9px] font-bold shrink-0">
                                 {initials}
                               </div>
-
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="text-xs font-bold text-foreground">
-                                  {agentName}
-                                </span>
-
-                                <span
-                                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${badge.badgeClass}`}
-                                >
-                                  {badge.icon}
-                                  {badge.label}
-                                </span>
-                              </div>
+                              <span className="text-xs font-semibold text-foreground truncate max-w-[130px] sm:max-w-[200px]">
+                                {agentName}
+                              </span>
+                              <span
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold border ${badge.badgeClass}`}
+                              >
+                                {badge.icon}
+                                {badge.label}
+                              </span>
                             </div>
 
-                            {/* Exact Timestamp in IST */}
-                            <div className="flex items-center gap-1 text-[11px] text-muted-foreground font-mono shrink-0 pl-9 sm:pl-0">
-                              <Clock className="h-3 w-3 text-muted-foreground/70" />
+                            <div className="flex items-center gap-1 text-[10px] text-muted-foreground font-mono shrink-0">
+                              <Clock className="h-3 w-3 text-muted-foreground/60" />
                               <span>{formatDate(act.created_at)}</span>
                             </div>
                           </div>
 
-                          {/* Card Body: Discussion Notes / Remarks Text */}
-                          <div className="bg-slate-50/80 dark:bg-slate-900/60 p-3 rounded-lg border border-slate-200/70 dark:border-slate-800 text-xs text-foreground/90 leading-relaxed whitespace-pre-wrap">
-                            {act.description || act.note || act.details || 'No additional remarks logged for this activity.'}
+                          {/* Remarks text */}
+                          <div className="bg-muted/30 dark:bg-muted/20 px-2.5 py-1.5 rounded-md border border-border/40 text-xs text-foreground/90 leading-snug whitespace-pre-wrap">
+                            {act.description || act.note || act.details || 'No additional remarks logged.'}
                           </div>
                         </div>
                       </div>
