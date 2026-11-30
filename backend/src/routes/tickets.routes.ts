@@ -12,13 +12,17 @@ const router = Router();
 const createTicketSchema = z.object({
   title: z.string().min(1, 'Title required').max(200),
   description: z.string().optional(),
-  categoryId: z.string().uuid().optional(),
+  categoryId: z.string().uuid().optional().nullable().or(z.literal('')),
   priority: z.enum(['Low', 'Medium', 'High', 'Urgent', 'Critical']).default('Medium'),
-  customerId: z.string().uuid().optional(),
-  leadId: z.string().uuid().optional(),
-  callId: z.string().uuid().optional(),
-  assignedTo: z.string().uuid().optional(),
-  teamId: z.string().uuid().optional(),
+  customerId: z.string().uuid().optional().nullable().or(z.literal('')),
+  leadId: z.string().uuid().optional().nullable().or(z.literal('')),
+  callId: z.string().uuid().optional().nullable().or(z.literal('')),
+  assignedTo: z.string().uuid().optional().nullable().or(z.literal('')),
+  teamId: z.string().uuid().optional().nullable().or(z.literal('')),
+  customerName: z.string().optional(),
+  customerPhone: z.string().optional(),
+  customerEmail: z.string().optional(),
+  company: z.string().optional(),
 });
 
 const addMessageSchema = z.object({
@@ -121,11 +125,15 @@ router.get('/', requirePermission('tickets', 'all', 'view'), async (req: Request
     SELECT t.*,
       tc.name as category_name,
       CONCAT(au.first_name, ' ', au.last_name) as assigned_to_name,
-      CONCAT(cu_name.first_name, ' ', cu_name.last_name) as customer_name
+      ISNULL(CONCAT(cu_name.first_name, ' ', cu_name.last_name), CONCAT(l_name.first_name, ' ', l_name.last_name)) as customer_name,
+      ISNULL(cu_name.phone, l_name.phone) as customer_phone,
+      ISNULL(cu_name.email, l_name.email) as customer_email,
+      ISNULL(cu_name.company, l_name.company) as customer_company
     FROM tickets t
     LEFT JOIN ticket_categories tc ON t.category_id = tc.id
     LEFT JOIN users au ON t.assigned_to = au.id
     LEFT JOIN customers cu_name ON t.customer_id = cu_name.id
+    LEFT JOIN leads l_name ON t.lead_id = l_name.id
     ${whereClause}
     ORDER BY t.created_at DESC
     OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY
@@ -142,11 +150,15 @@ router.get('/:id', requirePermission('tickets', 'all', 'view'), async (req: Requ
     SELECT t.*,
       tc.name as category_name,
       CONCAT(au.first_name, ' ', au.last_name) as assigned_to_name,
-      CONCAT(cu.first_name, ' ', cu.last_name) as customer_name
+      ISNULL(CONCAT(cu.first_name, ' ', cu.last_name), CONCAT(l.first_name, ' ', l.last_name)) as customer_name,
+      ISNULL(cu.phone, l.phone) as customer_phone,
+      ISNULL(cu.email, l.email) as customer_email,
+      ISNULL(cu.company, l.company) as customer_company
     FROM tickets t
     LEFT JOIN ticket_categories tc ON t.category_id = tc.id
     LEFT JOIN users au ON t.assigned_to = au.id
     LEFT JOIN customers cu ON t.customer_id = cu.id
+    LEFT JOIN leads l ON t.lead_id = l.id
     WHERE t.id = @id
   `);
 
@@ -187,17 +199,110 @@ router.post('/', requirePermission('tickets', 'all', 'create'), async (req: Requ
   const ticketNumber = await generateTicketNumber();
   const slaDates = await getSLADueDates(parsed.data.priority);
 
+  let customerId: string | null = (parsed.data.customerId && parsed.data.customerId !== '') ? parsed.data.customerId : null;
+  let leadId: string | null = (parsed.data.leadId && parsed.data.leadId !== '') ? parsed.data.leadId : null;
+  const customerPhone = parsed.data.customerPhone?.trim() || null;
+  const customerEmail = parsed.data.customerEmail?.trim() || null;
+  const customerName = parsed.data.customerName?.trim() || null;
+  const company = parsed.data.company?.trim() || null;
+
+  // If customerId and leadId are not explicitly set, try to resolve or auto-create CRM contact
+  if (!customerId && !leadId && (customerPhone || customerEmail)) {
+    // 1. Look up existing customer in customers table
+    const custReq = pool.request();
+    const custParts: string[] = [];
+    if (customerPhone) {
+      custReq.input('phoneLookup', sql.NVarChar, customerPhone);
+      custParts.push('phone = @phoneLookup');
+      const digits = customerPhone.replace(/\D/g, '');
+      if (digits.length >= 10) {
+        custReq.input('last10', sql.NVarChar, digits.slice(-10));
+        custParts.push('RIGHT(REPLACE(REPLACE(phone, \' \', \'\'), \'-\', \'\'), 10) = @last10');
+      }
+    }
+    if (customerEmail) {
+      custReq.input('emailLookup', sql.NVarChar, customerEmail);
+      custParts.push('email = @emailLookup');
+    }
+
+    const existingCust = await custReq.query<{ id: string }>(`
+      SELECT TOP 1 id FROM customers WHERE deleted_at IS NULL AND (${custParts.join(' OR ')})
+    `);
+
+    if (existingCust.recordset[0]) {
+      customerId = existingCust.recordset[0].id;
+    } else {
+      // 2. Look up existing lead in leads table
+      const leadReq = pool.request();
+      const leadParts: string[] = [];
+      if (customerPhone) {
+        leadReq.input('phoneLookup', sql.NVarChar, customerPhone);
+        leadParts.push('phone = @phoneLookup');
+        const digits = customerPhone.replace(/\D/g, '');
+        if (digits.length >= 10) {
+          leadReq.input('last10', sql.NVarChar, digits.slice(-10));
+          leadParts.push('RIGHT(REPLACE(REPLACE(phone, \' \', \'\'), \'-\', \'\'), 10) = @last10');
+        }
+      }
+      if (customerEmail) {
+        leadReq.input('emailLookup', sql.NVarChar, customerEmail);
+        leadParts.push('email = @emailLookup');
+      }
+
+      const existingLead = await leadReq.query<{ id: string; converted_to_customer_id?: string }>(`
+        SELECT TOP 1 id, converted_to_customer_id FROM leads WHERE deleted_at IS NULL AND (${leadParts.join(' OR ')})
+      `);
+
+      if (existingLead.recordset[0]) {
+        if (existingLead.recordset[0].converted_to_customer_id) {
+          customerId = existingLead.recordset[0].converted_to_customer_id;
+        } else {
+          leadId = existingLead.recordset[0].id;
+        }
+      } else if (customerPhone || customerName) {
+        // 3. New user: Auto-create customer record in CRM so their complete 360 profile starts from this ticket
+        const nameParts = (customerName || 'Customer').split(/\s+/);
+        const firstName = nameParts[0] || 'Customer';
+        const lastName = nameParts.slice(1).join(' ') || null;
+        const assignedToUser = (parsed.data.assignedTo && parsed.data.assignedTo !== '') ? parsed.data.assignedTo : req.user.userId;
+
+        const newCustRes = await pool.request()
+          .input('first_name', sql.NVarChar, firstName)
+          .input('last_name', sql.NVarChar, lastName)
+          .input('phone', sql.NVarChar, customerPhone || 'Not Provided')
+          .input('email', sql.NVarChar, customerEmail)
+          .input('company', sql.NVarChar, company)
+          .input('assigned_to', sql.UniqueIdentifier, assignedToUser)
+          .input('created_by', sql.UniqueIdentifier, req.user.userId)
+          .query<{ id: string }>(`
+            INSERT INTO customers (first_name, last_name, phone, email, company, assigned_to, created_by)
+            OUTPUT INSERTED.id
+            VALUES (@first_name, @last_name, @phone, @email, @company, @assigned_to, @created_by)
+          `);
+
+        if (newCustRes.recordset[0]) {
+          customerId = newCustRes.recordset[0].id;
+        }
+      }
+    }
+  }
+
+  const categoryId = (parsed.data.categoryId && parsed.data.categoryId !== '') ? parsed.data.categoryId : null;
+  const assignedTo = (parsed.data.assignedTo && parsed.data.assignedTo !== '') ? parsed.data.assignedTo : null;
+  const teamId = (parsed.data.teamId && parsed.data.teamId !== '') ? parsed.data.teamId : null;
+  const callId = (parsed.data.callId && parsed.data.callId !== '') ? parsed.data.callId : null;
+
   const result = await pool.request()
     .input('ticket_number', sql.NVarChar, ticketNumber)
     .input('title', sql.NVarChar, parsed.data.title)
     .input('description', sql.NVarChar, parsed.data.description ?? null)
-    .input('category_id', sql.UniqueIdentifier, parsed.data.categoryId ?? null)
+    .input('category_id', sql.UniqueIdentifier, categoryId)
     .input('priority', sql.NVarChar, parsed.data.priority)
-    .input('customer_id', sql.UniqueIdentifier, parsed.data.customerId ?? null)
-    .input('lead_id', sql.UniqueIdentifier, parsed.data.leadId ?? null)
-    .input('call_id', sql.UniqueIdentifier, parsed.data.callId ?? null)
-    .input('assigned_to', sql.UniqueIdentifier, parsed.data.assignedTo ?? null)
-    .input('team_id', sql.UniqueIdentifier, parsed.data.teamId ?? null)
+    .input('customer_id', sql.UniqueIdentifier, customerId)
+    .input('lead_id', sql.UniqueIdentifier, leadId)
+    .input('call_id', sql.UniqueIdentifier, callId)
+    .input('assigned_to', sql.UniqueIdentifier, assignedTo)
+    .input('team_id', sql.UniqueIdentifier, teamId)
     .input('sla_id', sql.UniqueIdentifier, slaDates.slaId)
     .input('first_response_due_at', sql.DateTime2, slaDates.firstResponseDue)
     .input('resolution_due_at', sql.DateTime2, slaDates.resolutionDue)
@@ -214,14 +319,14 @@ router.post('/', requirePermission('tickets', 'all', 'create'), async (req: Requ
   await pool.request()
     .input('ticket_id', sql.UniqueIdentifier, ticketId)
     .input('activity_type', sql.NVarChar, 'CREATED')
-    .input('description', sql.NVarChar, 'Ticket created')
+    .input('description', sql.NVarChar, `Ticket created: ${parsed.data.title}${customerName ? ` for ${customerName}` : ''}`)
     .input('performed_by', sql.UniqueIdentifier, req.user.userId)
     .query('INSERT INTO ticket_activities (ticket_id, activity_type, description, performed_by) VALUES (@ticket_id, @activity_type, @description, @performed_by)');
 
   // Notify assigned user
-  if (parsed.data.assignedTo) {
+  if (assignedTo) {
     await notificationService.create({
-      userId: parsed.data.assignedTo,
+      userId: assignedTo,
       type: 'ticket_assigned',
       title: 'New Ticket Assigned',
       body: `Ticket "${parsed.data.title}" [${ticketNumber}] has been assigned to you`,
@@ -229,7 +334,7 @@ router.post('/', requirePermission('tickets', 'all', 'create'), async (req: Requ
     });
   }
 
-  sendSuccess(res, { id: ticketId, ticketNumber }, 'Ticket created successfully', 201);
+  sendSuccess(res, { id: ticketId, ticketNumber, customerId, leadId }, 'Ticket created successfully', 201);
 });
 
 // Add message to ticket
