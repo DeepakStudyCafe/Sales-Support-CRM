@@ -454,13 +454,13 @@ router.get('/', async (req: Request, res: Response) => {
       followUps = followResult.recordset;
     }
 
-    // 7. Fetch Activity History / Audit trail if lead (using performed_by column)
+    // 7. Fetch Activity History / Audit trail for Lead and Tickets
     let activities: any[] = [];
     if (leadId) {
       const actResult = await pool.request()
         .input('leadId', sql.UniqueIdentifier, leadId)
         .query(`
-          SELECT TOP 20
+          SELECT TOP 50
             a.*,
             CONCAT(u.first_name, ' ', u.last_name) as performed_by_name
           FROM lead_activities a
@@ -469,6 +469,30 @@ router.get('/', async (req: Request, res: Response) => {
           ORDER BY a.created_at DESC
         `);
       activities = actResult.recordset;
+    }
+
+    if (tickets && tickets.length > 0) {
+      const ticketIdList = tickets.map(t => `'${t.id}'`).join(',');
+      const tktActResult = await pool.request().query(`
+        SELECT TOP 50
+          ta.id,
+          ta.ticket_id,
+          ta.activity_type,
+          ta.description,
+          ta.created_at,
+          CONCAT(u.first_name, ' ', u.last_name) as performed_by_name,
+          t.ticket_number,
+          t.title as ticket_title,
+          t.priority as ticket_priority,
+          t.status as ticket_status
+        FROM ticket_activities ta
+        JOIN tickets t ON ta.ticket_id = t.id
+        LEFT JOIN users u ON ta.performed_by = u.id
+        WHERE ta.ticket_id IN (${ticketIdList})
+        ORDER BY ta.created_at DESC
+      `);
+      activities = [...activities, ...tktActResult.recordset];
+      activities.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
     }
 
     // Return the consolidated Customer/Contact 360 profile

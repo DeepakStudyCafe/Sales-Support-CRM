@@ -59,9 +59,9 @@ export class UserService {
       const allowedModules = input.modules && input.modules.length > 0
         ? input.modules
         : input.roleName === 'Sales'
-          ? ['leads', 'opportunities', 'quotations', 'customers', 'calling', 'followups', 'reports', 'dashboard', 'notifications']
+          ? ['leads', 'opportunities', 'quotations', 'customers', 'calling', 'followups', 'tickets', 'reports', 'dashboard', 'notifications']
           : input.roleName === 'Support'
-            ? ['tickets', 'customers', 'calling', 'followups', 'reports', 'dashboard', 'notifications']
+            ? ['tickets', 'customers', 'leads', 'opportunities', 'calling', 'followups', 'reports', 'dashboard', 'notifications']
             : ['leads', 'opportunities', 'quotations', 'customers', 'calling', 'followups', 'tickets', 'reports', 'dashboard', 'users', 'notifications'];
 
       const allPerms = await roleRepository.getAllPermissions();

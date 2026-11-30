@@ -32,6 +32,7 @@ import {
   Sparkles,
   User,
   CheckCircle2,
+  Headphones,
 } from 'lucide-react';
 import api from '@/services/api';
 import { toast } from 'sonner';
@@ -258,6 +259,21 @@ export default function LeadDetailPage() {
     const type = (act.activity_type || '').toUpperCase();
     const desc = (act.description || '').toLowerCase();
 
+    // 1. Support Ticket Events
+    if (
+      type.includes('TICKET') ||
+      desc.startsWith('ticket created') ||
+      desc.startsWith('support ticket') ||
+      desc.includes('ticket #')
+    ) {
+      return {
+        label: 'Support Ticket',
+        icon: <Headphones className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />,
+        badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800',
+        ringColor: 'bg-indigo-500',
+      };
+    }
+
     if (type === 'CLIENT_REQUIREMENT' || type === 'BACKGROUND_NOTE' || desc.includes('requirement')) {
       return {
         label: 'Client Requirement',
@@ -266,7 +282,7 @@ export default function LeadDetailPage() {
         ringColor: 'bg-emerald-500',
       };
     }
-    if (type.includes('ASSIGN') || desc.includes('assigned to') || desc.includes('assign')) {
+    if (type.includes('ASSIGN') || desc.includes('assigned to') || desc.startsWith('assigned')) {
       return {
         label: 'Lead Assignment',
         icon: <UserCheck className="h-3.5 w-3.5 text-purple-600 dark:text-purple-400" />,
@@ -282,7 +298,14 @@ export default function LeadDetailPage() {
         ringColor: 'bg-blue-500',
       };
     }
-    if (type.includes('STATUS') || desc.includes('stage') || desc.includes('status changed')) {
+    if (
+      type.includes('STATUS') ||
+      type.includes('STAGE') ||
+      desc.startsWith('status changed') ||
+      desc.startsWith('status updated') ||
+      desc.startsWith('stage updated') ||
+      desc.startsWith('stage changed')
+    ) {
       return {
         label: 'Stage Update',
         icon: <SlidersHorizontal className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />,

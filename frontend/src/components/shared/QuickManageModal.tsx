@@ -141,53 +141,95 @@ export function QuickManageModal({
         };
       });
 
-      // Parse multi-part notes separated by dashes (---)
-      const rawNotes = entity.notes || entity.description || '';
-      if (rawNotes.trim()) {
-        const segments = rawNotes
-          .split(/\r?\n?-{3,}\r?\n?/)
-          .map((s: string) => s.trim())
-          .filter(Boolean);
+      if (entityType === 'ticket') {
+        // FOR TICKETS: Consolidate Ticket Creation, Subject, and Issue Details into ONE cohesive card!
+        // Never split ticket description into a separate parsed note.
+        let foundCreation = false;
+        fetched = fetched.map((a: any) => {
+          const type = (a.activity_type || '').toUpperCase();
+          const desc = (a.description || '').toLowerCase();
+          const isCreation = type === 'CREATED' || desc.startsWith('ticket created');
 
-        segments.forEach((segment: string, idx: number) => {
-          const exists = fetched.some((a) => {
-            const desc = (a.description || '').trim();
-            return desc === segment || desc.includes(segment);
-          });
-
-          if (!exists) {
-            fetched.push({
-              id: `parsed-note-${idx}`,
-              activity_type: idx === 0 ? 'CLIENT_REQUIREMENT' : 'NOTE',
-              description: segment,
-              performed_by_name:
-                idx === 0
-                  ? entity.created_by_name || 'Account Origin'
-                  : entity.assigned_to_name || entity.assignedToName || 'Assigned Agent',
-              created_at:
-                idx === 0
-                  ? entity.created_at || new Date().toISOString()
-                  : entity.updated_at || entity.created_at || new Date().toISOString(),
-            });
+          if (isCreation) {
+            foundCreation = true;
+            return {
+              ...a,
+              activity_type: 'TICKET_CREATED',
+              ticketNumber: entity.ticket_number,
+              ticketTitle: entity.title,
+              ticketDescription: entity.description,
+              assignedToName: entity.assigned_to_name || entity.assignedToName,
+              categoryName: entity.category_name,
+              priority: entity.priority,
+            };
           }
+          return a;
         });
-      }
 
-      // Add assignment milestone if assigned agent exists and not already in activities
-      const hasAssignmentActivity = fetched.some((a: any) => {
-        const t = (a.activity_type || '').toUpperCase();
-        const d = (a.description || '').toLowerCase();
-        return t.includes('ASSIGN') || d.includes('assigned to');
-      });
+        if (!foundCreation) {
+          fetched.push({
+            id: 'ticket-creation-unified',
+            activity_type: 'TICKET_CREATED',
+            ticketNumber: entity.ticket_number,
+            ticketTitle: entity.title,
+            ticketDescription: entity.description,
+            description: `Support ticket #${entity.ticket_number || ''} created: ${entity.title || ''}`,
+            assignedToName: entity.assigned_to_name || entity.assignedToName,
+            categoryName: entity.category_name,
+            priority: entity.priority,
+            performed_by_name: entity.created_by_name || 'Admin / System',
+            created_at: entity.created_at || new Date().toISOString(),
+          });
+        }
+      } else {
+        // FOR LEADS: Parse multi-part notes separated by dashes (---)
+        const rawNotes = entity.notes || '';
+        if (rawNotes.trim()) {
+          const segments = rawNotes
+            .split(/\r?\n?-{3,}\r?\n?/)
+            .map((s: string) => s.trim())
+            .filter(Boolean);
 
-      if (!hasAssignmentActivity && (entity.assigned_to_name || entity.assignedToName)) {
-        fetched.push({
-          id: 'initial-assignment-milestone',
-          activity_type: 'ASSIGNMENT',
-          description: `Assigned to ${entity.assigned_to_name || entity.assignedToName}`,
-          performed_by_name: entity.created_by_name || 'Admin / System',
-          created_at: entity.created_at || new Date().toISOString(),
+          segments.forEach((segment: string, idx: number) => {
+            const exists = fetched.some((a) => {
+              const desc = (a.description || '').trim();
+              return desc === segment || desc.includes(segment);
+            });
+
+            if (!exists) {
+              fetched.push({
+                id: `parsed-note-${idx}`,
+                activity_type: idx === 0 ? 'CLIENT_REQUIREMENT' : 'NOTE',
+                description: segment,
+                performed_by_name:
+                  idx === 0
+                    ? entity.created_by_name || 'Account Origin'
+                    : entity.assigned_to_name || entity.assignedToName || 'Assigned Agent',
+                created_at:
+                  idx === 0
+                    ? entity.created_at || new Date().toISOString()
+                    : entity.updated_at || entity.created_at || new Date().toISOString(),
+              });
+            }
+          });
+        }
+
+        // Add assignment milestone if assigned agent exists and not already in activities
+        const hasAssignmentActivity = fetched.some((a: any) => {
+          const t = (a.activity_type || '').toUpperCase();
+          const d = (a.description || '').toLowerCase();
+          return t.includes('ASSIGN') || d.includes('assigned to');
         });
+
+        if (!hasAssignmentActivity && (entity.assigned_to_name || entity.assignedToName)) {
+          fetched.push({
+            id: 'initial-assignment-milestone',
+            activity_type: 'ASSIGNMENT',
+            description: `Assigned to ${entity.assigned_to_name || entity.assignedToName}`,
+            performed_by_name: entity.created_by_name || 'Admin / System',
+            created_at: entity.created_at || new Date().toISOString(),
+          });
+        }
       }
 
       // Sort by newest first
@@ -346,6 +388,23 @@ export function QuickManageModal({
     const type = (act.activity_type || '').toUpperCase();
     const desc = (act.description || '').toLowerCase();
 
+    // 1. Support Tickets
+    if (
+      type.includes('TICKET') ||
+      (type === 'CREATED' && entityType === 'ticket') ||
+      desc.startsWith('ticket created') ||
+      desc.startsWith('support ticket') ||
+      desc.includes('ticket #')
+    ) {
+      return {
+        label: 'Support Ticket',
+        icon: <Headphones className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />,
+        badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800',
+        ringColor: 'bg-indigo-500',
+      };
+    }
+
+    // 2. Client Requirements & Background Notes
     if (act.isBackground || type === 'BACKGROUND_NOTE' || type === 'CLIENT_REQUIREMENT' || desc.includes('requirement')) {
       return {
         label: 'Client Requirement',
@@ -354,14 +413,18 @@ export function QuickManageModal({
         ringColor: 'bg-emerald-500',
       };
     }
-    if (type.includes('ASSIGN') || desc.includes('assigned to') || desc.includes('assign')) {
+
+    // 3. Assignment
+    if (type.includes('ASSIGN') || desc.includes('assigned to') || desc.startsWith('assigned')) {
       return {
-        label: 'Lead Assignment',
+        label: entityType === 'ticket' ? 'Ticket Assigned' : 'Lead Assigned',
         icon: <UserCheck className="h-3.5 w-3.5 text-purple-600 dark:text-purple-400" />,
         badgeClass: 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800',
         ringColor: 'bg-purple-500',
       };
     }
+
+    // 4. Calls
     if (type.includes('CALL') || desc.includes('call') || desc.includes('dial')) {
       return {
         label: 'Call Activity',
@@ -370,7 +433,16 @@ export function QuickManageModal({
         ringColor: 'bg-blue-500',
       };
     }
-    if (type.includes('STATUS') || desc.includes('status') || desc.includes('stage')) {
+
+    // 5. Stage / Status Updates (strictly check prefix or specific status words to avoid matching tickets with 'status' in title)
+    if (
+      type.includes('STATUS') ||
+      type.includes('STAGE') ||
+      desc.startsWith('status changed') ||
+      desc.startsWith('status updated') ||
+      desc.startsWith('stage updated') ||
+      desc.startsWith('stage changed')
+    ) {
       return {
         label: 'Stage Update',
         icon: <SlidersHorizontal className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />,
@@ -378,6 +450,8 @@ export function QuickManageModal({
         ringColor: 'bg-amber-500',
       };
     }
+
+    // 6. Follow-up Tasks
     if (type.includes('TASK') || type.includes('FOLLOWUP') || desc.includes('follow-up') || desc.includes('callback')) {
       return {
         label: 'Follow-up Task',
@@ -386,8 +460,10 @@ export function QuickManageModal({
         ringColor: 'bg-cyan-500',
       };
     }
+
+    // 7. General Note / Remark
     return {
-      label: 'Conversation & Remarks',
+      label: 'Discussion Note',
       icon: <MessageSquare className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />,
       badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800',
       ringColor: 'bg-indigo-500',
@@ -692,9 +768,50 @@ export function QuickManageModal({
                               </div>
 
                               {/* Card Body: Discussion Notes / Remarks Text */}
-                              <div className="bg-muted/30 dark:bg-muted/20 px-2.5 py-1.5 rounded-md border border-border/40 text-xs text-foreground/90 leading-snug whitespace-pre-wrap">
-                                {act.description || act.note || act.details || act.message || 'No remarks text recorded.'}
-                              </div>
+                              {act.ticketDescription || act.ticketTitle ? (
+                                <div className="bg-muted/30 dark:bg-muted/20 p-2.5 rounded-md border border-border/40 text-xs text-foreground/90 leading-snug space-y-2">
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    {act.ticketNumber && (
+                                      <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300 font-bold border border-indigo-200 dark:border-indigo-800">
+                                        {act.ticketNumber}
+                                      </span>
+                                    )}
+                                    <span className="font-semibold text-foreground text-xs">
+                                      {act.ticketTitle || act.description}
+                                    </span>
+                                    {act.priority && (
+                                      <span className="text-[10px] px-1.5 py-0.2 rounded font-medium bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300">
+                                        {act.priority} Priority
+                                      </span>
+                                    )}
+                                    {act.categoryName && (
+                                      <span className="text-[10px] text-muted-foreground">
+                                        • {act.categoryName}
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  {act.ticketDescription && (
+                                    <div className="p-2 rounded bg-background border border-border/60 text-muted-foreground text-[11px] leading-relaxed">
+                                      <span className="font-semibold text-foreground block text-[10px] uppercase tracking-wider text-slate-500 mb-0.5">
+                                        Issue Details & Customer Requirements:
+                                      </span>
+                                      {act.ticketDescription}
+                                    </div>
+                                  )}
+
+                                  {act.assignedToName && (
+                                    <p className="text-[11px] text-muted-foreground flex items-center gap-1 pt-0.5">
+                                      <span className="font-medium text-foreground">Assigned Executive:</span>
+                                      <span className="text-primary font-medium">{act.assignedToName}</span>
+                                    </p>
+                                  )}
+                                </div>
+                              ) : (
+                                <div className="bg-muted/30 dark:bg-muted/20 px-2.5 py-1.5 rounded-md border border-border/40 text-xs text-foreground/90 leading-snug whitespace-pre-wrap">
+                                  {act.description || act.note || act.details || act.message || 'No remarks text recorded.'}
+                                </div>
+                              )}
                             </div>
                           </div>
                         );

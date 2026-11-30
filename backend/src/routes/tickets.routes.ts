@@ -5,6 +5,7 @@ import { requirePermission } from '../middleware/permission.middleware';
 import { getPaginationParams } from '../utils/pagination';
 import { notificationService } from '../services/notification.service';
 import { parseDateFrom, parseDateTo } from '../utils/date';
+import { logger } from '../utils/logger';
 import { z } from 'zod';
 
 const router = Router();
@@ -143,47 +144,81 @@ router.get('/', requirePermission('tickets', 'all', 'view'), async (req: Request
   sendPaginated(res, dataResult.recordset, { page, limit, total, totalPages: Math.ceil(total / limit) });
 });
 
+// SLA configurations
+router.get('/sla/all', requirePermission('tickets', 'sla', 'manage'), async (req: Request, res: Response) => {
+  const pool = getPool();
+  const result = await pool.request().query('SELECT * FROM sla_configurations ORDER BY priority');
+  sendSuccess(res, result.recordset);
+});
+
 // Get ticket by ID
 router.get('/:id', requirePermission('tickets', 'all', 'view'), async (req: Request, res: Response) => {
-  const pool = getPool();
-  const result = await pool.request().input('id', sql.UniqueIdentifier, req.params.id).query(`
-    SELECT t.*,
-      tc.name as category_name,
-      CONCAT(au.first_name, ' ', au.last_name) as assigned_to_name,
-      ISNULL(CONCAT(cu.first_name, ' ', cu.last_name), CONCAT(l.first_name, ' ', l.last_name)) as customer_name,
-      ISNULL(cu.phone, l.phone) as customer_phone,
-      ISNULL(cu.email, l.email) as customer_email,
-      ISNULL(cu.company, l.company) as customer_company
-    FROM tickets t
-    LEFT JOIN ticket_categories tc ON t.category_id = tc.id
-    LEFT JOIN users au ON t.assigned_to = au.id
-    LEFT JOIN customers cu ON t.customer_id = cu.id
-    LEFT JOIN leads l ON t.lead_id = l.id
-    WHERE t.id = @id
-  `);
+  try {
+    const id = req.params.id;
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!id || !uuidRegex.test(id)) {
+      sendError(res, 'Invalid ticket ID format', 400);
+      return;
+    }
 
-  if (!result.recordset[0]) {
-    sendError(res, 'Ticket not found', 404);
-    return;
+    const pool = getPool();
+    const result = await pool.request().input('id', sql.UniqueIdentifier, id).query(`
+      SELECT t.*,
+        tc.name as category_name,
+        CONCAT(au.first_name, ' ', au.last_name) as assigned_to_name,
+        CONCAT(cb.first_name, ' ', cb.last_name) as created_by_name,
+        CASE
+          WHEN cu.id IS NOT NULL THEN LTRIM(RTRIM(CONCAT(cu.first_name, ' ', cu.last_name)))
+          WHEN l.id IS NOT NULL THEN LTRIM(RTRIM(CONCAT(l.first_name, ' ', l.last_name)))
+          ELSE 'Client'
+        END as customer_name,
+        CASE
+          WHEN cu.id IS NOT NULL THEN cu.phone
+          ELSE l.phone
+        END as customer_phone,
+        CASE
+          WHEN cu.id IS NOT NULL THEN cu.email
+          ELSE l.email
+        END as customer_email,
+        CASE
+          WHEN cu.id IS NOT NULL THEN cu.company
+          ELSE l.company
+        END as customer_company
+      FROM tickets t
+      LEFT JOIN ticket_categories tc ON t.category_id = tc.id
+      LEFT JOIN users au ON t.assigned_to = au.id
+      LEFT JOIN users cb ON t.created_by = cb.id
+      LEFT JOIN customers cu ON t.customer_id = cu.id
+      LEFT JOIN leads l ON t.lead_id = l.id
+      WHERE t.id = @id
+    `);
+
+    if (!result.recordset[0]) {
+      sendError(res, 'Ticket not found', 404);
+      return;
+    }
+
+    // Get messages
+    const messages = await pool.request().input('id', sql.UniqueIdentifier, id).query(`
+      SELECT tm.*, CONCAT(u.first_name, ' ', u.last_name) as sent_by_name, u.role_id
+      FROM ticket_messages tm
+      LEFT JOIN users u ON tm.sent_by = u.id
+      WHERE tm.ticket_id = @id ORDER BY tm.created_at ASC
+    `);
+
+    // Get activities
+    const activities = await pool.request().input('id', sql.UniqueIdentifier, id).query(`
+      SELECT ta.*, CONCAT(u.first_name, ' ', u.last_name) as performed_by_name
+      FROM ticket_activities ta
+      LEFT JOIN users u ON ta.performed_by = u.id
+      WHERE ta.ticket_id = @id ORDER BY ta.created_at DESC
+    `);
+
+    sendSuccess(res, { ...result.recordset[0], messages: messages.recordset, activities: activities.recordset });
+  } catch (err: any) {
+    logger.error('Error fetching ticket details', { error: err.message, id: req.params.id });
+    sendError(res, 'Failed to fetch ticket details', 500);
   }
-
-  // Get messages
-  const messages = await pool.request().input('id', sql.UniqueIdentifier, req.params.id).query(`
-    SELECT tm.*, CONCAT(u.first_name, ' ', u.last_name) as sent_by_name, u.role_id
-    FROM ticket_messages tm
-    JOIN users u ON tm.sent_by = u.id
-    WHERE tm.ticket_id = @id ORDER BY tm.created_at ASC
-  `);
-
-  // Get activities
-  const activities = await pool.request().input('id', sql.UniqueIdentifier, req.params.id).query(`
-    SELECT ta.*, CONCAT(u.first_name, ' ', u.last_name) as performed_by_name
-    FROM ticket_activities ta
-    LEFT JOIN users u ON ta.performed_by = u.id
-    WHERE ta.ticket_id = @id ORDER BY ta.created_at DESC
-  `);
-
-  sendSuccess(res, { ...result.recordset[0], messages: messages.recordset, activities: activities.recordset });
 });
 
 // Create ticket

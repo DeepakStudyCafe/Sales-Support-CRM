@@ -58,8 +58,9 @@ export default function TicketDetailPage() {
         setMessages(data.messages || []);
         setActivities(data.activities || []);
       }
-    } catch {
-      toast.error('Failed to load ticket details');
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || 'Failed to load ticket details';
+      toast.error(msg);
     } finally {
       setIsLoading(false);
     }
@@ -441,53 +442,67 @@ export default function TicketDetailPage() {
             </CardContent>
           </Card>
 
-          {/* Customer Profile Card */}
-          {ticket.customer_id && (
-            <Card>
-              <CardHeader className="pb-3 border-b">
-                <CardTitle className="text-base flex items-center justify-between">
-                  <span className="flex items-center gap-2">
-                    <User className="h-4 w-4 text-primary" />
-                    Customer Details
-                  </span>
-                  <Link href={`/customers/${ticket.customer_id}`} className="text-xs text-primary hover:underline font-normal">
-                    View Profile &rarr;
+          {/* Customer & Client 360 Card */}
+          <Card>
+            <CardHeader className="pb-3 border-b">
+              <CardTitle className="text-base flex items-center justify-between">
+                <span className="flex items-center gap-2">
+                  <User className="h-4 w-4 text-primary" />
+                  Client & Contact Info
+                </span>
+                {(ticket.customer_id || ticket.lead_id) && (
+                  <Link
+                    href={`/contact-360?id=${ticket.customer_id || ticket.lead_id}${ticket.customer_phone ? `&phone=${encodeURIComponent(ticket.customer_phone)}` : ''}`}
+                    className="text-xs text-primary hover:underline font-semibold"
+                  >
+                    Open Client 360° &rarr;
                   </Link>
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="p-4 space-y-3 text-sm">
-                <div>
-                  <p className="font-semibold text-foreground">{ticket.customer_name || 'Customer'}</p>
-                </div>
-                {ticket.customer_email && (
-                  <div className="flex items-center gap-2 text-muted-foreground text-xs">
-                    <Mail className="h-3.5 w-3.5" />
-                    <span>{ticket.customer_email}</span>
-                  </div>
                 )}
-                {ticket.customer_phone && (
-                  <div className="flex items-center gap-2 text-muted-foreground text-xs">
-                    <Phone className="h-3.5 w-3.5" />
-                    <span>{ticket.customer_phone}</span>
-                  </div>
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-4 space-y-3 text-sm">
+              <div>
+                <p className="font-semibold text-foreground text-sm">
+                  {ticket.customer_name && ticket.customer_name.trim() ? ticket.customer_name : 'Contact Profile'}
+                </p>
+                {ticket.customer_company && (
+                  <p className="text-xs text-muted-foreground flex items-center gap-1.5 mt-0.5">
+                    <Building className="h-3 w-3" />
+                    <span>{ticket.customer_company}</span>
+                  </p>
                 )}
-              </CardContent>
-            </Card>
-          )}
+              </div>
 
-          {/* Associated Call / Lead */}
-          {ticket.lead_id && (
-            <Card>
-              <CardHeader className="pb-2 border-b">
-                <CardTitle className="text-sm">Associated Lead</CardTitle>
-              </CardHeader>
-              <CardContent className="p-4 text-xs">
-                <Link href={`/leads/${ticket.lead_id}`} className="text-primary hover:underline font-medium">
-                  View Associated Lead &rarr;
-                </Link>
-              </CardContent>
-            </Card>
-          )}
+              {ticket.customer_phone && (
+                <div className="flex items-center gap-2 text-muted-foreground text-xs font-mono">
+                  <Phone className="h-3.5 w-3.5 text-emerald-600" />
+                  <span>{ticket.customer_phone}</span>
+                </div>
+              )}
+
+              {ticket.customer_email && (
+                <div className="flex items-center gap-2 text-muted-foreground text-xs">
+                  <Mail className="h-3.5 w-3.5 text-blue-600" />
+                  <span>{ticket.customer_email}</span>
+                </div>
+              )}
+
+              <div className="pt-2 border-t flex flex-col gap-1.5 text-xs">
+                {ticket.customer_id && (
+                  <Link href={`/customers/${ticket.customer_id}`} className="text-primary hover:underline flex items-center justify-between">
+                    <span>Customer Record</span>
+                    <span>&rarr;</span>
+                  </Link>
+                )}
+                {ticket.lead_id && (
+                  <Link href={`/leads/${ticket.lead_id}`} className="text-primary hover:underline flex items-center justify-between">
+                    <span>Associated Sales Lead</span>
+                    <span>&rarr;</span>
+                  </Link>
+                )}
+              </div>
+            </CardContent>
+          </Card>
         </div>
       </div>
     </div>

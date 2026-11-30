@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Button } from '@/components/ui/button';
@@ -203,6 +203,102 @@ export default function Contact360Page() {
   const tickets: any[] = contactData?.tickets || [];
   const followUps: any[] = contactData?.followUps || [];
   const activities: any[] = contactData?.activities || [];
+
+  const [timelineFilter, setTimelineFilter] = useState<'all' | 'calls' | 'tickets' | 'followups' | 'audit'>('all');
+
+  // Unified Omnichannel 360 Master Timeline
+  const unifiedTimeline = useMemo(() => {
+    const list: any[] = [];
+
+    // 1. Calls
+    callsTimeline.forEach((c) => {
+      list.push({
+        id: `call-${c.id}`,
+        type: 'CALL',
+        created_at: c.initiated_at,
+        actor: c.agent_name || 'Agent (IVR Bridge)',
+        title: `${c.direction === 'Inbound' ? 'Inbound Customer Call' : 'Outbound Sales Call'} • ${formatSeconds(c.duration)}`,
+        status: c.status,
+        direction: c.direction,
+        duration: c.duration,
+        notes: c.notes,
+        recording_url: c.recording_url,
+        caller: c.caller_number,
+        destination: c.customer_number,
+        raw: c,
+      });
+    });
+
+    // 2. Support Tickets
+    tickets.forEach((t) => {
+      list.push({
+        id: `ticket-${t.id}`,
+        type: 'TICKET',
+        created_at: t.created_at,
+        actor: t.created_by_name || 'Staff Executive',
+        ticketNumber: t.ticket_number || `#TKT-${t.id?.slice(0, 6)}`,
+        title: t.title,
+        description: t.description,
+        status: t.status,
+        priority: t.priority,
+        category: t.category_name,
+        assignedTo: t.assigned_to_name,
+        ticketId: t.id,
+        raw: t,
+      });
+    });
+
+    // 3. Follow-ups
+    followUps.forEach((f) => {
+      list.push({
+        id: `followup-${f.id}`,
+        type: 'FOLLOWUP',
+        created_at: f.created_at || f.scheduled_at,
+        scheduled_at: f.scheduled_at,
+        actor: f.assigned_to_name || 'Assigned Representative',
+        title: f.title || 'Scheduled Follow-up Task',
+        notes: f.notes,
+        status: f.status,
+        followupType: f.type,
+        raw: f,
+      });
+    });
+
+    // 4. Audit & Lead/Ticket activities
+    activities.forEach((a) => {
+      const isTicketCreation =
+        (a.activity_type || '').toUpperCase() === 'CREATED' ||
+        (a.activity_type || '').toUpperCase() === 'TICKET_CREATED' ||
+        (a.description || '').toLowerCase().startsWith('ticket created:');
+
+      if (!isTicketCreation) {
+        list.push({
+          id: `act-${a.id}`,
+          type: a.ticket_id ? 'TICKET_UPDATE' : 'AUDIT',
+          activity_type: a.activity_type,
+          created_at: a.created_at,
+          actor: a.performed_by_name || 'System Executive',
+          title: a.activity_type || 'Account Update',
+          description: a.description,
+          ticketNumber: a.ticket_number,
+          ticketTitle: a.ticket_title,
+          raw: a,
+        });
+      }
+    });
+
+    // Sort chronologically (newest interaction first)
+    list.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+    return list;
+  }, [callsTimeline, tickets, followUps, activities]);
+
+  const filteredUnifiedTimeline = useMemo(() => {
+    if (timelineFilter === 'calls') return unifiedTimeline.filter((item) => item.type === 'CALL');
+    if (timelineFilter === 'tickets') return unifiedTimeline.filter((item) => item.type === 'TICKET' || item.type === 'TICKET_UPDATE');
+    if (timelineFilter === 'followups') return unifiedTimeline.filter((item) => item.type === 'FOLLOWUP');
+    if (timelineFilter === 'audit') return unifiedTimeline.filter((item) => item.type === 'AUDIT' || item.type === 'TICKET_UPDATE');
+    return unifiedTimeline;
+  }, [unifiedTimeline, timelineFilter]);
 
   return (
     <div className="space-y-6 pb-20 max-w-7xl mx-auto">
@@ -819,14 +915,14 @@ export default function Contact360Page() {
               )}
 
               {/* 5. Detailed Interaction Tabs */}
-              <Tabs defaultValue="calls" className="w-full space-y-4">
+              <Tabs defaultValue="unified" className="w-full space-y-4">
                 <TabsList className="bg-slate-100 dark:bg-slate-800 p-1 rounded-lg h-auto flex flex-wrap gap-1">
                   <TabsTrigger
-                    value="calls"
+                    value="unified"
                     className="px-3.5 py-1.5 text-xs font-semibold gap-1.5 rounded-md data-[state=active]:bg-white dark:data-[state=active]:bg-slate-900 data-[state=active]:text-indigo-600 data-[state=active]:shadow-2xs transition-all"
                   >
-                    <PhoneCall className="h-3.5 w-3.5 text-emerald-600" />
-                    All Calls & Agent Conversations ({callsTimeline.length})
+                    <Sparkles className="h-3.5 w-3.5 text-indigo-600" />
+                    Omnichannel 360° Timeline ({unifiedTimeline.length})
                   </TabsTrigger>
 
                   <TabsTrigger
@@ -835,6 +931,14 @@ export default function Contact360Page() {
                   >
                     <Headphones className="h-3.5 w-3.5 text-blue-600" />
                     Support Tickets ({tickets.length})
+                  </TabsTrigger>
+
+                  <TabsTrigger
+                    value="calls"
+                    className="px-3.5 py-1.5 text-xs font-semibold gap-1.5 rounded-md data-[state=active]:bg-white dark:data-[state=active]:bg-slate-900 data-[state=active]:text-indigo-600 data-[state=active]:shadow-2xs transition-all"
+                  >
+                    <PhoneCall className="h-3.5 w-3.5 text-emerald-600" />
+                    All Calls & Recordings ({callsTimeline.length})
                   </TabsTrigger>
 
                   <TabsTrigger
@@ -853,6 +957,298 @@ export default function Contact360Page() {
                     Audit Trail & History ({activities.length})
                   </TabsTrigger>
                 </TabsList>
+
+                {/* TAB 0: UNIFIED OMNICHANNEL MASTER TIMELINE */}
+                <TabsContent value="unified" className="m-0 space-y-4">
+                  <Card className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs">
+                    <CardHeader className="pb-3 border-b border-slate-100 dark:border-slate-800">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
+                          <CardTitle className="text-sm font-bold flex items-center gap-2 text-slate-900 dark:text-slate-100">
+                            <Sparkles className="h-4 w-4 text-indigo-600" />
+                            Omnichannel 360° Customer Engagement Journey
+                          </CardTitle>
+                          <CardDescription className="text-xs text-slate-500">
+                            Complete chronological lifecycle feed combining sales discovery calls, client requirements, scheduled tasks, and support tickets
+                          </CardDescription>
+                        </div>
+
+                        {/* Interactive Filter Pills */}
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <Button
+                            size="sm"
+                            variant={timelineFilter === 'all' ? 'default' : 'outline'}
+                            onClick={() => setTimelineFilter('all')}
+                            className={`h-7 px-2.5 text-[11px] font-semibold rounded-md ${
+                              timelineFilter === 'all'
+                                ? 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                                : 'text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800'
+                            }`}
+                          >
+                            All ({unifiedTimeline.length})
+                          </Button>
+
+                          <Button
+                            size="sm"
+                            variant={timelineFilter === 'tickets' ? 'default' : 'outline'}
+                            onClick={() => setTimelineFilter('tickets')}
+                            className={`h-7 px-2.5 text-[11px] font-semibold rounded-md gap-1 ${
+                              timelineFilter === 'tickets'
+                                ? 'bg-blue-600 hover:bg-blue-700 text-white'
+                                : 'text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800'
+                            }`}
+                          >
+                            <Headphones className="h-3 w-3" /> Tickets ({tickets.length})
+                          </Button>
+
+                          <Button
+                            size="sm"
+                            variant={timelineFilter === 'calls' ? 'default' : 'outline'}
+                            onClick={() => setTimelineFilter('calls')}
+                            className={`h-7 px-2.5 text-[11px] font-semibold rounded-md gap-1 ${
+                              timelineFilter === 'calls'
+                                ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                : 'text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800'
+                            }`}
+                          >
+                            <PhoneCall className="h-3 w-3" /> Calls ({callsTimeline.length})
+                          </Button>
+
+                          <Button
+                            size="sm"
+                            variant={timelineFilter === 'followups' ? 'default' : 'outline'}
+                            onClick={() => setTimelineFilter('followups')}
+                            className={`h-7 px-2.5 text-[11px] font-semibold rounded-md gap-1 ${
+                              timelineFilter === 'followups'
+                                ? 'bg-amber-600 hover:bg-amber-700 text-white'
+                                : 'text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800'
+                            }`}
+                          >
+                            <CalendarCheck className="h-3 w-3" /> Follow-ups ({followUps.length})
+                          </Button>
+
+                          <Button
+                            size="sm"
+                            variant={timelineFilter === 'audit' ? 'default' : 'outline'}
+                            onClick={() => setTimelineFilter('audit')}
+                            className={`h-7 px-2.5 text-[11px] font-semibold rounded-md gap-1 ${
+                              timelineFilter === 'audit'
+                                ? 'bg-slate-700 hover:bg-slate-800 text-white'
+                                : 'text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800'
+                            }`}
+                          >
+                            <History className="h-3 w-3" /> Audit ({activities.length})
+                          </Button>
+                        </div>
+                      </div>
+                    </CardHeader>
+
+                    <CardContent className="pt-4">
+                      {filteredUnifiedTimeline.length === 0 ? (
+                        <div className="text-center py-12 text-slate-400 text-xs">
+                          <History className="h-8 w-8 mx-auto mb-2 opacity-30 text-indigo-500" />
+                          <p className="font-semibold text-slate-600 dark:text-slate-400">No engagement timeline events found for this filter.</p>
+                          <p className="text-[11px]">Any incoming calls, sales notes, tasks, or support tickets will appear here.</p>
+                        </div>
+                      ) : (
+                        <div className="relative pl-6 sm:pl-8 border-l-2 border-indigo-200 dark:border-indigo-950 space-y-4 my-2">
+                          {filteredUnifiedTimeline.map((item, index) => {
+                            if (item.type === 'TICKET') {
+                              return (
+                                <div key={item.id || index} className="relative group">
+                                  {/* Dot */}
+                                  <div className="absolute -left-[31px] sm:-left-[39px] top-3.5 w-3.5 h-3.5 rounded-full bg-blue-600 ring-4 ring-white dark:ring-slate-900 shadow-xs flex items-center justify-center">
+                                    <div className="w-1.5 h-1.5 rounded-full bg-white" />
+                                  </div>
+
+                                  {/* Ticket Event Card */}
+                                  <div className="p-3.5 rounded-lg border border-blue-200 dark:border-blue-900/60 bg-blue-50/20 dark:bg-blue-950/20 hover:border-blue-300 dark:hover:border-blue-800 transition-all space-y-2">
+                                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                                      <div className="flex items-center gap-2 flex-wrap">
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+                                          <Headphones className="h-3 w-3" /> Support Ticket
+                                        </span>
+                                        <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-white dark:bg-slate-800 text-indigo-700 dark:text-indigo-300 border border-slate-200 dark:border-slate-700">
+                                          {item.ticketNumber}
+                                        </span>
+                                        <StatusBadge status={item.status} />
+                                        {item.priority && <PriorityBadge priority={item.priority} />}
+                                      </div>
+
+                                      <span className="text-xs text-slate-500 font-mono flex items-center gap-1">
+                                        <Clock className="h-3 w-3 text-slate-400" />
+                                        {formatDate(item.created_at)}
+                                      </span>
+                                    </div>
+
+                                    <div className="space-y-1.5 pt-0.5">
+                                      <h4 className="font-bold text-sm text-slate-900 dark:text-slate-100">
+                                        {item.title}
+                                      </h4>
+
+                                      {item.description && (
+                                        <div className="p-2.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                                          <span className="font-semibold text-slate-900 dark:text-slate-100 block text-[10px] uppercase tracking-wider text-slate-500 mb-1">
+                                            Issue Details & Customer Requirements:
+                                          </span>
+                                          {item.description}
+                                        </div>
+                                      )}
+
+                                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
+                                        <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
+                                          {item.category && <span>Category: <strong className="text-slate-700 dark:text-slate-300">{item.category}</strong></span>}
+                                          {item.assignedTo && (
+                                            <span>• Assigned Executive: <strong className="text-indigo-600 dark:text-indigo-400">{item.assignedTo}</strong></span>
+                                          )}
+                                          <span>• Logged by: {item.actor}</span>
+                                        </div>
+
+                                        <Link href={`/tickets/${item.ticketId}`}>
+                                          <Button size="sm" variant="outline" className="h-7 text-xs font-semibold gap-1 shrink-0 border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900">
+                                            Ticket Details <ArrowRight className="h-3 w-3" />
+                                          </Button>
+                                        </Link>
+                                      </div>
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            }
+
+                            if (item.type === 'CALL') {
+                              return (
+                                <div key={item.id || index} className="relative group">
+                                  {/* Dot */}
+                                  <div className="absolute -left-[31px] sm:-left-[39px] top-3.5 w-3.5 h-3.5 rounded-full bg-emerald-600 ring-4 ring-white dark:ring-slate-900 shadow-xs flex items-center justify-center">
+                                    <div className="w-1.5 h-1.5 rounded-full bg-white" />
+                                  </div>
+
+                                  {/* Call Event Card */}
+                                  <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-emerald-300 dark:hover:border-emerald-800 transition-all space-y-2">
+                                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                                      <div className="flex items-center gap-2 flex-wrap">
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                                          <PhoneCall className="h-3 w-3" /> {item.direction === 'Inbound' ? 'Inbound Call' : 'Outbound Call'}
+                                        </span>
+                                        <span className="font-semibold text-xs text-slate-800 dark:text-slate-200">
+                                          Representative: <strong className="text-indigo-600 dark:text-indigo-400">{item.actor}</strong>
+                                        </span>
+                                        <StatusBadge status={item.status} />
+                                        <span className="text-xs text-slate-500 font-mono">
+                                          Duration: {formatSeconds(item.duration)}
+                                        </span>
+                                      </div>
+
+                                      <span className="text-xs text-slate-500 font-mono flex items-center gap-1">
+                                        <Clock className="h-3 w-3 text-slate-400" />
+                                        {formatDate(item.created_at)}
+                                      </span>
+                                    </div>
+
+                                    {item.notes && (
+                                      <div className="p-2 rounded bg-slate-50 dark:bg-slate-800/60 text-xs text-slate-700 dark:text-slate-300 border border-slate-100 dark:border-slate-800">
+                                        <span className="font-semibold text-slate-500 mr-1">Call Notes / Discussion:</span>
+                                        {item.notes}
+                                      </div>
+                                    )}
+
+                                    {item.recording_url && (
+                                      <div className="flex items-center gap-2 pt-1">
+                                        <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1">
+                                          <Volume2 className="h-3.5 w-3.5 text-emerald-600" /> Audio Recording:
+                                        </span>
+                                        <audio controls src={item.recording_url} className="h-7 w-48" preload="none" />
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            }
+
+                            if (item.type === 'FOLLOWUP') {
+                              return (
+                                <div key={item.id || index} className="relative group">
+                                  {/* Dot */}
+                                  <div className="absolute -left-[31px] sm:-left-[39px] top-3.5 w-3.5 h-3.5 rounded-full bg-amber-500 ring-4 ring-white dark:ring-slate-900 shadow-xs flex items-center justify-center">
+                                    <div className="w-1.5 h-1.5 rounded-full bg-white" />
+                                  </div>
+
+                                  {/* Follow-up Event Card */}
+                                  <div className="p-3.5 rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50/20 dark:bg-amber-950/20 hover:border-amber-300 dark:hover:border-amber-800 transition-all space-y-1.5">
+                                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                                      <div className="flex items-center gap-2 flex-wrap">
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                                          <CalendarCheck className="h-3 w-3" /> Follow-up Task ({item.followupType || 'Task'})
+                                        </span>
+                                        <span className="font-bold text-xs text-slate-900 dark:text-slate-100">
+                                          {item.title}
+                                        </span>
+                                        <StatusBadge status={item.status} />
+                                      </div>
+
+                                      <span className="text-xs text-slate-500 font-mono flex items-center gap-1">
+                                        <Clock className="h-3 w-3 text-slate-400" />
+                                        Due: {formatDate(item.scheduled_at || item.created_at)}
+                                      </span>
+                                    </div>
+
+                                    {item.notes && (
+                                      <p className="text-xs text-slate-700 dark:text-slate-300">
+                                        {item.notes}
+                                      </p>
+                                    )}
+
+                                    <div className="text-[11px] text-slate-500">
+                                      Assigned to: <strong className="text-slate-700 dark:text-slate-300">{item.actor}</strong>
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            }
+
+                            // Audit or Ticket Update
+                            return (
+                              <div key={item.id || index} className="relative group">
+                                {/* Dot */}
+                                <div className="absolute -left-[31px] sm:-left-[39px] top-3.5 w-3.5 h-3.5 rounded-full bg-indigo-500 ring-4 ring-white dark:ring-slate-900 shadow-xs flex items-center justify-center">
+                                  <div className="w-1.5 h-1.5 rounded-full bg-white" />
+                                </div>
+
+                                <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-300 transition-all space-y-1">
+                                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                                        <History className="h-3 w-3" /> {item.title}
+                                      </span>
+                                      {item.ticketNumber && (
+                                        <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                          {item.ticketNumber}
+                                        </span>
+                                      )}
+                                      <span className="text-xs text-slate-600 dark:text-slate-400">
+                                        By <strong className="text-slate-800 dark:text-slate-200">{item.actor}</strong>
+                                      </span>
+                                    </div>
+
+                                    <span className="text-xs text-slate-500 font-mono flex items-center gap-1">
+                                      <Clock className="h-3 w-3 text-slate-400" />
+                                      {formatDate(item.created_at)}
+                                    </span>
+                                  </div>
+
+                                  <div className="text-xs text-slate-700 dark:text-slate-300">
+                                    {item.description}
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </CardContent>
+                  </Card>
+                </TabsContent>
 
                 {/* TAB 1: ALL CALLS & CHRONOLOGICAL AGENT TIMELINE */}
                 <TabsContent value="calls" className="m-0 space-y-4">
