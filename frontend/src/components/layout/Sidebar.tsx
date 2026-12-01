@@ -18,9 +18,9 @@ import {
   BarChart3,
   History,
   Settings,
-  ChevronDown,
   ChevronRight,
-  ShieldAlert,
+  Sparkles,
+  X,
 } from 'lucide-react';
 
 interface SubMenuItem {
@@ -186,10 +186,12 @@ const menuItems: MenuItem[] = [
 
 interface SidebarProps {
   isOpen: boolean;
+  isCollapsed?: boolean;
   onClose: () => void;
+  onExpand?: () => void;
 }
 
-export function Sidebar({ isOpen, onClose }: SidebarProps) {
+export function Sidebar({ isOpen, isCollapsed = false, onClose, onExpand }: SidebarProps) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const currentTab = searchParams.get('tab');
@@ -205,12 +207,14 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
   useEffect(() => {
     menuItems.forEach((item) => {
       if (
-        item.children?.some(
-          (child) => {
-            const basePath = child.href.split('?')[0];
-            return pathname === child.href || pathname === basePath || (basePath !== '/dashboard' && pathname.startsWith(basePath));
-          }
-        )
+        item.children?.some((child) => {
+          const basePath = child.href.split('?')[0];
+          return (
+            pathname === child.href ||
+            pathname === basePath ||
+            (basePath !== '/dashboard' && pathname.startsWith(basePath))
+          );
+        })
       ) {
         setExpandedModules((prev) => ({
           ...prev,
@@ -221,6 +225,14 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
   }, [pathname]);
 
   const toggleModule = (title: string) => {
+    if (isCollapsed && onExpand) {
+      onExpand();
+      setExpandedModules((prev) => ({
+        ...prev,
+        [title]: true,
+      }));
+      return;
+    }
     setExpandedModules((prev) => ({
       ...prev,
       [title]: !prev[title],
@@ -233,7 +245,6 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
       if (!user) return null;
       if (user.roleName === 'Super Admin') return item;
 
-      // If item has children, filter its children based on permissions
       if (item.children && item.children.length > 0) {
         const permittedChildren = item.children.filter((child) => {
           if (!child.module) return true;
@@ -242,7 +253,7 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
         });
 
         if (permittedChildren.length === 0) {
-          return null; // Don't show parent group if no submodules are permitted
+          return null;
         }
 
         return {
@@ -251,7 +262,6 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
         };
       }
 
-      // If item has no children, check item itself
       if (item.module === 'dashboard' || item.module === 'notifications') return item;
       if (hasPermission(item.module, item.submodule, item.action)) {
         return item;
@@ -261,39 +271,70 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
     })
     .filter((item): item is MenuItem => item !== null);
 
+  const initials = user
+    ? `${user.firstName?.[0] || ''}${user.lastName?.[0] || ''}`.toUpperCase() || 'U'
+    : 'U';
+
   return (
     <>
       {/* Mobile backdrop */}
       {isOpen && (
         <div
           onClick={onClose}
-          className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm md:hidden transition-opacity"
+          className="fixed inset-0 z-40 bg-slate-950/70 backdrop-blur-sm md:hidden transition-opacity duration-300"
         />
       )}
 
       <aside
         className={cn(
-          "fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r bg-card shadow-lg transition-transform duration-300 ease-in-out md:static md:translate-x-0",
-          isOpen ? "translate-x-0" : "-translate-x-full"
+          "fixed inset-y-0 left-0 z-40 flex flex-col border-r border-slate-800/80 bg-gradient-to-b from-[#0b1120] via-[#0f172a] to-[#090d1a] text-slate-200 shadow-2xl transition-all duration-300 ease-in-out md:static md:translate-x-0 overflow-hidden",
+          isOpen ? "translate-x-0" : "-translate-x-full",
+          isCollapsed ? "md:w-[74px]" : "w-64"
         )}
       >
+        {/* Subtle top ambient indigo/violet aura */}
+        <div className="pointer-events-none absolute -top-24 -left-24 h-56 w-56 rounded-full bg-indigo-600/20 blur-3xl" />
+        <div className="pointer-events-none absolute bottom-10 -right-24 h-48 w-48 rounded-full bg-violet-600/10 blur-3xl" />
+
         {/* Brand Header */}
-        <div className="flex h-16 items-center gap-2.5 border-b px-5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm font-bold text-lg">
-            CR
-          </div>
-          <div className="flex flex-col">
-            <span className="font-bold text-sm tracking-tight text-foreground leading-none">
-              SalesCRM Pro
-            </span>
-            <span className="text-[10px] text-muted-foreground font-medium mt-0.5">
-              Enterprise Suite
-            </span>
-          </div>
+        <div className={cn(
+          "relative flex h-16 shrink-0 items-center border-b border-slate-800/80 transition-all duration-300",
+          isCollapsed ? "justify-center px-2" : "justify-between px-4"
+        )}>
+          <Link href="/dashboard" className="group flex items-center gap-3 min-w-0">
+            <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 via-violet-500 to-fuchsia-600 text-white shadow-lg shadow-indigo-500/30 ring-1 ring-white/20 font-bold text-sm transition-transform duration-300 group-hover:scale-105 group-hover:rotate-3">
+              CR
+              <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-[#0b1120]" />
+            </div>
+            {!isCollapsed && (
+              <div className="flex flex-col min-w-0">
+                <span className="font-bold text-sm tracking-tight text-white leading-none flex items-center gap-1.5">
+                  SalesCRM
+                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-400/30">
+                    PRO
+                  </span>
+                </span>
+                <span className="text-[10px] text-slate-400 font-medium mt-1 flex items-center gap-1">
+                  <Sparkles className="h-2.5 w-2.5 text-indigo-400" />
+                  Enterprise Suite
+                </span>
+              </div>
+            )}
+          </Link>
+
+          {/* Mobile Close */}
+          <button
+            type="button"
+            onClick={onClose}
+            className="md:hidden p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
+            aria-label="Close menu"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
 
         {/* Navigation List */}
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
+        <nav className="relative flex-1 overflow-y-auto sidebar-scrollbar px-2.5 py-4 space-y-1">
           {filteredMenuItems.map((item) => {
             const Icon = item.icon;
             const isExpanded = !!expandedModules[item.title];
@@ -303,29 +344,52 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
               hasChildren &&
               item.children?.some((child) => {
                 const basePath = child.href.split('?')[0];
-                return pathname === child.href || pathname === basePath || (basePath !== '/dashboard' && pathname.startsWith(basePath));
+                return (
+                  pathname === child.href ||
+                  pathname === basePath ||
+                  (basePath !== '/dashboard' && pathname.startsWith(basePath))
+                );
               });
 
             return (
               <div key={item.title} className="mb-1">
                 {hasChildren ? (
                   <button
+                    type="button"
                     onClick={() => toggleModule(item.title)}
+                    title={isCollapsed ? item.title : undefined}
                     className={cn(
-                      "flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs font-semibold tracking-wide transition-colors",
+                      "group flex w-full items-center rounded-xl py-2 text-xs font-semibold tracking-wide transition-all duration-200",
+                      isCollapsed ? "justify-center px-2" : "justify-between px-2.5",
                       isChildActive
-                        ? "bg-primary/10 text-primary font-bold"
-                        : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                        ? "bg-indigo-500/15 text-indigo-300 border border-indigo-500/25 shadow-sm"
+                        : "text-slate-400 hover:bg-white/[0.06] hover:text-white border border-transparent"
                     )}
                   >
-                    <div className="flex items-center gap-2.5">
-                      <Icon className={cn("h-4 w-4", isChildActive ? "text-primary" : "text-muted-foreground")} />
-                      <span>{item.title}</span>
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={cn(
+                          "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-all duration-200",
+                          isChildActive
+                            ? "bg-indigo-500/25 text-indigo-300 shadow-inner"
+                            : "bg-white/[0.04] text-slate-400 group-hover:bg-indigo-500/15 group-hover:text-indigo-300 group-hover:scale-105"
+                        )}
+                      >
+                        <Icon className="h-4 w-4" />
+                      </span>
+                      {!isCollapsed && (
+                        <span className="truncate group-hover:translate-x-0.5 transition-transform duration-200">
+                          {item.title}
+                        </span>
+                      )}
                     </div>
-                    {isExpanded ? (
-                      <ChevronDown className="h-3.5 w-3.5 opacity-70" />
-                    ) : (
-                      <ChevronRight className="h-3.5 w-3.5 opacity-70" />
+                    {!isCollapsed && (
+                      <ChevronRight
+                        className={cn(
+                          "h-3.5 w-3.5 opacity-60 transition-transform duration-200 shrink-0",
+                          isExpanded && "rotate-90 text-indigo-400 opacity-100"
+                        )}
+                      />
                     )}
                   </button>
                 ) : (
@@ -334,53 +398,78 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
                     onClick={() => {
                       if (window.innerWidth < 768) onClose();
                     }}
+                    title={isCollapsed ? item.title : undefined}
                     className={cn(
-                      "flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold tracking-wide transition-colors",
+                      "group flex items-center gap-2.5 rounded-xl py-2 text-xs font-semibold tracking-wide transition-all duration-200",
+                      isCollapsed ? "justify-center px-2" : "px-2.5",
                       pathname === item.href
-                        ? "bg-primary text-primary-foreground font-bold"
-                        : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                        ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-md shadow-indigo-600/25"
+                        : "text-slate-400 hover:bg-white/[0.06] hover:text-white"
                     )}
                   >
-                    <Icon className="h-4 w-4" />
-                    <span>{item.title}</span>
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/[0.04]">
+                      <Icon className="h-4 w-4" />
+                    </span>
+                    {!isCollapsed && <span className="truncate">{item.title}</span>}
                   </Link>
                 )}
 
-                {/* Submenu items */}
-                {hasChildren && isExpanded && (
-                  <div className="ml-4 mt-1 pl-3 border-l border-border/60 space-y-0.5">
-                    {item.children?.map((child) => {
-                        const childParts = child.href.split('?tab=');
-                        const childBase = childParts[0];
-                        const childTab = childParts[1];
+                {/* Smooth Animated Submenu items */}
+                {hasChildren && !isCollapsed && (
+                  <div
+                    className={cn(
+                      "grid transition-all duration-300 ease-in-out",
+                      isExpanded ? "grid-rows-[1fr] opacity-100 mt-1" : "grid-rows-[0fr] opacity-0"
+                    )}
+                  >
+                    <div className="overflow-hidden">
+                      <div className="ml-5 pl-3 border-l border-slate-800 space-y-0.5 py-0.5">
+                        {item.children?.map((child) => {
+                          const childParts = child.href.split('?tab=');
+                          const childBase = childParts[0];
+                          const childTab = childParts[1];
 
-                        const isHub = ['/leads', '/tickets', '/calling/inbound'].includes(childBase);
-                        let isActive = false;
-                        if (childTab) {
-                          isActive = pathname === childBase && currentTab === childTab;
-                        } else if (isHub) {
-                          isActive = pathname === childBase || (childBase === '/calling/inbound' && ['/calling/inbound', '/calling/outbound', '/calling/missed'].includes(pathname));
-                        } else {
-                          isActive = pathname === childBase;
-                        }
-                        return (
-                          <Link
-                            key={child.href}
-                            href={child.href}
-                            onClick={() => {
-                              if (window.innerWidth < 768) onClose();
-                            }}
-                            className={cn(
-                              "flex items-center rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors",
-                              isActive
-                                ? "bg-primary text-primary-foreground font-semibold shadow-xs"
-                                : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                            )}
-                          >
-                            <span>{child.title}</span>
-                          </Link>
-                        );
-                      })}
+                          const isHub = ['/leads', '/tickets', '/calling/inbound'].includes(childBase);
+                          let isActive = false;
+                          if (childTab) {
+                            isActive = pathname === childBase && currentTab === childTab;
+                          } else if (isHub) {
+                            isActive =
+                              pathname === childBase ||
+                              (childBase === '/calling/inbound' &&
+                                ['/calling/inbound', '/calling/outbound', '/calling/missed'].includes(pathname));
+                          } else {
+                            isActive = pathname === childBase;
+                          }
+
+                          return (
+                            <Link
+                              key={child.href}
+                              href={child.href}
+                              onClick={() => {
+                                if (window.innerWidth < 768) onClose();
+                              }}
+                              className={cn(
+                                "group/sub flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-all duration-200",
+                                isActive
+                                  ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white font-semibold shadow-md shadow-indigo-600/25 ring-1 ring-indigo-400/30"
+                                  : "text-slate-400 hover:bg-white/[0.06] hover:text-white hover:translate-x-1"
+                              )}
+                            >
+                              <span
+                                className={cn(
+                                  "h-1.5 w-1.5 rounded-full shrink-0 transition-all duration-200",
+                                  isActive
+                                    ? "bg-white scale-110 shadow-[0_0_6px_rgba(255,255,255,0.8)]"
+                                    : "bg-slate-600 group-hover/sub:bg-indigo-400 group-hover/sub:scale-110"
+                                )}
+                              />
+                              <span className="truncate">{child.title}</span>
+                            </Link>
+                          );
+                        })}
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>
@@ -388,24 +477,33 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
           })}
         </nav>
 
-        {/* User Role Footer */}
-        <div className="border-t p-3 bg-muted/20">
-          <div className="flex items-center gap-2.5 rounded-lg px-2 py-1.5">
-            <div className="flex h-7 w-7 items-center justify-center rounded-full bg-primary/10 text-primary font-bold text-xs">
-              <ShieldAlert className="h-3.5 w-3.5" />
+        {/* Bottom User Profile Card */}
+        <div className="relative border-t border-slate-800/80 p-3 bg-slate-950/60 backdrop-blur-md">
+          <Link
+            href="/settings/general"
+            className={cn(
+              "group flex items-center gap-2.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 p-2 transition-all duration-200",
+              isCollapsed && "justify-center p-1.5"
+            )}
+            title={`${user?.fullName || `${user?.firstName} ${user?.lastName}`} (${user?.roleName})`}
+          >
+            <div className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500/30 to-violet-500/30 border border-indigo-400/30 text-indigo-200 font-bold text-xs">
+              {initials}
+              <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-[#0b1120] animate-pulse" />
             </div>
-            <div className="flex flex-col">
-              <span className="text-xs font-semibold text-foreground line-clamp-1">
-                {user?.fullName || `${user?.firstName} ${user?.lastName}`}
-              </span>
-              <span className="text-[10px] text-muted-foreground capitalize">
-                {user?.roleName || 'Employee'}
-              </span>
-            </div>
-          </div>
+            {!isCollapsed && (
+              <div className="flex flex-col min-w-0 flex-1">
+                <span className="text-xs font-semibold text-white truncate">
+                  {user?.fullName || `${user?.firstName} ${user?.lastName}`}
+                </span>
+                <span className="text-[10px] text-indigo-300/90 font-medium capitalize truncate">
+                  {user?.roleName || 'Employee'}
+                </span>
+              </div>
+            )}
+          </Link>
         </div>
       </aside>
     </>
   );
 }
-

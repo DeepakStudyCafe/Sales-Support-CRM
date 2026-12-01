@@ -361,9 +361,18 @@ export function CallLogsHub({ initialTab = 'inbound' }: CallLogsHubProps) {
                               {(displayName?.[0] || 'U').toUpperCase()}
                             </div>
                             <div className="flex flex-col min-w-0">
-                              <span className="font-bold text-slate-900 dark:text-slate-100 truncate max-w-[150px]">
+                              <Link
+                                href={viewUserUrl}
+                                className="font-bold text-slate-900 dark:text-slate-100 hover:text-indigo-600 dark:hover:text-indigo-400 hover:underline truncate max-w-[160px]"
+                                title="Open Client 360° Profile"
+                              >
                                 {displayName || 'Unknown Contact'}
-                              </span>
+                              </Link>
+                              {(c.contact_email || c.customer_email || c.lead_email) && (
+                                <span className="text-[11px] text-slate-500 truncate max-w-[175px]">
+                                  {c.contact_email || c.customer_email || c.lead_email}
+                                </span>
+                              )}
                               <div className="flex items-center gap-1.5 mt-0.5">
                                 {isCustomer ? (
                                   <span className="inline-flex items-center px-1.5 py-0 rounded text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">

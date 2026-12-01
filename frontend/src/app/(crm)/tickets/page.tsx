@@ -29,6 +29,8 @@ import {
   Users,
   Eye,
   SlidersHorizontal,
+  Phone,
+  Mail,
 } from 'lucide-react';
 import api from '@/services/api';
 import Link from 'next/link';
@@ -241,31 +243,61 @@ function TicketsPageContent() {
     },
     {
       key: 'title',
-      header: 'Subject & Description',
+      header: 'Subject & Category',
       render: (t) => (
-        <div className="flex flex-col">
+        <div className="flex flex-col max-w-[230px]">
           <Link
             href={`/tickets/${t.id}`}
-            className="font-semibold text-xs text-foreground hover:underline line-clamp-1"
+            className="font-semibold text-xs text-foreground hover:text-indigo-600 hover:underline line-clamp-1"
           >
             {t.title}
           </Link>
           <span className="text-[11px] text-muted-foreground line-clamp-1">
-            {t.category_name || 'Technical'} •{' '}
-            {(t.customer_id || t.lead_id) ? (
-              <Link
-                href={`/contact-360?id=${t.customer_id || t.lead_id}${t.customer_phone ? `&phone=${encodeURIComponent(t.customer_phone)}` : ''}`}
-                className="text-indigo-600 dark:text-indigo-400 font-medium hover:underline"
-                title="View Client 360° Details"
-              >
-                {t.customer_name && t.customer_name.trim() ? t.customer_name : 'Client Profile'}
-              </Link>
-            ) : (
-              t.customer_name && t.customer_name.trim() ? t.customer_name : 'Enterprise Client'
-            )}
+            {t.category_name || 'Technical Support'}
           </span>
         </div>
       ),
+    },
+    {
+      key: 'client',
+      header: 'Client Name, Phone & Email',
+      render: (t) => {
+        const clientName = t.customer_name && t.customer_name.trim() ? t.customer_name.trim() : 'Enterprise Client';
+        const targetId = t.customer_id || t.lead_id;
+        const href = targetId
+          ? `/contact-360?id=${targetId}${t.customer_phone ? `&phone=${encodeURIComponent(t.customer_phone)}` : ''}`
+          : t.customer_phone
+          ? `/contact-360?phone=${encodeURIComponent(t.customer_phone)}`
+          : null;
+
+        return (
+          <div className="flex flex-col gap-0.5 min-w-[165px]">
+            {href ? (
+              <Link
+                href={href}
+                className="font-semibold text-xs text-indigo-600 dark:text-indigo-400 hover:underline line-clamp-1"
+                title="View Client 360° Details"
+              >
+                {clientName}
+              </Link>
+            ) : (
+              <span className="font-semibold text-xs text-foreground line-clamp-1">{clientName}</span>
+            )}
+            {t.customer_phone && (
+              <span className="text-[11px] font-mono text-foreground/90 flex items-center gap-1">
+                <Phone className="h-3 w-3 text-emerald-600 shrink-0" />
+                {t.customer_phone}
+              </span>
+            )}
+            {t.customer_email && (
+              <span className="text-[11px] text-muted-foreground flex items-center gap-1 line-clamp-1">
+                <Mail className="h-3 w-3 text-slate-400 shrink-0" />
+                <span className="truncate max-w-[180px]">{t.customer_email}</span>
+              </span>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: 'priority',
@@ -487,7 +519,7 @@ function TicketsPageContent() {
               setSearchQuery(q);
               setPagination((prev) => ({ ...prev, page: 1 }));
             }}
-            searchPlaceholder="Search ticket subject or number..."
+            searchPlaceholder="Search ticket #, subject, name, phone, or email..."
             selectedIds={selectedIds}
             onSelectChange={setSelectedIds}
             onSelectAllFiltered={handleSelectAllFiltered}

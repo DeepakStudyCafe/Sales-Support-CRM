@@ -30,14 +30,15 @@ export function StatsCard({
     <Card
       onClick={onClick}
       className={cn(
-        "overflow-hidden transition-all duration-200 hover:shadow-md",
+        "group relative overflow-hidden transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:border-indigo-500/30",
         onClick && "cursor-pointer active:scale-[0.99]"
       )}
     >
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r from-indigo-500/60 via-violet-500/60 to-sky-500/60 opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
       <CardContent className="p-5">
         <div className="flex items-center justify-between">
           <p className="text-sm font-medium text-muted-foreground">{title}</p>
-          <div className={cn("p-2.5 rounded-xl bg-primary/10", iconColor)}>
+          <div className={cn("p-2.5 rounded-xl bg-indigo-500/10 group-hover:scale-110 transition-transform duration-200", iconColor)}>
             <Icon className="h-5 w-5" />
           </div>
         </div>

@@ -214,7 +214,16 @@ router.get('/history', requirePermission('calling', 'history', 'view'), async (r
     }
   }
   if (req.query.search) {
-    where.push('(c.customer_number LIKE @search OR c.caller_number LIKE @search OR l.first_name LIKE @search OR l.last_name LIKE @search OR cu.first_name LIKE @search OR cu.last_name LIKE @search)');
+    where.push(`(
+      c.customer_number LIKE @search OR
+      c.caller_number LIKE @search OR
+      l.first_name LIKE @search OR
+      l.last_name LIKE @search OR
+      l.email LIKE @search OR
+      cu.first_name LIKE @search OR
+      cu.last_name LIKE @search OR
+      cu.email LIKE @search
+    )`);
     request.input('search', sql.NVarChar, `%${req.query.search}%`);
   }
   if (req.query.direction) {
@@ -224,6 +233,9 @@ router.get('/history', requirePermission('calling', 'history', 'view'), async (r
   if (req.query.status) {
     where.push('c.status = @status');
     request.input('status', sql.NVarChar, req.query.status as string);
+  }
+  if (req.query.hasRecording === 'true') {
+    where.push("c.recording_url IS NOT NULL AND LTRIM(RTRIM(c.recording_url)) <> ''");
   }
   if (req.query.dateFrom) {
     where.push('c.initiated_at >= @date_from');
@@ -260,9 +272,20 @@ router.get('/history', requirePermission('calling', 'history', 'view'), async (r
   const dataResult = await request.query(`
     SELECT c.*,
       CONCAT(u.first_name, ' ', u.last_name) as agent_name,
-      l.first_name + ISNULL(' ' + l.last_name, '') as lead_name,
-      cu.first_name + ISNULL(' ' + cu.last_name, '') as customer_name,
-      COALESCE(cu.first_name + ISNULL(' ' + cu.last_name, ''), l.first_name + ISNULL(' ' + l.last_name, '')) as contact_name
+      LTRIM(RTRIM(CONCAT(l.first_name, ' ', ISNULL(l.last_name, '')))) as lead_name,
+      l.email as lead_email,
+      LTRIM(RTRIM(CONCAT(cu.first_name, ' ', ISNULL(cu.last_name, '')))) as customer_name,
+      cu.email as customer_email,
+      CASE
+        WHEN cu.id IS NOT NULL THEN LTRIM(RTRIM(CONCAT(cu.first_name, ' ', ISNULL(cu.last_name, ''))))
+        WHEN l.id IS NOT NULL THEN LTRIM(RTRIM(CONCAT(l.first_name, ' ', ISNULL(l.last_name, ''))))
+        ELSE NULL
+      END as contact_name,
+      CASE
+        WHEN cu.id IS NOT NULL THEN cu.email
+        WHEN l.id IS NOT NULL THEN l.email
+        ELSE NULL
+      END as contact_email
     FROM calls c
     LEFT JOIN users u ON c.assigned_to = u.id
     LEFT JOIN leads l ON c.lead_id = l.id
@@ -272,7 +295,53 @@ router.get('/history', requirePermission('calling', 'history', 'view'), async (r
     OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY
   `);
 
-  sendPaginated(res, dataResult.recordset, {
+  // Resolve matching customer/lead name & email by phone when lead_id and customer_id are null
+  const enrichedCalls = await Promise.all(
+    dataResult.recordset.map(async (row: any) => {
+      if (row.contact_name && row.contact_email) return row;
+
+      const rawPhone =
+        row.direction === 'outbound'
+          ? row.customer_number || row.caller_number || ''
+          : row.caller_number || row.customer_number || '';
+      const digits = rawPhone.replace(/\D/g, '');
+      const last10 = digits.length >= 10 ? digits.slice(-10) : digits;
+
+      if (!last10 || last10.length < 7) return row;
+
+      try {
+        const matchRes = await pool
+          .request()
+          .input('last10', sql.NVarChar, `%${last10}`)
+          .query(`
+            SELECT TOP 1 'Customer' as type, id, LTRIM(RTRIM(CONCAT(first_name, ' ', ISNULL(last_name, '')))) as full_name, email
+            FROM customers WHERE deleted_at IS NULL AND phone LIKE @last10
+            UNION ALL
+            SELECT TOP 1 'Lead' as type, id, LTRIM(RTRIM(CONCAT(first_name, ' ', ISNULL(last_name, '')))) as full_name, email
+            FROM leads WHERE deleted_at IS NULL AND phone LIKE @last10
+          `);
+        const matched = matchRes.recordset[0];
+        if (matched) {
+          return {
+            ...row,
+            resolved_customer_id: matched.type === 'Customer' ? matched.id : row.customer_id,
+            resolved_lead_id: matched.type === 'Lead' ? matched.id : row.lead_id,
+            contact_name: row.contact_name || matched.full_name,
+            contact_email: row.contact_email || matched.email,
+            customer_name: matched.type === 'Customer' && !row.customer_name ? matched.full_name : row.customer_name,
+            customer_email: matched.type === 'Customer' && !row.customer_email ? matched.email : row.customer_email,
+            lead_name: matched.type === 'Lead' && !row.lead_name ? matched.full_name : row.lead_name,
+            lead_email: matched.type === 'Lead' && !row.lead_email ? matched.email : row.lead_email,
+          };
+        }
+      } catch {
+        // ignore phone lookup error
+      }
+      return row;
+    })
+  );
+
+  sendPaginated(res, enrichedCalls, {
     page,
     limit,
     total: countResult.recordset[0]?.total ?? 0,

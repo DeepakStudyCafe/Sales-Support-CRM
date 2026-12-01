@@ -93,7 +93,11 @@ router.get('/', requirePermission('tickets', 'all', 'view'), async (req: Request
     request.input('assigned_to', sql.UniqueIdentifier, req.query.assignedTo as string);
   }
   if (req.query.search) {
-    where.push('(t.title LIKE @search OR t.ticket_number LIKE @search)');
+    where.push(`(
+      t.title LIKE @search OR t.ticket_number LIKE @search OR
+      cu_name.first_name LIKE @search OR cu_name.last_name LIKE @search OR cu_name.phone LIKE @search OR cu_name.email LIKE @search OR
+      l_name.first_name LIKE @search OR l_name.last_name LIKE @search OR l_name.phone LIKE @search OR l_name.email LIKE @search
+    )`);
     request.input('search', sql.NVarChar, `%${req.query.search}%`);
   }
   if (req.query.dateFrom) {
@@ -117,7 +121,13 @@ router.get('/', requirePermission('tickets', 'all', 'view'), async (req: Request
   if (req.query.dateFrom) countReq.input('date_from', sql.DateTime2, parseDateFrom(req.query.dateFrom));
   if (req.query.dateTo) countReq.input('date_to', sql.DateTime2, parseDateTo(req.query.dateTo));
 
-  const countResult = await countReq.query<{ total: number }>(`SELECT COUNT(1) as total FROM tickets t ${whereClause}`);
+  const countResult = await countReq.query<{ total: number }>(`
+    SELECT COUNT(1) as total
+    FROM tickets t
+    LEFT JOIN customers cu_name ON t.customer_id = cu_name.id
+    LEFT JOIN leads l_name ON t.lead_id = l_name.id
+    ${whereClause}
+  `);
 
   request.input('limit', sql.Int, limit);
   request.input('offset', sql.Int, offset);

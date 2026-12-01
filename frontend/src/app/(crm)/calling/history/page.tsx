@@ -94,7 +94,36 @@ export default function CallHistoryPage() {
     setPagination((prev) => ({ ...prev, page: 1 }));
   }, []);
 
+  const getContactHref = (c: any) => {
+    if (c.customer_id || c.resolved_customer_id) return `/contact-360?id=${c.customer_id || c.resolved_customer_id}`;
+    if (c.lead_id || c.resolved_lead_id) return `/contact-360?id=${c.lead_id || c.resolved_lead_id}`;
+    const ph = c.direction === 'outbound' ? (c.customer_number || c.caller_number) : (c.caller_number || c.customer_number);
+    return `/contact-360?phone=${encodeURIComponent(ph || '')}`;
+  };
+
   const columns: ColumnDef<any>[] = [
+    {
+      key: 'client',
+      header: 'Client Name & Email',
+      render: (c) => {
+        const clientName = c.contact_name || c.customer_name || c.lead_name || 'Unknown Contact';
+        const clientEmail = c.contact_email || c.customer_email || c.lead_email;
+        return (
+          <div className="flex flex-col gap-0.5 min-w-[150px]">
+            <Link
+              href={getContactHref(c)}
+              className="font-semibold text-xs text-indigo-600 dark:text-indigo-400 hover:underline line-clamp-1"
+              title="Open Client 360° Details"
+            >
+              {clientName}
+            </Link>
+            <span className="text-[11px] text-muted-foreground line-clamp-1">
+              {clientEmail || 'No email'}
+            </span>
+          </div>
+        );
+      },
+    },
     {
       key: 'direction',
       header: 'Direction',
@@ -216,7 +245,7 @@ export default function CallHistoryPage() {
         onPageChange={handlePageChange}
         onLimitChange={handleLimitChange}
         onSearch={handleSearch}
-        searchPlaceholder="Search by phone number..."
+        searchPlaceholder="Search by client name, email, or phone..."
         filterSlot={
           <Select
             value={directionFilter}
