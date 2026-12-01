@@ -6,7 +6,8 @@ import usersRoutes from './users.routes';
 import rolesRoutes from './roles.routes';
 import leadsRoutes from './leads.routes';
 import customersRoutes from './customers.routes';
-import callsRoutes from './calls.routes';
+import callsRoutes, { handleWebhook } from './calls.routes';
+import ivrRoutes from './ivr.routes';
 import ticketsRoutes from './tickets.routes';
 import followupsRoutes from './followups.routes';
 import notificationsRoutes from './notifications.routes';
@@ -27,6 +28,8 @@ const router = Router();
 router.use('/auth', authRoutes);
 
 // Webhook (no auth - validated by IVR signature or token)
+router.post('/calls/webhook', handleWebhook);
+router.get('/calls/webhook', handleWebhook);
 router.use('/calls/webhook', callsRoutes);
 
 // All remaining routes require authentication
@@ -43,6 +46,7 @@ router.use('/leads', leadsRoutes);
 router.use('/customers', customersRoutes);
 router.use('/opportunities', opportunitiesRoutes);
 router.use('/calls', callsRoutes);
+router.use('/ivr', ivrRoutes);
 router.use('/campaigns', campaignsRoutes);
 router.use('/tickets', ticketsRoutes);
 router.use('/follow-ups', followupsRoutes);

@@ -1,0 +1,231 @@
+-- IVR Enhancements Migration (Idempotent)
+
+-- Extend calls table with rich IVR telemetry columns
+IF COL_LENGTH('calls', 'did_number') IS NULL ALTER TABLE calls ADD did_number NVARCHAR(30);
+IF COL_LENGTH('calls', 'call_type') IS NULL ALTER TABLE calls ADD call_type NVARCHAR(50);
+IF COL_LENGTH('calls', 'ivr_duration') IS NULL ALTER TABLE calls ADD ivr_duration INT DEFAULT 0;
+IF COL_LENGTH('calls', 'ring_duration') IS NULL ALTER TABLE calls ADD ring_duration INT DEFAULT 0;
+IF COL_LENGTH('calls', 'wait_duration') IS NULL ALTER TABLE calls ADD wait_duration INT DEFAULT 0;
+IF COL_LENGTH('calls', 'disconnected_by') IS NULL ALTER TABLE calls ADD disconnected_by NVARCHAR(30);
+IF COL_LENGTH('calls', 'dtmf_input') IS NULL ALTER TABLE calls ADD dtmf_input NVARCHAR(50);
+IF COL_LENGTH('calls', 'call_flow_id') IS NULL ALTER TABLE calls ADD call_flow_id UNIQUEIDENTIFIER NULL;
+IF COL_LENGTH('calls', 'call_flow_name') IS NULL ALTER TABLE calls ADD call_flow_name NVARCHAR(200) NULL;
+IF COL_LENGTH('calls', 'call_tag') IS NULL ALTER TABLE calls ADD call_tag NVARCHAR(100) NULL;
+IF COL_LENGTH('calls', 'transcript') IS NULL ALTER TABLE calls ADD transcript NVARCHAR(MAX) NULL;
+IF COL_LENGTH('calls', 'analysis_json') IS NULL ALTER TABLE calls ADD analysis_json NVARCHAR(MAX) NULL;
+IF COL_LENGTH('calls', 'diversion_number') IS NULL ALTER TABLE calls ADD diversion_number NVARCHAR(30) NULL;
+
+-- DID Virtual Numbers & Operating Hours
+IF OBJECT_ID('ivr_dids', 'U') IS NULL
+CREATE TABLE ivr_dids (
+  id UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+  did_number NVARCHAR(30) NOT NULL UNIQUE,
+  label NVARCHAR(150),
+  provider NVARCHAR(100) DEFAULT 'IVRSolutions',
+  region NVARCHAR(100),
+  timezone NVARCHAR(100) DEFAULT 'Asia/Kolkata',
+  is_active BIT DEFAULT 1,
+  working_hours_flow_id UNIQUEIDENTIFIER NULL,
+  non_working_flow_id UNIQUEIDENTIFIER NULL,
+  break_hours_flow_id UNIQUEIDENTIFIER NULL,
+  holiday_flow_id UNIQUEIDENTIFIER NULL,
+  schedule_json NVARCHAR(MAX),
+  holidays_json NVARCHAR(MAX),
+  forwarding_type NVARCHAR(30) DEFAULT 'none',
+  forwarding_target NVARCHAR(100),
+  created_at DATETIME2 DEFAULT GETUTCDATE(),
+  updated_at DATETIME2 DEFAULT GETUTCDATE()
+);
+
+-- Call Flows (Basic & Advance Flow Builder)
+IF OBJECT_ID('ivr_call_flows', 'U') IS NULL
+CREATE TABLE ivr_call_flows (
+  id UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+  external_flow_id NVARCHAR(150),
+  name NVARCHAR(200) NOT NULL,
+  description NVARCHAR(500),
+  flow_type NVARCHAR(30) DEFAULT 'basic',
+  welcome_audio_id UNIQUEIDENTIFIER NULL,
+  has_menu BIT DEFAULT 0,
+  routing_target_type NVARCHAR(50) DEFAULT 'department',
+  routing_target_value NVARCHAR(255),
+  nodes_json NVARCHAR(MAX),
+  edges_json NVARCHAR(MAX),
+  trigger_keywords NVARCHAR(500),
+  is_active BIT DEFAULT 1,
+  created_by UNIQUEIDENTIFIER NULL,
+  created_at DATETIME2 DEFAULT GETUTCDATE(),
+  updated_at DATETIME2 DEFAULT GETUTCDATE()
+);
+
+-- IVR Departments
+IF OBJECT_ID('ivr_departments', 'U') IS NULL
+CREATE TABLE ivr_departments (
+  id UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+  name NVARCHAR(150) NOT NULL,
+  description NVARCHAR(500),
+  call_type NVARCHAR(30) DEFAULT 'Parallel',
+  sticky_agent BIT DEFAULT 0,
+  ringing_time INT DEFAULT 30,
+  agent_ids_json NVARCHAR(MAX),
+  reporting_manager_id UNIQUEIDENTIFIER NULL,
+  is_active BIT DEFAULT 1,
+  created_at DATETIME2 DEFAULT GETUTCDATE(),
+  updated_at DATETIME2 DEFAULT GETUTCDATE()
+);
+
+-- IVR Call Queues
+IF OBJECT_ID('ivr_call_queues', 'U') IS NULL
+CREATE TABLE ivr_call_queues (
+  id UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+  name NVARCHAR(150) NOT NULL,
+  strategy NVARCHAR(50) DEFAULT 'Ring All',
+  max_queue_length INT DEFAULT 0,
+  retry_time INT DEFAULT 15,
+  agent_rest_time INT DEFAULT 10,
+  agent_ring_time INT DEFAULT 30,
+  agent_ids_json NVARCHAR(MAX),
+  is_active BIT DEFAULT 1,
+  created_at DATETIME2 DEFAULT GETUTCDATE(),
+  updated_at DATETIME2 DEFAULT GETUTCDATE()
+);
+
+-- Audio Library & Music on Hold
+IF OBJECT_ID('ivr_audio_library', 'U') IS NULL
+CREATE TABLE ivr_audio_library (
+  id UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+  external_audio_id NVARCHAR(150),
+  name NVARCHAR(200) NOT NULL,
+  category NVARCHAR(50) DEFAULT 'greeting',
+  source_type NVARCHAR(30) DEFAULT 'tts',
+  language_code NVARCHAR(30) DEFAULT 'en-IN',
+  tts_text NVARCHAR(MAX),
+  file_url NVARCHAR(1000),
+  is_moh_enabled BIT DEFAULT 0,
+  is_active BIT DEFAULT 1,
+  created_by UNIQUEIDENTIFIER NULL,
+  created_at DATETIME2 DEFAULT GETUTCDATE()
+);
+
+-- Blocked Callers (Caller Blocking)
+IF OBJECT_ID('ivr_blocked_numbers', 'U') IS NULL
+CREATE TABLE ivr_blocked_numbers (
+  id UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+  phone NVARCHAR(30) NOT NULL,
+  reason NVARCHAR(500),
+  blocked_by UNIQUEIDENTIFIER NULL,
+  is_active BIT DEFAULT 1,
+  created_at DATETIME2 DEFAULT GETUTCDATE()
+);
+
+-- Caller-ID Call Router Rules
+IF OBJECT_ID('ivr_call_routers', 'U') IS NULL
+CREATE TABLE ivr_call_routers (
+  id UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+  caller_number NVARCHAR(30) NOT NULL,
+  did_number NVARCHAR(30),
+  action_type NVARCHAR(50) NOT NULL,
+  action_value NVARCHAR(255) NOT NULL,
+  priority INT DEFAULT 1,
+  is_active BIT DEFAULT 1,
+  created_at DATETIME2 DEFAULT GETUTCDATE()
+);
+
+-- Click Connect (Number Masking) Logs
+IF OBJECT_ID('ivr_click_connect_logs', 'U') IS NULL
+CREATE TABLE ivr_click_connect_logs (
+  id UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+  external_log_id NVARCHAR(150),
+  first_phone NVARCHAR(30) NOT NULL,
+  second_phone NVARCHAR(30) NOT NULL,
+  did NVARCHAR(30) NOT NULL,
+  did_to_be_used NVARCHAR(30),
+  mode NVARCHAR(30) DEFAULT 'single',
+  expiry_seconds INT DEFAULT 3600,
+  status NVARCHAR(50) DEFAULT 'initiated',
+  duration INT DEFAULT 0,
+  recording_url NVARCHAR(1000),
+  disposition NVARCHAR(100),
+  created_by UNIQUEIDENTIFIER NULL,
+  created_at DATETIME2 DEFAULT GETUTCDATE()
+);
+
+-- IVR API & Webhook Logs
+IF OBJECT_ID('ivr_api_logs', 'U') IS NULL
+CREATE TABLE ivr_api_logs (
+  id UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+  log_type NVARCHAR(50) NOT NULL,
+  endpoint NVARCHAR(500) NOT NULL,
+  method NVARCHAR(20) DEFAULT 'POST',
+  request_payload NVARCHAR(MAX),
+  response_payload NVARCHAR(MAX),
+  status_code INT DEFAULT 200,
+  created_at DATETIME2 DEFAULT GETUTCDATE()
+);
+
+-- Agent Extended Telephony Configuration & Working Schedule
+IF OBJECT_ID('ivr_agent_schedules', 'U') IS NULL
+CREATE TABLE ivr_agent_schedules (
+  id UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+  user_id UNIQUEIDENTIFIER NOT NULL UNIQUE,
+  timezone NVARCHAR(100) DEFAULT 'Asia/Kolkata',
+  voip_protocol NVARCHAR(30) DEFAULT 'WebRTC',
+  routing_preference NVARCHAR(50) DEFAULT 'parallel',
+  connectivity_mode NVARCHAR(50) DEFAULT 'apps',
+  auto_answer NVARCHAR(30) DEFAULT 'no',
+  schedule_json NVARCHAR(MAX),
+  updated_at DATETIME2 DEFAULT GETUTCDATE()
+);
+
+-- Click2Call Dial Lists
+IF OBJECT_ID('ivr_dial_lists', 'U') IS NULL
+CREATE TABLE ivr_dial_lists (
+  id UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+  name NVARCHAR(200) NOT NULL,
+  description NVARCHAR(500),
+  numbers_json NVARCHAR(MAX),
+  assigned_agents_json NVARCHAR(MAX),
+  status NVARCHAR(30) DEFAULT 'Active',
+  created_by UNIQUEIDENTIFIER NULL,
+  created_at DATETIME2 DEFAULT GETUTCDATE()
+);
+
+-- Dialer Text Templates
+IF OBJECT_ID('ivr_text_templates', 'U') IS NULL
+CREATE TABLE ivr_text_templates (
+  id UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+  external_template_id NVARCHAR(150),
+  name NVARCHAR(200) NOT NULL,
+  template_type NVARCHAR(30) DEFAULT 'single',
+  content NVARCHAR(MAX) NOT NULL,
+  language_code NVARCHAR(30) DEFAULT 'en-IN',
+  status NVARCHAR(50) DEFAULT 'Approved',
+  created_by UNIQUEIDENTIFIER NULL,
+  created_at DATETIME2 DEFAULT GETUTCDATE()
+);
+
+-- Dialer Customer Lists
+IF OBJECT_ID('ivr_customer_lists', 'U') IS NULL
+CREATE TABLE ivr_customer_lists (
+  id UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+  external_list_id NVARCHAR(150),
+  name NVARCHAR(200) NOT NULL,
+  description NVARCHAR(500),
+  contacts_json NVARCHAR(MAX),
+  contact_count INT DEFAULT 0,
+  created_by UNIQUEIDENTIFIER NULL,
+  created_at DATETIME2 DEFAULT GETUTCDATE()
+);
+
+-- Registered Webhooks
+IF OBJECT_ID('ivr_webhooks', 'U') IS NULL
+CREATE TABLE ivr_webhooks (
+  id UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+  url NVARCHAR(500) NOT NULL,
+  secret_key NVARCHAR(255),
+  events_json NVARCHAR(MAX),
+  variables_json NVARCHAR(MAX),
+  is_active BIT DEFAULT 1,
+  created_by UNIQUEIDENTIFIER NULL,
+  created_at DATETIME2 DEFAULT GETUTCDATE()
+);

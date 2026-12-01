@@ -3,6 +3,7 @@
 import React, { useState, Suspense } from 'react';
 import { Sidebar } from './Sidebar';
 import { Header } from './Header';
+import { LiveCallWidget } from '@/components/calling/LiveCallWidget';
 
 export function AppLayout({ children }: { children: React.ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -34,6 +35,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
         <main className="flex-1 overflow-y-auto p-4 md:p-6 lg:p-8 scroll-smooth">
           <div className="mx-auto max-w-7xl animate-fade-in">{children}</div>
         </main>
+        <LiveCallWidget />
       </div>
     </div>
   );

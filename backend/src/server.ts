@@ -2,6 +2,7 @@ import http from 'http';
 import { createApp } from './app';
 import { env } from './config/environment';
 import { initializeDatabase, closeDatabase } from './config/database';
+import { ensureIvrSchema } from './config/ivrSchema';
 import { initializeSocketServer } from './events/socket.server';
 import { initializeQueues } from './jobs/queue.setup';
 import { reminderEngine } from './jobs/reminder.job';
@@ -15,6 +16,7 @@ async function startServer(): Promise<void> {
     // 1. Initialize Database connection
     try {
       await initializeDatabase();
+      await ensureIvrSchema();
     } catch (dbErr) {
       logger.warn('⚠️ SQL Server connection failed at startup. Will retry on queries.', {
         error: (dbErr as Error).message,

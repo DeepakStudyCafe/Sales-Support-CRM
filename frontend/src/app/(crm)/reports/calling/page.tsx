@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { PageHeader } from '@/components/layout/PageHeader';
+import { IvrDashboardTelemetry } from '@/components/calling/IvrDashboardTelemetry';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -187,6 +188,8 @@ export default function CallingReportsPage() {
           </Card>
         </div>
       </div>
+      {/* Live 5-Channel IVR Telemetry */}
+      <IvrDashboardTelemetry />
     </div>
   );
 }

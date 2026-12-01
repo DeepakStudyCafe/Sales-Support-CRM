@@ -1,3 +1,10 @@
+jest.mock('../config/database', () => ({
+  getPool: () => {
+    throw new Error('Database not initialized in unit tests');
+  },
+  sql: {},
+}));
+
 import { IVRService } from '../integrations/ivr.service';
 
 describe('IVR Solutions Telephony Service', () => {

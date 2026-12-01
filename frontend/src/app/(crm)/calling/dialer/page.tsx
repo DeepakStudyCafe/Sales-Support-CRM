@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { PhoneCall, CheckCircle, Megaphone, ArrowRight } from 'lucide-react';
 import { ProgressiveDialerWidget } from '@/components/calling/ProgressiveDialerWidget';
+import { IvrDialerAssets } from '@/components/calling/IvrDialerAssets';
 import Link from 'next/link';
 
 export default function AutomaticDialerPage() {
@@ -29,6 +30,9 @@ export default function AutomaticDialerPage() {
 
       {/* Live Progressive Dial Queue Feed */}
       <ProgressiveDialerWidget />
+
+      {/* Dialer Customer Lists & TTS Text Templates */}
+      <IvrDialerAssets />
 
       {/* System Telephony Protocol Card */}
       <Card className="shadow-xs border bg-card">

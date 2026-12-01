@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { PageHeader } from '@/components/layout/PageHeader';
+import { IvrDashboardTelemetry } from '@/components/calling/IvrDashboardTelemetry';
 import { StatsCard } from '@/components/dashboard/StatsCard';
 import { ChartCard } from '@/components/dashboard/ChartCard';
 import { Button } from '@/components/ui/button';
@@ -135,6 +136,8 @@ export default function CallingDashboardPage() {
           </div>
         </ChartCard>
       </div>
+      {/* Live 5-Channel IVR Telemetry */}
+      <IvrDashboardTelemetry />
     </div>
   );
 }

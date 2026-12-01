@@ -31,6 +31,7 @@ import {
 import api from '@/services/api';
 import { toast } from 'sonner';
 import Link from 'next/link';
+import { IvrDialerAssets } from '@/components/calling/IvrDialerAssets';
 
 export default function CallingCampaignsPage() {
   const [campaigns, setCampaigns] = useState<any[]>([]);
@@ -742,6 +743,9 @@ export default function CallingCampaignsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* IVR Customer Lists & TTS Text Templates */}
+      <IvrDialerAssets />
     </div>
   );
 }
