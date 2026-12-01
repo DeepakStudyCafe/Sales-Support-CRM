@@ -139,7 +139,7 @@ export function LeadAssignmentTab() {
       header: 'Lead Name',
       render: (l) => (
         <div className="flex flex-col">
-          <Link href={`/leads/${l.id}`} className="font-bold text-xs text-indigo-600 hover:underline flex items-center gap-1.5">
+          <Link href={`/contact-360?id=${l.id}`} className="font-bold text-xs text-indigo-600 hover:underline flex items-center gap-1.5">
             {l.first_name} {l.last_name || ''}
           </Link>
           <span className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">

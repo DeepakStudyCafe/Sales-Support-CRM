@@ -523,15 +523,30 @@ export function QuickManageModal({
 
             {/* Direct Full Page Link */}
             {entityType === 'lead' ? (
-              <Link href={`/leads/${entity.id}`} target="_blank">
+              <Link href={`/contact-360?id=${entity.id}`} target="_blank">
                 <Button size="sm" variant="ghost" className="h-8 gap-1 text-xs text-muted-foreground hover:text-foreground">
-                  Full Lead <ExternalLink className="h-3 w-3" />
+                  Client 360° <ExternalLink className="h-3 w-3" />
                 </Button>
               </Link>
             ) : entityType === 'ticket' ? (
-              <Link href={`/tickets/${entity.id}`} target="_blank">
-                <Button size="sm" variant="ghost" className="h-8 gap-1 text-xs text-muted-foreground hover:text-foreground">
-                  Full Ticket <ExternalLink className="h-3 w-3" />
+              <div className="flex items-center gap-1">
+                {(entity.customer_id || entity.lead_id) && (
+                  <Link href={`/contact-360?id=${entity.customer_id || entity.lead_id}`} target="_blank">
+                    <Button size="sm" variant="ghost" className="h-8 gap-1 text-xs text-indigo-600 hover:text-indigo-700 hover:bg-indigo-50 dark:hover:bg-indigo-950/30">
+                      Client 360° <ExternalLink className="h-3 w-3" />
+                    </Button>
+                  </Link>
+                )}
+                <Link href={`/tickets/${entity.id}`} target="_blank">
+                  <Button size="sm" variant="ghost" className="h-8 gap-1 text-xs text-muted-foreground hover:text-foreground">
+                    Full Ticket <ExternalLink className="h-3 w-3" />
+                  </Button>
+                </Link>
+              </div>
+            ) : (entity.customer_id || entity.lead_id) ? (
+              <Link href={`/contact-360?id=${entity.customer_id || entity.lead_id}`} target="_blank">
+                <Button size="sm" variant="ghost" className="h-8 gap-1 text-xs text-indigo-600 hover:text-indigo-700 hover:bg-indigo-50 dark:hover:bg-indigo-950/30">
+                  Client 360° <ExternalLink className="h-3 w-3" />
                 </Button>
               </Link>
             ) : null}

@@ -489,14 +489,14 @@ export default function TicketDetailPage() {
 
               <div className="pt-2 border-t flex flex-col gap-1.5 text-xs">
                 {ticket.customer_id && (
-                  <Link href={`/customers/${ticket.customer_id}`} className="text-primary hover:underline flex items-center justify-between">
-                    <span>Customer Record</span>
+                  <Link href={`/contact-360?id=${ticket.customer_id}`} className="text-primary hover:underline flex items-center justify-between">
+                    <span>Customer 360° Profile</span>
                     <span>&rarr;</span>
                   </Link>
                 )}
                 {ticket.lead_id && (
-                  <Link href={`/leads/${ticket.lead_id}`} className="text-primary hover:underline flex items-center justify-between">
-                    <span>Associated Sales Lead</span>
+                  <Link href={`/contact-360?id=${ticket.lead_id}`} className="text-primary hover:underline flex items-center justify-between">
+                    <span>Associated Lead 360° Profile</span>
                     <span>&rarr;</span>
                   </Link>
                 )}

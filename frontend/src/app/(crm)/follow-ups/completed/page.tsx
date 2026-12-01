@@ -8,6 +8,7 @@ import { PaginationMeta } from '@/types/api';
 import { formatDate } from '@/lib/utils';
 import api from '@/services/api';
 import { toast } from 'sonner';
+import Link from 'next/link';
 
 export default function CompletedTasksPage() {
   const [tasks, setTasks] = useState<any[]>([]);
@@ -46,7 +47,23 @@ export default function CompletedTasksPage() {
   }, [fetchTasks]);
 
   const columns: ColumnDef<any>[] = [
-    { key: 'title', header: 'Task Title' },
+    {
+      key: 'title',
+      header: 'Task Title',
+      render: (t) => (
+        <div className="flex flex-col">
+          <span className="font-semibold text-xs">{t.title}</span>
+          {(t.customer_id || t.lead_id) && (
+            <Link
+              href={`/contact-360?id=${t.customer_id || t.lead_id}`}
+              className="text-[11px] text-indigo-600 hover:underline w-fit"
+            >
+              {(t.customer_name || t.lead_name || 'View Client 360°').trim()}
+            </Link>
+          )}
+        </div>
+      ),
+    },
     { key: 'priority', header: 'Priority', render: (t) => <PriorityBadge priority={t.priority} /> },
     { key: 'scheduled_at', header: 'Scheduled Time', render: (t) => formatDate(t.scheduled_at) },
     { key: 'completed_at', header: 'Completed On (IST)', render: (t) => formatDate(t.completed_at) },

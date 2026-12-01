@@ -84,7 +84,7 @@ export default function CustomersPage() {
       render: (c) => (
         <div className="flex flex-col">
           <Link
-            href={`/customers/${c.id}`}
+            href={`/contact-360?id=${c.id}`}
             className="font-semibold text-primary hover:underline line-clamp-1"
           >
             {c.first_name} {c.last_name || ''}
@@ -143,8 +143,8 @@ export default function CustomersPage() {
             <Phone className="h-4 w-4" />
           </Button>
 
-          <Link href={`/customers/${c.id}`}>
-            <Button size="icon" variant="ghost" className="h-8 w-8 text-muted-foreground hover:text-foreground">
+          <Link href={`/contact-360?id=${c.id}`}>
+            <Button size="icon" variant="ghost" className="h-8 w-8 text-muted-foreground hover:text-foreground" title="View Client 360° Details">
               <Eye className="h-4 w-4" />
             </Button>
           </Link>

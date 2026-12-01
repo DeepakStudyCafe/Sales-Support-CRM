@@ -126,10 +126,23 @@ router.get('/', requirePermission('tickets', 'all', 'view'), async (req: Request
     SELECT t.*,
       tc.name as category_name,
       CONCAT(au.first_name, ' ', au.last_name) as assigned_to_name,
-      ISNULL(CONCAT(cu_name.first_name, ' ', cu_name.last_name), CONCAT(l_name.first_name, ' ', l_name.last_name)) as customer_name,
-      ISNULL(cu_name.phone, l_name.phone) as customer_phone,
-      ISNULL(cu_name.email, l_name.email) as customer_email,
-      ISNULL(cu_name.company, l_name.company) as customer_company
+      CASE
+        WHEN cu_name.id IS NOT NULL THEN LTRIM(RTRIM(CONCAT(cu_name.first_name, ' ', cu_name.last_name)))
+        WHEN l_name.id IS NOT NULL THEN LTRIM(RTRIM(CONCAT(l_name.first_name, ' ', l_name.last_name)))
+        ELSE NULL
+      END as customer_name,
+      CASE
+        WHEN cu_name.id IS NOT NULL THEN cu_name.phone
+        ELSE l_name.phone
+      END as customer_phone,
+      CASE
+        WHEN cu_name.id IS NOT NULL THEN cu_name.email
+        ELSE l_name.email
+      END as customer_email,
+      CASE
+        WHEN cu_name.id IS NOT NULL THEN cu_name.company
+        ELSE l_name.company
+      END as customer_company
     FROM tickets t
     LEFT JOIN ticket_categories tc ON t.category_id = tc.id
     LEFT JOIN users au ON t.assigned_to = au.id

@@ -221,7 +221,21 @@ export default function FollowUpsPage() {
       cell: (row) => (
         <div className="flex flex-col">
           <span className="font-semibold text-foreground text-xs">{row.title}</span>
-          <span className="text-[11px] text-muted-foreground">{row.type}</span>
+          <span className="text-[11px] text-muted-foreground">
+            {row.type}
+            {(row.customer_id || row.lead_id) && (
+              <>
+                {' '}•{' '}
+                <Link
+                  href={`/contact-360?id=${row.customer_id || row.lead_id}`}
+                  className="text-indigo-600 dark:text-indigo-400 font-medium hover:underline"
+                  title="View Client 360° Details"
+                >
+                  {(row.customer_name || row.lead_name || 'Client Profile').trim()}
+                </Link>
+              </>
+            )}
+          </span>
         </div>
       ),
     },

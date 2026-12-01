@@ -8,6 +8,7 @@ import { formatDate } from '@/lib/utils';
 import { Volume2 } from 'lucide-react';
 import api from '@/services/api';
 import { toast } from 'sonner';
+import Link from 'next/link';
 
 export default function CallRecordingsPage() {
   const [recordings, setRecordings] = useState<any[]>([]);
@@ -47,7 +48,21 @@ export default function CallRecordingsPage() {
   }, [fetchRecordings]);
 
   const columns: ColumnDef<any>[] = [
-    { key: 'customer_number', header: 'Customer Number' },
+    {
+      key: 'customer_number',
+      header: 'Customer Number',
+      render: (c) => {
+        const targetId = c.customer_id || c.lead_id;
+        const href = targetId
+          ? `/contact-360?id=${targetId}`
+          : `/contact-360?phone=${encodeURIComponent(c.customer_number || '')}`;
+        return (
+          <Link href={href} className="font-mono text-xs font-semibold text-indigo-600 hover:underline" title="View Client 360° Details">
+            {c.customer_number}
+          </Link>
+        );
+      },
+    },
     { key: 'caller_number', header: 'Agent / Extension' },
     { key: 'duration', header: 'Duration', render: (c) => `${c.duration || 0} seconds` },
     {

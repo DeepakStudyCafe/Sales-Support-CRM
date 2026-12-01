@@ -540,7 +540,7 @@ export function AgentLeadTrackingHub({ className }: AgentLeadTrackingHubProps) {
                   {/* Lead Contact */}
                   <td className="py-2.5 px-3">
                     <div className="flex flex-col">
-                      <Link href={`/leads/${l.id}`} className="font-bold text-primary hover:underline">
+                      <Link href={`/contact-360?id=${l.id}`} className="font-bold text-primary hover:underline">
                         {l.first_name} {l.last_name || ''}
                       </Link>
                       <span className="text-[11px] text-foreground font-mono font-medium">{l.phone}</span>

@@ -14,6 +14,7 @@ import { formatDate, formatCurrency } from '@/lib/utils';
 import { Plus } from 'lucide-react';
 import api from '@/services/api';
 import { toast } from 'sonner';
+import Link from 'next/link';
 
 export default function OpportunitiesPage() {
   const [opportunities, setOpportunities] = useState<any[]>([]);
@@ -85,7 +86,25 @@ export default function OpportunitiesPage() {
   };
 
   const columns: ColumnDef<any>[] = [
-    { key: 'title', header: 'Opportunity Title', sortable: true },
+    {
+      key: 'title',
+      header: 'Opportunity Title',
+      sortable: true,
+      render: (o) => (
+        <div className="flex flex-col">
+          <span className="font-semibold text-foreground text-xs">{o.title}</span>
+          {(o.customer_id || o.lead_id) && (
+            <Link
+              href={`/contact-360?id=${o.customer_id || o.lead_id}`}
+              className="text-[11px] text-indigo-600 dark:text-indigo-400 font-medium hover:underline w-fit"
+              title="View Client 360° Details"
+            >
+              {(o.customer_name || o.lead_name || 'View Client 360°').trim()}
+            </Link>
+          )}
+        </div>
+      ),
+    },
     {
       key: 'value',
       header: 'Value',

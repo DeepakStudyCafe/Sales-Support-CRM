@@ -435,7 +435,7 @@ export default function LeadsPage() {
           <div className="flex flex-col">
             <div className="flex items-center gap-1.5">
               <Link
-                href={`/leads/${lead.id}`}
+                href={`/contact-360?id=${lead.id}`}
                 className="font-medium text-foreground hover:text-primary hover:underline"
               >
                 {fullName}
@@ -563,8 +563,8 @@ export default function LeadsPage() {
             <Phone className="h-4 w-4" />
           </Button>
 
-          <Link href={`/leads/${lead.id}`}>
-            <Button size="icon" variant="ghost" className="h-8 w-8 text-muted-foreground hover:text-foreground" title="View Lead Details">
+          <Link href={`/contact-360?id=${lead.id}`}>
+            <Button size="icon" variant="ghost" className="h-8 w-8 text-muted-foreground hover:text-foreground" title="View Client 360° Profile">
               <Eye className="h-4 w-4" />
             </Button>
           </Link>
@@ -1150,7 +1150,7 @@ export default function LeadsPage() {
                                 <td className="p-3 text-muted-foreground font-mono">{index + 1}</td>
                                 <td className="p-3">
                                   <Link
-                                    href={`/leads/${lead.id}`}
+                                    href={`/contact-360?id=${lead.id}`}
                                     className="font-medium text-foreground hover:text-primary hover:underline block"
                                   >
                                     {fullName}
@@ -1267,12 +1267,12 @@ export default function LeadsPage() {
                                       <Calendar className="h-4 w-4" />
                                     </Button>
 
-                                    <Link href={`/leads/${lead.id}`}>
+                                    <Link href={`/contact-360?id=${lead.id}`}>
                                       <Button
                                         size="icon"
                                         variant="ghost"
                                         className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                                        title="View Full Lead Details"
+                                        title="View Client 360° Details"
                                       >
                                         <Eye className="h-4 w-4" />
                                       </Button>

@@ -10,6 +10,7 @@ import { formatDate } from '@/lib/utils';
 import { CheckCircle, AlertTriangle } from 'lucide-react';
 import api from '@/services/api';
 import { toast } from 'sonner';
+import Link from 'next/link';
 
 export default function OverdueTasksPage() {
   const [tasks, setTasks] = useState<any[]>([]);
@@ -60,7 +61,23 @@ export default function OverdueTasksPage() {
   };
 
   const columns: ColumnDef<any>[] = [
-    { key: 'title', header: 'Overdue Task' },
+    {
+      key: 'title',
+      header: 'Overdue Task',
+      render: (t) => (
+        <div className="flex flex-col">
+          <span className="font-semibold text-xs">{t.title}</span>
+          {(t.customer_id || t.lead_id) && (
+            <Link
+              href={`/contact-360?id=${t.customer_id || t.lead_id}`}
+              className="text-[11px] text-indigo-600 hover:underline w-fit"
+            >
+              {(t.customer_name || t.lead_name || 'View Client 360°').trim()}
+            </Link>
+          )}
+        </div>
+      ),
+    },
     { key: 'priority', header: 'Priority', render: (t) => <PriorityBadge priority={t.priority} /> },
     {
       key: 'scheduled_at',

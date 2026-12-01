@@ -707,7 +707,13 @@ export default function CallingCampaignsPage() {
                         campaignContacts.map((c) => (
                           <tr key={c.id} className="hover:bg-muted/30">
                             <td className="py-1.5 px-3 font-medium text-foreground">
-                              {c.first_name} {c.last_name || ''}
+                              <Link
+                                href={c.lead_id ? `/contact-360?id=${c.lead_id}` : `/contact-360?phone=${encodeURIComponent(c.phone || '')}`}
+                                className="text-indigo-600 dark:text-indigo-400 hover:underline font-semibold"
+                                title="View Client 360° Details"
+                              >
+                                {c.first_name} {c.last_name || ''}
+                              </Link>
                             </td>
                             <td className="py-1.5 px-3 text-muted-foreground font-mono">{c.phone}</td>
                             <td className="py-1.5 px-3">

@@ -38,7 +38,7 @@ export class LeadService {
         type: 'lead_assigned',
         title: 'New Lead Assigned',
         body: `A new lead "${lead.first_name} ${lead.last_name ?? ''}" has been assigned to you`,
-        data: { entityType: 'lead', entityId: lead.id, url: `/leads/${lead.id}` },
+        data: { entityType: 'lead', entityId: lead.id, url: `/contact-360?id=${lead.id}` },
       });
     }
 
@@ -74,7 +74,7 @@ export class LeadService {
         type: 'lead_reassigned',
         title: 'Lead Assigned to You',
         body: `Lead "${existing.first_name} ${existing.last_name ?? ''}" has been assigned to you`,
-        data: { entityType: 'lead', entityId: id, url: `/leads/${id}` },
+        data: { entityType: 'lead', entityId: id, url: `/contact-360?id=${id}` },
       });
     }
 
@@ -147,7 +147,7 @@ export class LeadService {
       type: 'lead_assigned',
       title: 'Lead Assigned to You',
       body: `Lead "${lead.first_name} ${lead.last_name ?? ''}" has been assigned to you`,
-      data: { entityType: 'lead', entityId: leadId, url: `/leads/${leadId}` },
+      data: { entityType: 'lead', entityId: leadId, url: `/contact-360?id=${leadId}` },
     });
 
     return leadRepository.findById(leadId);

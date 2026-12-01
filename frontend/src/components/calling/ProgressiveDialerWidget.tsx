@@ -181,9 +181,13 @@ export function ProgressiveDialerWidget({ onLeadProcessed, className }: Progress
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-muted/40 rounded-xl border">
         <div className="space-y-1.5">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="font-bold text-lg text-foreground">
+            <Link
+              href={currentLead.lead_id || currentLead.id ? `/contact-360?id=${currentLead.lead_id || currentLead.id}` : `/contact-360?phone=${encodeURIComponent(currentLead.phone || '')}`}
+              className="font-bold text-lg text-foreground hover:text-primary hover:underline"
+              title="Open Client 360° Profile"
+            >
               {currentLead.first_name} {currentLead.last_name || ''}
-            </span>
+            </Link>
             <StatusBadge status={currentLead.lead_status || 'New'} />
             {currentLead.priority && (
               <Badge variant="outline" className="text-[10px] font-semibold">{currentLead.priority}</Badge>

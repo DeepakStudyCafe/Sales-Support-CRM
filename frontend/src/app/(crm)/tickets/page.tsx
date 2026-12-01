@@ -251,7 +251,18 @@ function TicketsPageContent() {
             {t.title}
           </Link>
           <span className="text-[11px] text-muted-foreground line-clamp-1">
-            {t.category_name || 'Technical'} • {t.customer_name || 'Enterprise Client'}
+            {t.category_name || 'Technical'} •{' '}
+            {(t.customer_id || t.lead_id) ? (
+              <Link
+                href={`/contact-360?id=${t.customer_id || t.lead_id}${t.customer_phone ? `&phone=${encodeURIComponent(t.customer_phone)}` : ''}`}
+                className="text-indigo-600 dark:text-indigo-400 font-medium hover:underline"
+                title="View Client 360° Details"
+              >
+                {t.customer_name && t.customer_name.trim() ? t.customer_name : 'Client Profile'}
+              </Link>
+            ) : (
+              t.customer_name && t.customer_name.trim() ? t.customer_name : 'Enterprise Client'
+            )}
           </span>
         </div>
       ),

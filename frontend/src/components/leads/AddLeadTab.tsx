@@ -137,9 +137,9 @@ export function AddLeadTab({ onSuccess, onCancel }: AddLeadTabProps) {
             </div>
           </div>
           <div className="flex items-center gap-2 pt-1 pl-7">
-            <Link href={`/leads/${duplicateLead.id}`}>
+            <Link href={`/contact-360?id=${duplicateLead.id}`}>
               <Button size="sm" variant="outline" className="text-xs h-8">
-                View Existing Lead
+                View Client 360° Profile
               </Button>
             </Link>
             <Button

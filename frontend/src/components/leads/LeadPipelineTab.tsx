@@ -146,7 +146,7 @@ export function LeadPipelineTab({ onAddLead }: LeadPipelineTabProps) {
                       >
                         <div className="flex items-start justify-between gap-1 mb-1">
                           <Link
-                            href={`/leads/${lead.id}`}
+                            href={`/contact-360?id=${lead.id}`}
                             className="font-bold text-xs text-indigo-600 hover:underline line-clamp-1"
                           >
                             {lead.first_name} {lead.last_name || ''}
