@@ -17,9 +17,9 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-gradient-to-br from-slate-50 via-slate-50 to-indigo-50/40 dark:from-[#070b14] dark:via-[#0b1120] dark:to-indigo-950/20">
+    <div className="flex h-screen w-full overflow-hidden bg-slate-50/70 dark:bg-[#090d16]">
       {/* Dynamic Collapsible Sidebar */}
-      <Suspense fallback={<aside className="hidden md:block w-64 border-r border-slate-800 bg-[#0b1120]" />}>
+      <Suspense fallback={<aside className="hidden md:block w-64 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950" />}>
         <Sidebar
           isOpen={sidebarOpen}
           isCollapsed={sidebarCollapsed}

@@ -16,9 +16,9 @@ export function PageHeader({
   actions,
 }: PageHeaderProps) {
   return (
-    <div className="relative flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-border/70 mb-6">
-      <div className="flex items-start gap-3">
-        <span className="hidden sm:block w-1.5 self-stretch rounded-full bg-gradient-to-b from-indigo-500 via-violet-500 to-sky-500 shadow-xs" />
+    <div className="relative flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-200/80 dark:border-slate-800/80 mb-6">
+      <div className="flex items-start gap-2.5">
+        <span className="hidden sm:block w-[2px] self-stretch rounded-full bg-indigo-600 dark:bg-indigo-400" />
         <div>
           {breadcrumbs && breadcrumbs.length > 0 && (
             <nav className="flex items-center gap-1 text-xs text-muted-foreground mb-1.5">

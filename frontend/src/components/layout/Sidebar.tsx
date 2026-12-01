@@ -19,7 +19,6 @@ import {
   History,
   Settings,
   ChevronRight,
-  Sparkles,
   X,
 } from 'lucide-react';
 
@@ -281,41 +280,38 @@ export function Sidebar({ isOpen, isCollapsed = false, onClose, onExpand }: Side
       {isOpen && (
         <div
           onClick={onClose}
-          className="fixed inset-0 z-40 bg-slate-950/70 backdrop-blur-sm md:hidden transition-opacity duration-300"
+          className="fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-xs md:hidden transition-opacity duration-300"
         />
       )}
 
       <aside
         className={cn(
-          "fixed inset-y-0 left-0 z-40 flex flex-col border-r border-slate-800/80 bg-gradient-to-b from-[#0b1120] via-[#0f172a] to-[#090d1a] text-slate-200 shadow-2xl transition-all duration-300 ease-in-out md:static md:translate-x-0 overflow-hidden",
+          "fixed inset-y-0 left-0 z-40 flex flex-col border-r border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-300 shadow-sm transition-all duration-300 ease-in-out md:static md:translate-x-0 overflow-hidden",
           isOpen ? "translate-x-0" : "-translate-x-full",
           isCollapsed ? "md:w-[74px]" : "w-64"
         )}
       >
-        {/* Subtle top ambient indigo/violet aura */}
-        <div className="pointer-events-none absolute -top-24 -left-24 h-56 w-56 rounded-full bg-indigo-600/20 blur-3xl" />
-        <div className="pointer-events-none absolute bottom-10 -right-24 h-48 w-48 rounded-full bg-violet-600/10 blur-3xl" />
-
         {/* Brand Header */}
-        <div className={cn(
-          "relative flex h-16 shrink-0 items-center border-b border-slate-800/80 transition-all duration-300",
-          isCollapsed ? "justify-center px-2" : "justify-between px-4"
-        )}>
-          <Link href="/dashboard" className="group flex items-center gap-3 min-w-0">
-            <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 via-violet-500 to-fuchsia-600 text-white shadow-lg shadow-indigo-500/30 ring-1 ring-white/20 font-bold text-sm transition-transform duration-300 group-hover:scale-105 group-hover:rotate-3">
+        <div
+          className={cn(
+            "flex h-16 shrink-0 items-center border-b border-slate-200/80 dark:border-slate-800/80 transition-all duration-300",
+            isCollapsed ? "justify-center px-2" : "justify-between px-4"
+          )}
+        >
+          <Link href="/dashboard" className="group flex items-center gap-2.5 min-w-0">
+            <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm font-bold text-sm transition-transform duration-200 group-hover:scale-105">
               CR
-              <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-[#0b1120]" />
+              <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-950" />
             </div>
             {!isCollapsed && (
               <div className="flex flex-col min-w-0">
-                <span className="font-bold text-sm tracking-tight text-white leading-none flex items-center gap-1.5">
+                <span className="font-bold text-sm tracking-tight text-slate-900 dark:text-white leading-none flex items-center gap-1.5">
                   SalesCRM
-                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-400/30">
+                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200/80 dark:bg-indigo-950 dark:text-indigo-300 dark:border-indigo-800">
                     PRO
                   </span>
                 </span>
-                <span className="text-[10px] text-slate-400 font-medium mt-1 flex items-center gap-1">
-                  <Sparkles className="h-2.5 w-2.5 text-indigo-400" />
+                <span className="text-[10px] text-slate-500 dark:text-slate-400 font-medium mt-1">
                   Enterprise Suite
                 </span>
               </div>
@@ -326,7 +322,7 @@ export function Sidebar({ isOpen, isCollapsed = false, onClose, onExpand }: Side
           <button
             type="button"
             onClick={onClose}
-            className="md:hidden p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
+            className="md:hidden p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             aria-label="Close menu"
           >
             <X className="h-4 w-4" />
@@ -334,7 +330,7 @@ export function Sidebar({ isOpen, isCollapsed = false, onClose, onExpand }: Side
         </div>
 
         {/* Navigation List */}
-        <nav className="relative flex-1 overflow-y-auto sidebar-scrollbar px-2.5 py-4 space-y-1">
+        <nav className="flex-1 overflow-y-auto px-2.5 py-3.5 space-y-1">
           {filteredMenuItems.map((item) => {
             const Icon = item.icon;
             const isExpanded = !!expandedModules[item.title];
@@ -352,7 +348,7 @@ export function Sidebar({ isOpen, isCollapsed = false, onClose, onExpand }: Side
               });
 
             return (
-              <div key={item.title} className="mb-1">
+              <div key={item.title} className="mb-0.5">
                 {hasChildren ? (
                   <button
                     type="button"
@@ -362,8 +358,8 @@ export function Sidebar({ isOpen, isCollapsed = false, onClose, onExpand }: Side
                       "group flex w-full items-center rounded-xl py-2 text-xs font-semibold tracking-wide transition-all duration-200",
                       isCollapsed ? "justify-center px-2" : "justify-between px-2.5",
                       isChildActive
-                        ? "bg-indigo-500/15 text-indigo-300 border border-indigo-500/25 shadow-sm"
-                        : "text-slate-400 hover:bg-white/[0.06] hover:text-white border border-transparent"
+                        ? "bg-indigo-50/90 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300"
+                        : "text-slate-600 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-slate-900 hover:text-slate-900 dark:hover:text-slate-100"
                     )}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -371,11 +367,11 @@ export function Sidebar({ isOpen, isCollapsed = false, onClose, onExpand }: Side
                         className={cn(
                           "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-all duration-200",
                           isChildActive
-                            ? "bg-indigo-500/25 text-indigo-300 shadow-inner"
-                            : "bg-white/[0.04] text-slate-400 group-hover:bg-indigo-500/15 group-hover:text-indigo-300 group-hover:scale-105"
+                            ? "bg-indigo-600 text-white shadow-xs"
+                            : "bg-slate-100 dark:bg-slate-900 text-slate-500 dark:text-slate-400 group-hover:bg-indigo-50 group-hover:text-indigo-600 dark:group-hover:bg-indigo-950 dark:group-hover:text-indigo-400"
                         )}
                       >
-                        <Icon className="h-4 w-4" />
+                        <Icon className="h-3.5 w-3.5" />
                       </span>
                       {!isCollapsed && (
                         <span className="truncate group-hover:translate-x-0.5 transition-transform duration-200">
@@ -387,7 +383,7 @@ export function Sidebar({ isOpen, isCollapsed = false, onClose, onExpand }: Side
                       <ChevronRight
                         className={cn(
                           "h-3.5 w-3.5 opacity-60 transition-transform duration-200 shrink-0",
-                          isExpanded && "rotate-90 text-indigo-400 opacity-100"
+                          isExpanded && "rotate-90 text-indigo-600 dark:text-indigo-400 opacity-100"
                         )}
                       />
                     )}
@@ -403,12 +399,12 @@ export function Sidebar({ isOpen, isCollapsed = false, onClose, onExpand }: Side
                       "group flex items-center gap-2.5 rounded-xl py-2 text-xs font-semibold tracking-wide transition-all duration-200",
                       isCollapsed ? "justify-center px-2" : "px-2.5",
                       pathname === item.href
-                        ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-md shadow-indigo-600/25"
-                        : "text-slate-400 hover:bg-white/[0.06] hover:text-white"
+                        ? "bg-indigo-600 text-white shadow-sm"
+                        : "text-slate-600 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-slate-900 hover:text-slate-900 dark:hover:text-slate-100"
                     )}
                   >
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/[0.04]">
-                      <Icon className="h-4 w-4" />
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-100 dark:bg-slate-900">
+                      <Icon className="h-3.5 w-3.5" />
                     </span>
                     {!isCollapsed && <span className="truncate">{item.title}</span>}
                   </Link>
@@ -418,12 +414,12 @@ export function Sidebar({ isOpen, isCollapsed = false, onClose, onExpand }: Side
                 {hasChildren && !isCollapsed && (
                   <div
                     className={cn(
-                      "grid transition-all duration-300 ease-in-out",
+                      "grid transition-all duration-250 ease-in-out",
                       isExpanded ? "grid-rows-[1fr] opacity-100 mt-1" : "grid-rows-[0fr] opacity-0"
                     )}
                   >
                     <div className="overflow-hidden">
-                      <div className="ml-5 pl-3 border-l border-slate-800 space-y-0.5 py-0.5">
+                      <div className="ml-5 pl-3 border-l border-slate-200 dark:border-slate-800 space-y-0.5 py-0.5">
                         {item.children?.map((child) => {
                           const childParts = child.href.split('?tab=');
                           const childBase = childParts[0];
@@ -450,18 +446,18 @@ export function Sidebar({ isOpen, isCollapsed = false, onClose, onExpand }: Side
                                 if (window.innerWidth < 768) onClose();
                               }}
                               className={cn(
-                                "group/sub flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-all duration-200",
+                                "group/sub relative flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-all duration-150",
                                 isActive
-                                  ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white font-semibold shadow-md shadow-indigo-600/25 ring-1 ring-indigo-400/30"
-                                  : "text-slate-400 hover:bg-white/[0.06] hover:text-white hover:translate-x-1"
+                                  ? "bg-indigo-600 text-white font-semibold shadow-xs"
+                                  : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-900 hover:text-slate-900 dark:hover:text-slate-100 hover:translate-x-0.5"
                               )}
                             >
                               <span
                                 className={cn(
-                                  "h-1.5 w-1.5 rounded-full shrink-0 transition-all duration-200",
+                                  "h-1.5 w-1.5 rounded-full shrink-0 transition-all duration-150",
                                   isActive
-                                    ? "bg-white scale-110 shadow-[0_0_6px_rgba(255,255,255,0.8)]"
-                                    : "bg-slate-600 group-hover/sub:bg-indigo-400 group-hover/sub:scale-110"
+                                    ? "bg-white scale-110"
+                                    : "bg-slate-300 dark:bg-slate-700 group-hover/sub:bg-indigo-500 group-hover/sub:scale-110"
                                 )}
                               />
                               <span className="truncate">{child.title}</span>
@@ -478,25 +474,25 @@ export function Sidebar({ isOpen, isCollapsed = false, onClose, onExpand }: Side
         </nav>
 
         {/* Bottom User Profile Card */}
-        <div className="relative border-t border-slate-800/80 p-3 bg-slate-950/60 backdrop-blur-md">
+        <div className="border-t border-slate-200/80 dark:border-slate-800/80 p-3 bg-slate-50/70 dark:bg-slate-900/40">
           <Link
             href="/settings/general"
             className={cn(
-              "group flex items-center gap-2.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 p-2 transition-all duration-200",
+              "group flex items-center gap-2.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-100/80 dark:hover:bg-slate-800 border border-slate-200/80 dark:border-slate-800 p-2 transition-all duration-200 shadow-2xs",
               isCollapsed && "justify-center p-1.5"
             )}
             title={`${user?.fullName || `${user?.firstName} ${user?.lastName}`} (${user?.roleName})`}
           >
-            <div className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500/30 to-violet-500/30 border border-indigo-400/30 text-indigo-200 font-bold text-xs">
+            <div className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white font-bold text-xs">
               {initials}
-              <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-[#0b1120] animate-pulse" />
+              <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-900 animate-pulse" />
             </div>
             {!isCollapsed && (
               <div className="flex flex-col min-w-0 flex-1">
-                <span className="text-xs font-semibold text-white truncate">
+                <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
                   {user?.fullName || `${user?.firstName} ${user?.lastName}`}
                 </span>
-                <span className="text-[10px] text-indigo-300/90 font-medium capitalize truncate">
+                <span className="text-[10px] text-indigo-600 dark:text-indigo-400 font-medium capitalize truncate">
                   {user?.roleName || 'Employee'}
                 </span>
               </div>

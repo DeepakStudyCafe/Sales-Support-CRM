@@ -34,7 +34,7 @@ export function StatsCard({
         onClick && "cursor-pointer active:scale-[0.99]"
       )}
     >
-      <div className="pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r from-indigo-500/60 via-violet-500/60 to-sky-500/60 opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-indigo-600/80 dark:bg-indigo-400/80 opacity-0 group-hover:opacity-100 transition-opacity duration-200" />
       <CardContent className="p-5">
         <div className="flex items-center justify-between">
           <p className="text-sm font-medium text-muted-foreground">{title}</p>
