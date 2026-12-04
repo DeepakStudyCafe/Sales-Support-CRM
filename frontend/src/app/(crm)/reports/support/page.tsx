@@ -14,9 +14,11 @@ export default function SupportReportsPage() {
   const [data, setData] = useState<any>({ summary: {}, byAgent: [] });
   const [dateRange, setDateRange] = useState('30');
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const fetchReports = useCallback(async () => {
     setIsLoading(true);
+    setLoadError(null);
     try {
       const days = parseInt(dateRange);
       const dateFrom = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
@@ -24,8 +26,10 @@ export default function SupportReportsPage() {
       if (res.data.success && res.data.data) {
         setData(res.data.data);
       }
-    } catch {
-      toast.error('Failed to load support analytics');
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || 'Failed to load support analytics';
+      setLoadError(msg);
+      toast.error(msg);
     } finally {
       setIsLoading(false);
     }
@@ -40,6 +44,7 @@ export default function SupportReportsPage() {
   const open = summary.open || 0;
   const resolved = (summary.resolved || 0) + (summary.closed || 0);
   const avgHours = Math.round(summary.avg_resolution_hours || 0);
+  const slaRate = summary.sla_compliance_rate;
 
   return (
     <div className="space-y-6">
@@ -47,7 +52,7 @@ export default function SupportReportsPage() {
         title="Customer Support & SLA Reports"
         subtitle="Ticket intake volume, resolution velocity, SLA adherence, and support team capacity"
         breadcrumbs={[
-          { label: 'Reports', href: '/reports/leads' },
+          { label: 'Reports', href: '/reports' },
           { label: 'Support Reports' },
         ]}
         actions={
@@ -70,8 +75,15 @@ export default function SupportReportsPage() {
         }
       />
 
+      {loadError && (
+        <div className="p-3 rounded-lg border border-destructive/40 bg-destructive/10 flex items-center justify-between text-xs text-destructive">
+          <span className="flex items-center gap-2"><AlertTriangle className="h-4 w-4" />{loadError}</span>
+          <Button variant="outline" size="sm" onClick={fetchReports}>Retry</Button>
+        </div>
+      )}
+
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
@@ -115,6 +127,22 @@ export default function SupportReportsPage() {
             <div className="text-2xl font-bold font-mono">
               {avgHours} <span className="text-xs font-normal text-muted-foreground">hours</span>
             </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
+              <AlertTriangle className="h-4 w-4 text-purple-600" /> SLA Compliance
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold text-purple-600">
+              {slaRate !== null && slaRate !== undefined ? `${slaRate}%` : 'N/A'}
+            </div>
+            <p className="text-[11px] text-muted-foreground mt-0.5">
+              {summary.sla_breached ?? 0} breached
+            </p>
           </CardContent>
         </Card>
       </div>

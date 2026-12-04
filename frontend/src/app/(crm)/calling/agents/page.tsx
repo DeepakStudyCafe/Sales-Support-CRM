@@ -70,12 +70,12 @@ export default function CallingAgentsPage() {
     try {
       const [agRes, didRes] = await Promise.all([
         api.get('/ivr/agents'),
-        api.get('/ivr/dids').catch(() => ({ data: { data: [] } })),
+        api.get('/ivr/dids'),
       ]);
       setAgents(agRes.data?.data || []);
       setDids(didRes.data?.data || []);
-    } catch {
-      toast.error('Failed to load calling agents');
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to load calling agents');
     } finally {
       setIsLoading(false);
     }
@@ -346,6 +346,9 @@ export default function CallingAgentsPage() {
                           <td className="p-3">
                             <div className="font-semibold text-foreground">{ag.full_name}</div>
                             <div className="text-[11px] text-muted-foreground">{ag.email}</div>
+                            {ag.ivr_agent_id && (
+                              <div className="font-mono text-[10px] text-primary">Agent ID: {ag.ivr_agent_id}</div>
+                            )}
                           </td>
                           <td className="p-3 font-mono">
                             <div className="font-semibold">Ext: {ag.agent_extension || '-'}</div>

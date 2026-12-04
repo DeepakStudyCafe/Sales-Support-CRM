@@ -7,38 +7,48 @@ import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { Building2, Save } from 'lucide-react';
+import { Building2, Save, AlertTriangle, RefreshCw } from 'lucide-react';
 import api from '@/services/api';
 import { toast } from 'sonner';
 
 export default function CompanySettingsPage() {
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [formData, setFormData] = useState({
-    company_name: 'Acme Enterprise Solutions Pvt. Ltd.',
-    gstin: '07AAAAA0000A1Z5',
-    support_email: 'support@company.com',
-    support_phone: '+91 11 4000 5000',
-    website: 'https://company.com',
-    address: 'DLF Cyber City, Tower B, 10th Floor, Gurugram, Haryana - 122002',
+    company_name: '',
+    gstin: '',
+    support_email: '',
+    support_phone: '',
+    website: '',
+    address: '',
   });
 
-  useEffect(() => {
-    async function loadSettings() {
-      try {
-        const res = await api.get('/settings', { params: { category: 'company' } });
-        if (res.data.success && res.data.data) {
-          const map: Record<string, string> = {};
-          res.data.data.forEach((s: any) => {
-            map[s.key] = s.value;
-          });
-          setFormData((prev) => ({ ...prev, ...map }));
-        }
-      } catch {
-        // use defaults
+  const loadSettings = React.useCallback(async () => {
+    setIsLoading(true);
+    setLoadError(null);
+    try {
+      const res = await api.get('/settings', { params: { category: 'company' } });
+      if (res.data.success && Array.isArray(res.data.data)) {
+        const map: Record<string, string> = {};
+        res.data.data.forEach((s: any) => {
+          map[s.key] = s.value ?? '';
+        });
+        if (map.name && !map.company_name) map.company_name = map.name;
+        setFormData((prev) => ({ ...prev, ...map }));
       }
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || 'Failed to load company profile settings';
+      setLoadError(msg);
+      toast.error(msg);
+    } finally {
+      setIsLoading(false);
     }
-    loadSettings();
   }, []);
+
+  useEffect(() => {
+    loadSettings();
+  }, [loadSettings]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -48,8 +58,8 @@ export default function CompanySettingsPage() {
       if (res.data.success) {
         toast.success('Company profile updated successfully');
       }
-    } catch {
-      toast.error('Failed to save company settings');
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to save company settings');
     } finally {
       setIsSaving(false);
     }
@@ -65,6 +75,13 @@ export default function CompanySettingsPage() {
           { label: 'Company' },
         ]}
       />
+
+      {loadError && (
+        <div className="p-3 rounded-lg border border-destructive/40 bg-destructive/10 flex items-center justify-between text-xs text-destructive">
+          <span className="flex items-center gap-2"><AlertTriangle className="h-4 w-4" />{loadError}</span>
+          <Button variant="outline" size="sm" onClick={loadSettings}>Retry</Button>
+        </div>
+      )}
 
       <Card>
         <CardHeader className="pb-3 border-b">

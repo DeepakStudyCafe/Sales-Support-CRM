@@ -19,6 +19,6 @@ export const authService = {
   forgotPassword: (email: string) =>
     api.post<ApiResponse>('/auth/forgot-password', { email }),
 
-  resetPassword: (token: string, password: string) =>
-    api.post<ApiResponse>('/auth/reset-password', { token, password }),
+  resetPassword: (token: string, newPassword: string) =>
+    api.post<ApiResponse>('/auth/reset-password', { token, newPassword }),
 }

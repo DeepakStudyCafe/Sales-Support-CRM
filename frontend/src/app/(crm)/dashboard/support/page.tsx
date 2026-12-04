@@ -12,23 +12,26 @@ import Link from 'next/link';
 export default function SupportDashboardPage() {
   const [stats, setStats] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const loadData = React.useCallback(async () => {
+    setIsLoading(true);
+    setLoadError(null);
+    try {
+      const res = await api.get('/tickets/stats/support');
+      if (res.data.success) {
+        setStats(res.data.data);
+      }
+    } catch (err: any) {
+      setLoadError(err?.response?.data?.message || 'Failed to load support metrics');
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    async function loadData() {
-      setIsLoading(true);
-      try {
-        const res = await api.get('/tickets/stats/support');
-        if (res.data.success) {
-          setStats(res.data.data);
-        }
-      } catch {
-        // Ignored
-      } finally {
-        setIsLoading(false);
-      }
-    }
     loadData();
-  }, []);
+  }, [loadData]);
 
   return (
     <div className="space-y-6 pb-12">
@@ -47,6 +50,13 @@ export default function SupportDashboardPage() {
           </Link>
         }
       />
+
+      {loadError && (
+        <div className="p-3 rounded-lg border border-destructive/40 bg-destructive/10 flex items-center justify-between text-xs text-destructive">
+          <span className="flex items-center gap-2"><AlertTriangle className="h-4 w-4" />{loadError}</span>
+          <Button variant="outline" size="sm" onClick={loadData}>Retry</Button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatsCard

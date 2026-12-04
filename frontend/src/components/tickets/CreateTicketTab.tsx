@@ -72,7 +72,7 @@ export function CreateTicketTab({
       try {
         const [catRes, userRes] = await Promise.all([
           api.get('/tickets/categories/all').catch(() => ({ data: { success: false, data: [] } })),
-          api.get('/users?limit=100').catch(() => ({ data: { success: false, data: [] } })),
+          api.get('/users/assignable').catch(() => ({ data: { success: false, data: [] } })),
         ]);
         if (catRes.data?.success && catRes.data.data) setCategories(catRes.data.data);
         if (userRes.data?.success && userRes.data.data) setUsers(userRes.data.data);

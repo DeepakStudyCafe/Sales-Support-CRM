@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import crypto from 'crypto';
 import { ivrService } from '../integrations/ivr.service';
 import { getPool, sql } from '../config/database';
 import { sendSuccess, sendError, sendPaginated } from '../utils/response';
@@ -13,32 +14,105 @@ import { z } from 'zod';
 
 const router = Router();
 
+const isUuid = (val?: string | null): boolean => !!val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
+
+// In-flight Click-to-Call lock & short-lived idempotency cache (prevents double-click / concurrent races)
+const inFlightCallLocks = new Set<string>();
+const idempotencyCallCache = new Map<string, { expiresAt: number; callId: string; status: number; body: any }>();
+
+// Processed webhook event fingerprint cache for replay & duplicate protection (15-min TTL)
+const processedWebhookEvents = new Map<string, number>();
+const WEBHOOK_DEDUP_TTL_MS = 15 * 60 * 1000;
+const WEBHOOK_REPLAY_WINDOW_MS = 5 * 60 * 1000;
+
+export function clearCallSafetyCachesForTest(): void {
+  inFlightCallLocks.clear();
+  idempotencyCallCache.clear();
+  processedWebhookEvents.clear();
+}
+
+export function sanitizePhoneDigits(phone?: string | null): string {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) return digits.slice(2);
+  if (digits.length === 11 && digits.startsWith('0')) return digits.slice(1);
+  return digits;
+}
+
+export function parseAllowedNumbersList(raw?: string | null): string[] {
+  return String(raw || '')
+    .split(/[,\s;]+/)
+    .map((s) => sanitizePhoneDigits(s))
+    .map((d) => (d.length >= 10 ? d.slice(-10) : d))
+    .filter((d) => d.length >= 10);
+}
+
+export function isDestinationAllowedByConfig(
+  customerPhone: string,
+  config: { controlledMode: boolean; allowedNumbersRaw?: string | null }
+): { allowed: boolean; reason?: string } {
+  const clean10 = getLast10(customerPhone);
+  const allowedList = parseAllowedNumbersList(config.allowedNumbersRaw);
+
+  if (config.controlledMode || allowedList.length > 0) {
+    if (allowedList.length === 0) {
+      return {
+        allowed: false,
+        reason: 'Controlled calling mode is active, but no destination numbers are configured in IVR_ALLOWED_NUMBERS.',
+      };
+    }
+    if (!clean10 || !allowedList.includes(clean10)) {
+      return {
+        allowed: false,
+        reason: 'Destination number is not in the approved Click-to-Call allowlist.',
+      };
+    }
+  }
+  return { allowed: true };
+}
+
 const clickToCallSchema = z.object({
-  customerPhone: z.string().min(8, 'Valid phone number required'),
-  did: z.string().optional(),
+  customerPhone: z
+    .string()
+    .trim()
+    .refine((v) => {
+      const d = sanitizePhoneDigits(v);
+      return d.length >= 10 && d.length <= 15;
+    }, 'Valid customer phone number (10-15 digits) is required'),
+  agentExtension: z.string().trim().optional(),
+  did: z.string().trim().optional(),
   leadId: z.string().uuid().optional(),
   customerId: z.string().uuid().optional(),
   ticketId: z.string().uuid().optional(),
   notes: z.string().optional(),
+  idempotencyKey: z.string().min(4).max(128).optional(),
+  dryRun: z.boolean().optional(),
 });
 
-const dispositionSchema = z.object({
-  disposition: z.enum([
-    'Interested',
-    'Not Interested',
-    'No Answer',
-    'Busy',
-    'Call Back Required',
-    'Follow-up Required',
-    'Converted',
-    'Wrong Number',
-    'Voicemail',
-  ]),
-  notes: z.string().optional(),
-  followUpRequired: z.boolean().optional(),
-  followUpDatetime: z.string().optional(),
-  followUpAssignedTo: z.string().uuid().optional(),
-});
+const dispositionValues = [
+  'Interested',
+  'Not Interested',
+  'No Answer',
+  'Busy',
+  'Call Back Required',
+  'Follow-up Required',
+  'Converted',
+  'Wrong Number',
+  'Voicemail',
+] as const;
+
+const dispositionSchema = z
+  .object({
+    disposition: z.enum(dispositionValues).optional(),
+    outcome: z.enum(dispositionValues).optional(),
+    notes: z.string().optional(),
+    followUpRequired: z.boolean().optional(),
+    followUpDatetime: z.string().optional(),
+    followUpDate: z.string().optional(),
+    followUpAssignedTo: z.string().uuid().optional(),
+  })
+  .refine((d) => Boolean(d.disposition || d.outcome), {
+    message: 'Call disposition or outcome is required',
+  });
 
 // Helper: clean phone to last 10 digits
 function getLast10(phone?: string | null): string {
@@ -55,6 +129,28 @@ function broadcastCallEvent(eventData: Record<string, any>, assignedUserId?: str
   }
 }
 
+// Current authenticated agent's exact mapped IVR agent ID, extension & DID (read-only, no silent fallback)
+router.get('/my-agent-config', async (req: Request, res: Response) => {
+  if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
+  const pool = getPool();
+  const [agentRes, userRes] = await Promise.all([
+    pool.request().input('user_id', sql.UniqueIdentifier, req.user.userId).query<{
+      agent_id: string | null; extension: string | null; did_number: string | null; is_active: boolean;
+    }>('SELECT agent_id, extension, did_number, is_active FROM ivr_agents WHERE user_id = @user_id'),
+    pool.request().input('user_id', sql.UniqueIdentifier, req.user.userId).query<{
+      ivr_agent_id: string | null; ivr_extension: string | null; phone: string | null;
+    }>('SELECT ivr_agent_id, ivr_extension, phone FROM users WHERE id = @user_id AND deleted_at IS NULL'),
+  ]);
+  const ag = agentRes.recordset[0];
+  const u = userRes.recordset[0];
+  sendSuccess(res, {
+    ivrAgentId: ag?.agent_id || u?.ivr_agent_id || null,
+    ivrExtension: ag?.extension || u?.ivr_extension || null,
+    didNumber: ag?.did_number || null,
+    isActive: ag?.is_active ?? false,
+  });
+});
+
 // Click-to-Call (Initiates bridge call between agent & customer via https://api.ivrsolutions.in)
 router.post('/click-to-call', requirePermission('calling', 'click-to-call', 'create'), async (req: Request, res: Response) => {
   if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
@@ -66,157 +162,273 @@ router.post('/click-to-call', requirePermission('calling', 'click-to-call', 'cre
 
   const pool = getPool();
   const last10 = getLast10(parsed.data.customerPhone);
-
-  // Check caller blocklist
-  if (last10.length >= 7) {
-    try {
-      const blocked = await pool
-        .request()
-        .input('last10', sql.NVarChar, `%${last10}`)
-        .query<{ id: string; reason: string }>(`
-          SELECT TOP 1 id, reason FROM ivr_blocked_numbers WHERE is_active = 1 AND phone LIKE @last10
-        `);
-      if (blocked.recordset[0]) {
-        sendError(
-          res,
-          `This number is in the IVR Caller Blocklist (${blocked.recordset[0].reason || 'Blocked'}). Unblock it under Click-to-Call -> Blocked Numbers to dial.`,
-          403
-        );
-        return;
-      }
-    } catch {}
-  }
-
-  // 1. Get agent's extension
-  const agentResult = await pool
-    .request()
-    .input('user_id', sql.UniqueIdentifier, req.user.userId)
-    .query<{ extension: string; did_number: string }>(`
-      SELECT extension, did_number FROM ivr_agents WHERE user_id = @user_id AND is_active = 1
-    `);
-
-  const agent = agentResult.recordset[0];
-  let agentExtension = agent?.extension;
-  let agentName = '';
-  const userRes = await pool
-    .request()
-    .input('user_id', sql.UniqueIdentifier, req.user.userId)
-    .query<{ ivr_extension: string; phone: string; first_name: string; last_name: string }>(
-      'SELECT ivr_extension, phone, first_name, last_name FROM users WHERE id = @user_id'
-    );
-  if (userRes.recordset[0]) {
-    agentName = `${userRes.recordset[0].first_name || ''} ${userRes.recordset[0].last_name || ''}`.trim();
-    if (!agentExtension) {
-      agentExtension = userRes.recordset[0].ivr_extension || userRes.recordset[0].phone;
-    }
-  }
-  if (!agentExtension) agentExtension = '101';
-
-  // 2. Resolve DID number
-  let did = parsed.data.did;
-  if (!did || did === 'DEFAULT_DID') {
-    did = agent?.did_number || env.IVR_DID_NUMBER || '01140005000';
-    try {
-      const settRes = await pool.request().query<{ value: string }>(`
-        SELECT value FROM settings WHERE [key] = 'ivr_did_number'
-      `);
-      if (settRes.recordset[0]?.value) {
-        did = settRes.recordset[0].value.trim();
-      }
-    } catch {}
-  }
-
-  // 3. Create call record
-  const callResult = await pool
-    .request()
-    .input('caller_number', sql.NVarChar, agentExtension)
-    .input('customer_number', sql.NVarChar, parsed.data.customerPhone)
-    .input('did_number', sql.NVarChar, did)
-    .input('direction', sql.NVarChar, 'outbound')
-    .input('call_type', sql.NVarChar, 'Click2Call')
-    .input('assigned_to', sql.UniqueIdentifier, req.user.userId)
-    .input('lead_id', sql.UniqueIdentifier, parsed.data.leadId ?? null)
-    .input('customer_id', sql.UniqueIdentifier, parsed.data.customerId ?? null)
-    .input('ticket_id', sql.UniqueIdentifier, parsed.data.ticketId ?? null)
-    .input('status', sql.NVarChar, 'initiated')
-    .input('notes', sql.NVarChar, parsed.data.notes ?? null)
-    .input('initiated_at', sql.DateTime2, new Date())
-    .query<{ id: string }>(`
-      INSERT INTO calls (caller_number, customer_number, did_number, direction, call_type, assigned_to, lead_id, customer_id, ticket_id, status, notes, initiated_at)
-      OUTPUT INSERTED.id
-      VALUES (@caller_number, @customer_number, @did_number, @direction, @call_type, @assigned_to, @lead_id, @customer_id, @ticket_id, @status, @notes, @initiated_at)
-    `);
-
-  const callId = callResult.recordset[0].id;
-
-  // Broadcast live initiating call
-  broadcastCallEvent(
-    {
-      id: callId,
-      direction: 'outbound',
-      call_type: 'Click2Call',
-      did_number: did,
-      caller_number: agentExtension,
-      customer_number: parsed.data.customerPhone,
-      agent_name: agentName,
-      status: 'initiated',
-      initiated_at: new Date().toISOString(),
-    },
-    req.user.userId
-  );
-
-  // 4. Initiate IVR Solutions call
-  const ivrResult = await ivrService.initiateClickToCall({
-    agentExtension,
-    did,
-    customerPhone: parsed.data.customerPhone,
-    customId: callId,
-  });
-
-  if (!ivrResult.success) {
-    await pool
-      .request()
-      .input('id', sql.UniqueIdentifier, callId)
-      .input('notes', sql.NVarChar, `Call failed: ${ivrResult.message}`)
-      .query("UPDATE calls SET status = 'failed', notes = @notes WHERE id = @id");
-
-    sendError(res, `Call initiation failed: ${ivrResult.message}`, 503);
+  if (last10.length < 10) {
+    sendError(res, 'Valid 10-digit destination phone number is required.', 400);
     return;
   }
 
-  if (ivrResult.callId) {
-    await pool
-      .request()
-      .input('id', sql.UniqueIdentifier, callId)
-      .input('ivr_call_id', sql.NVarChar, ivrResult.callId)
-      .query('UPDATE calls SET ivr_call_id = @ivr_call_id WHERE id = @id');
+  // Idempotency key deduplication
+  const rawIdemKey = String(req.headers['idempotency-key'] || parsed.data.idempotencyKey || '').trim();
+  const idemCacheKey = rawIdemKey ? `${req.user.userId}:${rawIdemKey}` : '';
+  if (idemCacheKey) {
+    const cached = idempotencyCallCache.get(idemCacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      res.status(cached.status).json(cached.body);
+      return;
+    }
   }
 
-  sendSuccess(
-    res,
-    { callId, ivrCallId: ivrResult.callId, did, agentExtension, message: ivrResult.message },
-    'Call initiated successfully via IVR Solutions bridge'
-  );
+  // 0. Enforce configurable destination allowlist (controlled testing / restricted calling)
+  let controlledMode = env.IVR_CONTROLLED_MODE || process.env.IVR_CONTROLLED_MODE === 'true';
+  let allowedNumbersRaw = process.env.IVR_ALLOWED_NUMBERS ?? env.IVR_ALLOWED_NUMBERS ?? '';
+  try {
+    const allowSett = await pool.request().query<{ key: string; value: string }>(`
+      SELECT [key], [value] FROM settings WHERE [key] IN ('ivr_controlled_mode', 'ivr_allowed_numbers')
+    `);
+    for (const row of allowSett.recordset) {
+      if (row.key === 'ivr_controlled_mode' && row.value === 'true') controlledMode = true;
+      if (row.key === 'ivr_allowed_numbers' && row.value?.trim()) {
+        allowedNumbersRaw = allowedNumbersRaw ? `${allowedNumbersRaw},${row.value}` : row.value;
+      }
+    }
+  } catch {}
+
+  const allowCheck = isDestinationAllowedByConfig(parsed.data.customerPhone, { controlledMode, allowedNumbersRaw });
+  if (!allowCheck.allowed) {
+    sendError(res, allowCheck.reason || 'Destination number not allowed', 403);
+    return;
+  }
+
+  // Check caller blocklist
+  try {
+    const blocked = await pool
+      .request()
+      .input('last10', sql.NVarChar, `%${last10}`)
+      .query<{ id: string; reason: string }>(`
+        SELECT TOP 1 id, reason FROM ivr_blocked_numbers WHERE is_active = 1 AND phone LIKE @last10
+      `);
+    if (blocked.recordset[0]) {
+      sendError(
+        res,
+        `This number is in the IVR Caller Blocklist (${blocked.recordset[0].reason || 'Blocked'}). Unblock it under Click-to-Call -> Blocked Numbers to dial.`,
+        403
+      );
+      return;
+    }
+  } catch {}
+
+  // 1. Validate mapped agent ownership & extension (never fall back to mobile phone or '101')
+  const agentResult = await pool
+    .request()
+    .input('user_id', sql.UniqueIdentifier, req.user.userId)
+    .query<{ agent_id: string | null; extension: string | null; did_number: string | null; is_active: boolean }>(`
+      SELECT agent_id, extension, did_number, is_active FROM ivr_agents WHERE user_id = @user_id
+    `);
+
+  const agent = agentResult.recordset[0];
+  if (agent && agent.is_active === false) {
+    sendError(res, 'Your IVR agent profile is inactive. Activate your agent status before placing calls.', 403);
+    return;
+  }
+
+  const userRes = await pool
+    .request()
+    .input('user_id', sql.UniqueIdentifier, req.user.userId)
+    .query<{ ivr_extension: string | null; ivr_agent_id: string | null; first_name: string; last_name: string }>(
+      'SELECT ivr_extension, ivr_agent_id, first_name, last_name FROM users WHERE id = @user_id AND deleted_at IS NULL'
+    );
+  const userRow = userRes.recordset[0];
+  const agentName = userRow ? `${userRow.first_name || ''} ${userRow.last_name || ''}`.trim() : '';
+  const mappedExtension = (agent?.extension || userRow?.ivr_extension || '').trim();
+  const requestedExtension = parsed.data.agentExtension?.trim() || '';
+  const isAdmin = ['Super Admin', 'Admin'].includes(req.user.roleName);
+
+  if (requestedExtension && !isAdmin && mappedExtension && requestedExtension !== mappedExtension) {
+    sendError(res, 'Forbidden: You can only initiate calls from your own assigned IVR extension.', 403);
+    return;
+  }
+
+  const agentExtension = requestedExtension || mappedExtension;
+  if (!agentExtension || !/^\d{3,12}$/.test(agentExtension)) {
+    sendError(res, 'Valid IVR extension is not assigned to your user account. Map an IVR agent extension before placing calls.', 400);
+    return;
+  }
+
+  // 2. Resolve and validate DID number (no silent hardcoded fallback)
+  let did = parsed.data.did?.trim() || '';
+  if (!did || did === 'DEFAULT_DID') {
+    did = agent?.did_number?.trim() || '';
+    if (!did) {
+      try {
+        const settRes = await pool.request().query<{ value: string }>(`
+          SELECT value FROM settings WHERE [key] = 'ivr_did_number'
+        `);
+        if (settRes.recordset[0]?.value) {
+          did = settRes.recordset[0].value.trim();
+        }
+      } catch {}
+    }
+    if (!did) {
+      try {
+        const didRes = await pool.request().query<{ did_number: string }>(`
+          SELECT TOP 1 did_number FROM ivr_dids WHERE is_active = 1 ORDER BY created_at ASC
+        `);
+        if (didRes.recordset[0]?.did_number) {
+          did = didRes.recordset[0].did_number.trim();
+        }
+      } catch {}
+    }
+    if (!did && process.env.IVR_DID_NUMBER?.trim()) {
+      did = process.env.IVR_DID_NUMBER.trim();
+    }
+  }
+  if (!did || did === '01140005000' || !/^\+?\d{8,15}$/.test(did)) {
+    sendError(res, 'Valid DID number is not configured for this agent or system.', 400);
+    return;
+  }
+
+  // 2b. Atomic in-flight & short-window duplicate-call protection
+  const lockKey = `${req.user.userId}:${last10}`;
+  if (inFlightCallLocks.has(lockKey)) {
+    sendError(res, 'A call to this destination number is already in progress. Duplicate call blocked.', 409);
+    return;
+  }
+  inFlightCallLocks.add(lockKey);
+
+  try {
+    const activeDupRes = await pool
+      .request()
+      .input('assigned_to', sql.UniqueIdentifier, req.user.userId)
+      .input('last10', sql.NVarChar, `%${last10}`)
+      .query<{ id: string }>(`
+        SELECT TOP 1 id FROM calls
+        WHERE assigned_to = @assigned_to
+          AND customer_number LIKE @last10
+          AND status IN ('initiated', 'ringing', 'in-progress')
+          AND initiated_at >= DATEADD(second, -30, GETUTCDATE())
+      `);
+    if (activeDupRes.recordset[0]) {
+      sendError(res, 'Duplicate call blocked: an active or recent call to this destination was already initiated within 30 seconds.', 409);
+      return;
+    }
+
+    // Optional dry-run / safe test mode (never triggers real provider HTTP request)
+    const allowDryRun =
+      process.env.NODE_ENV === 'test' ||
+      process.env.IVR_ALLOW_DRY_RUN === 'true';
+    const isDryRun = Boolean(parsed.data.dryRun) && allowDryRun;
+    if (parsed.data.dryRun && !allowDryRun) {
+      sendError(res, 'Dry-run mode is disabled in this environment.', 400);
+      return;
+    }
+
+    // 3. Create call record
+    const callResult = await pool
+      .request()
+      .input('caller_number', sql.NVarChar, agentExtension)
+      .input('customer_number', sql.NVarChar, parsed.data.customerPhone)
+      .input('did_number', sql.NVarChar, did)
+      .input('direction', sql.NVarChar, 'outbound')
+      .input('call_type', sql.NVarChar, isDryRun ? 'Click2Call-DryRun' : 'Click2Call')
+      .input('assigned_to', sql.UniqueIdentifier, req.user.userId)
+      .input('lead_id', sql.UniqueIdentifier, parsed.data.leadId ?? null)
+      .input('customer_id', sql.UniqueIdentifier, parsed.data.customerId ?? null)
+      .input('ticket_id', sql.UniqueIdentifier, parsed.data.ticketId ?? null)
+      .input('status', sql.NVarChar, 'initiated')
+      .input('notes', sql.NVarChar, parsed.data.notes ?? (isDryRun ? 'Dry-run verification call (no provider request sent)' : null))
+      .input('initiated_at', sql.DateTime2, new Date())
+      .query<{ id: string }>(`
+        INSERT INTO calls (caller_number, customer_number, did_number, direction, call_type, assigned_to, lead_id, customer_id, ticket_id, status, notes, initiated_at)
+        OUTPUT INSERTED.id
+        VALUES (@caller_number, @customer_number, @did_number, @direction, @call_type, @assigned_to, @lead_id, @customer_id, @ticket_id, @status, @notes, @initiated_at)
+      `);
+
+    const callId = callResult.recordset[0].id;
+
+    // Broadcast live initiating call
+    broadcastCallEvent(
+      {
+        id: callId,
+        direction: 'outbound',
+        call_type: isDryRun ? 'Click2Call-DryRun' : 'Click2Call',
+        did_number: did,
+        caller_number: agentExtension,
+        customer_number: parsed.data.customerPhone,
+        agent_name: agentName,
+        status: 'initiated',
+        initiated_at: new Date().toISOString(),
+      },
+      req.user.userId
+    );
+
+    // 4. Initiate IVR Solutions call (or return simulated success cleanly in dry-run test mode)
+    const ivrResult = isDryRun
+      ? {
+          success: true,
+          callId: `dryrun_${callId.slice(0, 8)}`,
+          message: 'Dry-run Click-to-Call validated cleanly (no real provider call placed)',
+        }
+      : await ivrService.initiateClickToCall({
+          agentExtension,
+          did,
+          customerPhone: parsed.data.customerPhone,
+          customId: callId,
+        });
+
+    if (!ivrResult.success) {
+      await pool
+        .request()
+        .input('id', sql.UniqueIdentifier, callId)
+        .input('notes', sql.NVarChar, `Call failed: ${ivrResult.message}`)
+        .query("UPDATE calls SET status = 'failed', notes = @notes WHERE id = @id");
+
+      sendError(res, `Call initiation failed: ${ivrResult.message}`, 503);
+      return;
+    }
+
+    if (ivrResult.callId) {
+      await pool
+        .request()
+        .input('id', sql.UniqueIdentifier, callId)
+        .input('ivr_call_id', sql.NVarChar, ivrResult.callId)
+        .query('UPDATE calls SET ivr_call_id = @ivr_call_id WHERE id = @id');
+    }
+
+    const successBody = {
+      success: true,
+      message: ivrResult.message || 'Call initiated successfully via IVR Solutions bridge',
+      data: { callId, ivrCallId: ivrResult.callId, did, agentExtension, dryRun: isDryRun, message: ivrResult.message },
+    };
+    if (idemCacheKey) {
+      idempotencyCallCache.set(idemCacheKey, { expiresAt: Date.now() + 60_000, callId, status: 200, body: successBody });
+    }
+    res.status(200).json(successBody);
+  } finally {
+    inFlightCallLocks.delete(lockKey);
+  }
 });
 
 // Add call disposition
 router.post('/:callId/disposition', requirePermission('calling', 'click-to-call', 'create'), async (req: Request, res: Response) => {
   if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
+  if (!isUuid(req.params.callId)) { sendError(res, 'Invalid call ID', 400); return; }
   const parsed = dispositionSchema.safeParse(req.body);
   if (!parsed.success) {
     sendError(res, 'Validation failed', 400, parsed.error.flatten().fieldErrors as Record<string, string[]>);
     return;
   }
 
+  const resolvedDisposition = (parsed.data.disposition || parsed.data.outcome)!;
+  const resolvedFollowUpAt = parsed.data.followUpDatetime || parsed.data.followUpDate;
   const pool = getPool();
 
   await pool
     .request()
     .input('call_id', sql.UniqueIdentifier, req.params.callId)
-    .input('disposition', sql.NVarChar, parsed.data.disposition)
+    .input('disposition', sql.NVarChar, resolvedDisposition)
     .input('notes', sql.NVarChar, parsed.data.notes ?? null)
     .input('follow_up_required', sql.Bit, parsed.data.followUpRequired ? 1 : 0)
-    .input('follow_up_datetime', sql.DateTime2, parsed.data.followUpDatetime ? new Date(parsed.data.followUpDatetime) : null)
+    .input('follow_up_datetime', sql.DateTime2, resolvedFollowUpAt ? new Date(resolvedFollowUpAt) : null)
     .input('follow_up_assigned_to', sql.UniqueIdentifier, parsed.data.followUpAssignedTo ?? null)
     .input('created_by', sql.UniqueIdentifier, req.user.userId)
     .query(`
@@ -227,7 +439,7 @@ router.post('/:callId/disposition', requirePermission('calling', 'click-to-call'
   await pool
     .request()
     .input('id', sql.UniqueIdentifier, req.params.callId)
-    .input('outcome', sql.NVarChar, parsed.data.disposition)
+    .input('outcome', sql.NVarChar, resolvedDisposition)
     .input('notes', sql.NVarChar, parsed.data.notes ?? null)
     .query("UPDATE calls SET outcome = @outcome, notes = ISNULL(@notes, notes), status = CASE WHEN status = 'initiated' THEN 'completed' ELSE status END WHERE id = @id");
 
@@ -240,14 +452,14 @@ router.post('/:callId/disposition', requirePermission('calling', 'click-to-call'
     if (callInfo.recordset[0]?.ivr_call_id) {
       await ivrService.updateCallNote({
         recordId: callInfo.recordset[0].ivr_call_id,
-        noteStatus: parsed.data.disposition,
-        notes: parsed.data.notes || parsed.data.disposition,
+        noteStatus: resolvedDisposition,
+        notes: parsed.data.notes || resolvedDisposition,
       });
     }
   } catch {}
 
   // Auto-create follow-up if required
-  if (parsed.data.followUpRequired && parsed.data.followUpDatetime) {
+  if (parsed.data.followUpRequired && resolvedFollowUpAt) {
     const callResult = await pool
       .request()
       .input('id', sql.UniqueIdentifier, req.params.callId)
@@ -263,8 +475,8 @@ router.post('/:callId/disposition', requirePermission('calling', 'click-to-call'
       .input('customer_id', sql.UniqueIdentifier, call?.customer_id ?? null)
       .input('call_id', sql.UniqueIdentifier, req.params.callId)
       .input('title', sql.NVarChar, `Follow-up call: ${call?.customer_number}`)
-      .input('description', sql.NVarChar, `Auto-created from call disposition: ${parsed.data.disposition}${parsed.data.notes ? ' — ' + parsed.data.notes : ''}`)
-      .input('scheduled_at', sql.DateTime2, new Date(parsed.data.followUpDatetime))
+      .input('description', sql.NVarChar, `Auto-created from call disposition: ${resolvedDisposition}${parsed.data.notes ? ' — ' + parsed.data.notes : ''}`)
+      .input('scheduled_at', sql.DateTime2, new Date(resolvedFollowUpAt))
       .input('assigned_to', sql.UniqueIdentifier, parsed.data.followUpAssignedTo ?? req.user.userId)
       .input('priority', sql.NVarChar, 'Medium')
       .input('created_by', sql.UniqueIdentifier, req.user.userId)
@@ -279,7 +491,7 @@ router.post('/:callId/disposition', requirePermission('calling', 'click-to-call'
         userId: assigneeId,
         type: 'followup_created',
         title: 'New Follow-up Scheduled',
-        body: `Follow-up call scheduled for ${new Date(parsed.data.followUpDatetime).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}`,
+        body: `Follow-up call scheduled for ${new Date(resolvedFollowUpAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}`,
         data: { entityType: 'followup', action: 'created' },
       });
     } catch {}
@@ -291,7 +503,9 @@ router.post('/:callId/disposition', requirePermission('calling', 'click-to-call'
 // Update call note/disposition inline from call logs
 router.patch('/:callId/note', requirePermission('calling', 'history', 'view'), async (req: Request, res: Response) => {
   if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
-  const { outcome, notes, callTag } = req.body;
+  if (!isUuid(req.params.callId)) { sendError(res, 'Invalid call ID', 400); return; }
+  const { outcome, notes, callTag, call_tag } = req.body;
+  const resolvedTag = callTag !== undefined ? callTag : call_tag;
   const pool = getPool();
 
   try {
@@ -299,7 +513,7 @@ router.patch('/:callId/note', requirePermission('calling', 'history', 'view'), a
     const reqDb = pool.request().input('id', sql.UniqueIdentifier, req.params.callId);
     if (outcome !== undefined) { sets.push('outcome = @outcome'); reqDb.input('outcome', sql.NVarChar, outcome); }
     if (notes !== undefined) { sets.push('notes = @notes'); reqDb.input('notes', sql.NVarChar, notes); }
-    if (callTag !== undefined) { sets.push('call_tag = @call_tag'); reqDb.input('call_tag', sql.NVarChar, callTag); }
+    if (resolvedTag !== undefined) { sets.push('call_tag = @call_tag'); reqDb.input('call_tag', sql.NVarChar, resolvedTag); }
 
     if (sets.length > 0) {
       await reqDb.query(`UPDATE calls SET ${sets.join(', ')} WHERE id = @id`);
@@ -325,6 +539,7 @@ router.patch('/:callId/note', requirePermission('calling', 'history', 'view'), a
 
 // Generate / store structured call analysis
 router.post('/:callId/analyze', requirePermission('calling', 'history', 'view'), async (req: Request, res: Response) => {
+  if (!isUuid(req.params.callId)) { sendError(res, 'Invalid call ID', 400); return; }
   const pool = getPool();
   try {
     const callRes = await pool
@@ -431,6 +646,9 @@ router.get('/live', requirePermission('calling', 'history', 'view'), async (req:
       recentCalls: recentCallsRes.recordset,
       agents: agentsRes.recordset.map((a: any) => ({
         ...a,
+        full_name: a.name,
+        agent_extension: a.extension,
+        ivr_online_status: a.active_call_status ? 'on call' : a.is_online ? 'online' : 'offline',
         presence: a.active_call_status ? 'ON_CALL' : a.is_online ? 'IDLE' : 'OFFLINE',
       })),
     });
@@ -505,7 +723,11 @@ router.get('/callers', requirePermission('calling', 'history', 'view'), async (r
           ) OR g.was_answered = 1 THEN 'Attended'
           ELSE 'Not called back'
         END as callback_status,
-        CASE WHEN EXISTS (SELECT 1 FROM ivr_blocked_numbers b WHERE b.is_active = 1 AND b.phone = g.phone) THEN 1 ELSE 0 END as is_blocked
+        CASE WHEN EXISTS (
+          SELECT 1 FROM ivr_blocked_numbers b
+          WHERE b.is_active = 1
+            AND RIGHT(REPLACE(REPLACE(b.phone, '+', ''), ' ', ''), 10) = RIGHT(REPLACE(REPLACE(g.phone, '+', ''), ' ', ''), 10)
+        ) THEN 1 ELSE 0 END as is_blocked
       FROM Grouped g
       ORDER BY g.last_call_at DESC
       OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY
@@ -575,9 +797,9 @@ router.get('/callers/:phone/timeline', requirePermission('calling', 'history', '
     let contact: any = null;
     if (last10.length >= 7) {
       const m = await pool.request().input('last10', sql.NVarChar, `%${last10}`).query(`
-        SELECT TOP 1 'Customer' as type, id, first_name, last_name, email, phone, company FROM customers WHERE deleted_at IS NULL AND phone LIKE @last10
+        SELECT TOP 1 'Customer' as type, id, first_name, last_name, LTRIM(RTRIM(CONCAT(first_name, ' ', ISNULL(last_name, '')))) as name, email, phone, company FROM customers WHERE deleted_at IS NULL AND phone LIKE @last10
         UNION ALL
-        SELECT TOP 1 'Lead' as type, id, first_name, last_name, email, phone, company FROM leads WHERE deleted_at IS NULL AND phone LIKE @last10
+        SELECT TOP 1 'Lead' as type, id, first_name, last_name, LTRIM(RTRIM(CONCAT(first_name, ' ', ISNULL(last_name, '')))) as name, email, phone, company FROM leads WHERE deleted_at IS NULL AND phone LIKE @last10
       `);
       contact = m.recordset[0] || null;
     }
@@ -594,8 +816,8 @@ router.get('/callers/:phone/timeline', requirePermission('calling', 'history', '
   }
 });
 
-// Get call history
-router.get('/history', requirePermission('calling', 'history', 'view'), async (req: Request, res: Response) => {
+// Shared call history handler for GET /calls and GET /calls/history
+const handleGetCallHistory = async (req: Request, res: Response) => {
   if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
   const { page, limit } = getPaginationParams(req.query);
   const offset = (page - 1) * limit;
@@ -618,6 +840,7 @@ router.get('/history', requirePermission('calling', 'history', 'view'), async (r
       c.customer_number LIKE @search OR
       c.caller_number LIKE @search OR
       c.did_number LIKE @search OR
+      c.call_flow_name LIKE @search OR
       l.first_name LIKE @search OR
       l.last_name LIKE @search OR
       l.email LIKE @search OR
@@ -632,8 +855,13 @@ router.get('/history', requirePermission('calling', 'history', 'view'), async (r
     request.input('direction', sql.NVarChar, req.query.direction as string);
   }
   if (req.query.callType) {
-    where.push('c.call_type = @call_type');
-    request.input('call_type', sql.NVarChar, req.query.callType as string);
+    const ct = String(req.query.callType);
+    if (ct === 'CTC' || ct === 'Click2Call') {
+      where.push("c.call_type IN ('Click2Call', 'CTC', 'click_to_call')");
+    } else {
+      where.push('c.call_type = @call_type');
+      request.input('call_type', sql.NVarChar, ct);
+    }
   }
   if (req.query.did) {
     where.push('c.did_number = @did_number');
@@ -644,8 +872,15 @@ router.get('/history', requirePermission('calling', 'history', 'view'), async (r
     request.input('status', sql.NVarChar, req.query.status as string);
   }
   if (req.query.noteStatus) {
-    where.push('c.outcome = @outcome');
-    request.input('outcome', sql.NVarChar, req.query.noteStatus as string);
+    const ns = String(req.query.noteStatus);
+    if (ns === 'with_notes') {
+      where.push("((c.notes IS NOT NULL AND LTRIM(RTRIM(c.notes)) <> '') OR (c.outcome IS NOT NULL AND LTRIM(RTRIM(c.outcome)) <> ''))");
+    } else if (ns === 'missing_notes') {
+      where.push("((c.notes IS NULL OR LTRIM(RTRIM(c.notes)) = '') AND (c.outcome IS NULL OR LTRIM(RTRIM(c.outcome)) = ''))");
+    } else {
+      where.push('c.outcome = @outcome');
+      request.input('outcome', sql.NVarChar, ns);
+    }
   }
   if (req.query.callTag) {
     where.push('c.call_tag = @call_tag');
@@ -669,10 +904,14 @@ router.get('/history', requirePermission('calling', 'history', 'view'), async (r
   if (!isAdmin) countRequest.input('user_id', sql.UniqueIdentifier, req.user.userId);
   if (req.query.search) countRequest.input('search', sql.NVarChar, `%${req.query.search}%`);
   if (req.query.direction) countRequest.input('direction', sql.NVarChar, req.query.direction as string);
-  if (req.query.callType) countRequest.input('call_type', sql.NVarChar, req.query.callType as string);
+  if (req.query.callType && !['CTC', 'Click2Call'].includes(String(req.query.callType))) {
+    countRequest.input('call_type', sql.NVarChar, req.query.callType as string);
+  }
   if (req.query.did) countRequest.input('did_number', sql.NVarChar, req.query.did as string);
   if (req.query.status) countRequest.input('status', sql.NVarChar, req.query.status as string);
-  if (req.query.noteStatus) countRequest.input('outcome', sql.NVarChar, req.query.noteStatus as string);
+  if (req.query.noteStatus && !['with_notes', 'missing_notes'].includes(String(req.query.noteStatus))) {
+    countRequest.input('outcome', sql.NVarChar, req.query.noteStatus as string);
+  }
   if (req.query.callTag) countRequest.input('call_tag', sql.NVarChar, req.query.callTag as string);
   if (req.query.dateFrom) countRequest.input('date_from', sql.DateTime2, parseDateFrom(req.query.dateFrom));
   if (req.query.dateTo) countRequest.input('date_to', sql.DateTime2, parseDateTo(req.query.dateTo));
@@ -762,7 +1001,10 @@ router.get('/history', requirePermission('calling', 'history', 'view'), async (r
     total: countResult.recordset[0]?.total ?? 0,
     totalPages: Math.ceil((countResult.recordset[0]?.total ?? 0) / limit),
   });
-});
+};
+
+router.get('/', requirePermission('calling', 'history', 'view'), handleGetCallHistory);
+router.get('/history', requirePermission('calling', 'history', 'view'), handleGetCallHistory);
 
 // Synchronize Call Detail Records (CDR), Click2Call Logs, Dialer Logs & Recordings from https://api.ivrsolutions.in
 router.post('/sync-logs', requirePermission('calling', 'history', 'view'), async (req: Request, res: Response) => {
@@ -888,157 +1130,303 @@ router.post('/register-webhook', requirePermission('calling', 'ivr-settings', 'e
   }
 });
 
+function safeTimingCompare(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+export function verifyWebhookSignatureOrSecret(
+  params: {
+    rawBody?: string;
+    body?: any;
+    headers: Record<string, string | string[] | undefined>;
+  },
+  secrets: string[]
+): { ok: boolean; status: number; reason?: string; method?: 'hmac' | 'shared_secret' } {
+  const validSecrets = secrets.map((s) => s.trim()).filter((s) => s.length >= 6);
+  if (validSecrets.length === 0) {
+    return { ok: false, status: 401, reason: 'Webhook secret is not configured. Configure IVR_WEBHOOK_SECRET or an active webhook secret.' };
+  }
+
+  const getHeader = (name: string): string => {
+    const v = params.headers[name] ?? params.headers[name.toLowerCase()];
+    return Array.isArray(v) ? String(v[0] || '').trim() : String(v || '').trim();
+  };
+
+  const sigHeaderRaw =
+    getHeader('x-ivr-signature') ||
+    getHeader('x-ivrs-signature') ||
+    getHeader('x-webhook-signature') ||
+    getHeader('x-signature') ||
+    getHeader('signature');
+
+  const secretHeader =
+    getHeader('x-webhook-secret') ||
+    getHeader('x-ivr-secret') ||
+    getHeader('authorization').replace(/^Bearer\s+/i, '').trim();
+
+  if (!sigHeaderRaw && !secretHeader) {
+    return { ok: false, status: 401, reason: 'Missing webhook authentication header (signature or secret required).' };
+  }
+
+  if (sigHeaderRaw) {
+    const normalizedSig = sigHeaderRaw.replace(/^sha256=/i, '').toLowerCase();
+    const rawCandidate = params.rawBody && params.rawBody.length > 0 ? params.rawBody : JSON.stringify(params.body ?? {});
+    const jsonCandidate = JSON.stringify(params.body ?? {});
+
+    for (const secret of validSecrets) {
+      const hmacRaw = crypto.createHmac('sha256', secret).update(rawCandidate).digest('hex').toLowerCase();
+      const hmacJson = crypto.createHmac('sha256', secret).update(jsonCandidate).digest('hex').toLowerCase();
+      if (safeTimingCompare(normalizedSig, hmacRaw) || safeTimingCompare(normalizedSig, hmacJson)) {
+        return { ok: true, status: 200, method: 'hmac' };
+      }
+    }
+    return { ok: false, status: 403, reason: 'Invalid webhook HMAC signature.' };
+  }
+
+  for (const secret of validSecrets) {
+    if (safeTimingCompare(secretHeader, secret)) {
+      return { ok: true, status: 200, method: 'shared_secret' };
+    }
+  }
+  return { ok: false, status: 403, reason: 'Invalid webhook secret credential.' };
+}
+
+const webhookPayloadSchema = z
+  .object({
+    call_id: z.union([z.string(), z.number()]).optional(),
+    recordid: z.union([z.string(), z.number()]).optional(),
+    logid: z.union([z.string(), z.number()]).optional(),
+    unique_id: z.union([z.string(), z.number()]).optional(),
+    CallId: z.union([z.string(), z.number()]).optional(),
+    custom_id: z.string().optional(),
+    event_id: z.union([z.string(), z.number()]).optional(),
+    timestamp: z.union([z.string(), z.number()]).optional(),
+    call_status: z.string().optional(),
+    status: z.string().optional(),
+    event: z.string().optional(),
+    disposition: z.string().optional(),
+    direction: z.string().optional(),
+    call_type: z.string().optional(),
+    did: z.string().optional(),
+    did_no: z.string().optional(),
+    did_number: z.string().optional(),
+    client_no: z.string().optional(),
+    customer_no: z.string().optional(),
+    phone: z.string().optional(),
+    caller_no: z.string().optional(),
+    from: z.string().optional(),
+    caller: z.string().optional(),
+    to: z.string().optional(),
+    ext_no: z.union([z.string(), z.number()]).optional(),
+    agent_ext: z.union([z.string(), z.number()]).optional(),
+    duration: z.union([z.number().int().min(0), z.string().regex(/^\d+$/)]).optional(),
+    call_duration: z.union([z.number().int().min(0), z.string().regex(/^\d+$/)]).optional(),
+    ivr_duration: z.union([z.number().int().min(0), z.string().regex(/^\d+$/)]).optional(),
+    ring_duration: z.union([z.number().int().min(0), z.string().regex(/^\d+$/)]).optional(),
+    recording_url: z.string().optional(),
+    recording: z.string().optional(),
+    record_file: z.string().optional(),
+    dtmf_input: z.string().optional(),
+    dtmf: z.string().optional(),
+    disconnected_by: z.string().optional(),
+    call_flow: z.string().optional(),
+    last_flow: z.string().optional(),
+  })
+  .passthrough()
+  .refine(
+    (p) => Boolean(p.call_id || p.recordid || p.logid || p.unique_id || p.CallId || p.custom_id),
+    { message: 'Malformed webhook payload: missing call identifier (call_id or custom_id)' }
+  )
+  .refine(
+    (p) =>
+      Boolean(
+        p.call_status ||
+          p.status ||
+          p.event ||
+          p.disposition ||
+          p.recording_url ||
+          p.recording ||
+          p.record_file ||
+          p.duration !== undefined ||
+          p.call_duration !== undefined ||
+          p.dtmf_input ||
+          p.dtmf
+      ),
+    { message: 'Malformed webhook payload: missing event status or telemetry fields' }
+  );
+
 // IVR Solutions Real-Time Webhook (Handles Inbound calls, Hangup events, DTMF, Recordings, and CDR updates)
 export const handleWebhook = async (req: Request, res: Response) => {
   const pool = getPool();
-  const payload = { ...req.query, ...req.body };
+  const payload = { ...(req.query || {}), ...(req.body && typeof req.body === 'object' ? req.body : {}) };
 
-  // Record incoming webhook payload in ivr_api_logs
+  // 1. Resolve configured secrets & verify webhook HMAC signature / shared secret
+  const secrets: string[] = [];
+  const envSecret = (process.env.IVR_WEBHOOK_SECRET || env.IVR_WEBHOOK_SECRET || '').trim();
+  if (envSecret) secrets.push(envSecret);
   try {
-    await pool
-      .request()
-      .input('log_type', sql.NVarChar, 'webhook')
-      .input('endpoint', sql.NVarChar, '/api/v1/calls/webhook')
-      .input('method', sql.NVarChar, req.method)
-      .input('request_payload', sql.NVarChar, JSON.stringify(payload).slice(0, 4000))
-      .input('response_payload', sql.NVarChar, '{"received":true}')
-      .input('status_code', sql.Int, 200)
-      .query(`
-        INSERT INTO ivr_api_logs (log_type, endpoint, method, request_payload, response_payload, status_code)
-        VALUES (@log_type, @endpoint, @method, @request_payload, @response_payload, @status_code)
-      `);
+    const [whRes, cfgRes, settRes] = await Promise.all([
+      pool.request().query<{ secret_key: string | null }>('SELECT secret_key FROM ivr_webhooks WHERE is_active = 1 AND secret_key IS NOT NULL'),
+      pool.request().query<{ webhook_secret: string | null }>('SELECT webhook_secret FROM ivr_configurations WHERE is_active = 1 AND webhook_secret IS NOT NULL'),
+      pool.request().query<{ value: string | null }>("SELECT value FROM settings WHERE [key] = 'ivr_webhook_secret' AND value IS NOT NULL"),
+    ]);
+    for (const r of whRes.recordset) if (r.secret_key?.trim()) secrets.push(r.secret_key.trim());
+    for (const r of cfgRes.recordset) if (r.webhook_secret?.trim()) secrets.push(r.webhook_secret.trim());
+    for (const r of settRes.recordset) if (r.value?.trim()) secrets.push(r.value.trim());
   } catch {}
 
-  try {
-    const callerNumber = (payload.caller_no || payload.client_no || payload.from || payload.phone || payload.caller || '').toString().trim();
-    const did = (payload.did || payload.did_no || payload.to || payload.did_number || '').toString().trim();
-    const ivrCallId = payload.call_id || payload.recordid || payload.logid || payload.unique_id || payload.CallId || null;
-    const duration = typeof payload.duration === 'number'
-      ? payload.duration
-      : parseInt(payload.duration || payload.call_duration || '0', 10) || 0;
-    const ivrDuration = parseInt(payload.ivr_duration || '0', 10) || 0;
-    const ringDuration = parseInt(payload.ring_duration || '0', 10) || 0;
-    const recordingUrl = payload.recording_url || payload.recording || payload.record_file || null;
-    const status = (payload.call_status || payload.status || payload.event || payload.disposition || 'answered').toString().toLowerCase();
-    const direction = (payload.direction || (String(payload.call_type || '').toLowerCase().includes('out') ? 'outbound' : 'inbound')).toString().toLowerCase();
-    const callType = (payload.call_type || (direction === 'inbound' ? 'Incoming' : 'Outgoing')).toString();
-    const dtmfInput = payload.dtmf_input || payload.dtmf || null;
-    const disconnectedBy = payload.disconnected_by || null;
-    const callFlowName = payload.call_flow || payload.last_flow || null;
-    const extNo = (payload.ext_no || payload.agent_ext || '').toString().trim();
+  const authCheck = verifyWebhookSignatureOrSecret(
+    { rawBody: (req as any).rawBody, body: req.body, headers: req.headers },
+    secrets
+  );
+  if (!authCheck.ok) {
+    logger.warn('Rejected unauthenticated IVR webhook request', { status: authCheck.status, reason: authCheck.reason });
+    res.status(authCheck.status).json({ received: false, error: authCheck.reason });
+    return;
+  }
 
-    // Match assigned agent by extension if present
+  // 2. Replay protection: validate timestamp window (max 5 min old / 60s skew)
+  const rawTs = req.headers['x-webhook-timestamp'] || payload.timestamp;
+  if (rawTs !== undefined && rawTs !== null && String(rawTs).trim() !== '') {
+    const strTs = String(rawTs).trim();
+    const parsedMs = /^\d+$/.test(strTs)
+      ? (strTs.length <= 10 ? Number(strTs) * 1000 : Number(strTs))
+      : Date.parse(strTs);
+    if (!Number.isFinite(parsedMs)) {
+      res.status(400).json({ received: false, error: 'Invalid webhook timestamp format' });
+      return;
+    }
+    const nowMs = Date.now();
+    if (nowMs - parsedMs > WEBHOOK_REPLAY_WINDOW_MS || parsedMs - nowMs > 60_000) {
+      res.status(401).json({ received: false, error: 'Webhook replay timestamp outside allowed 5-minute window' });
+      return;
+    }
+  }
+
+  // 3. Validate webhook payload schema strictly
+  const parsedPayload = webhookPayloadSchema.safeParse(payload);
+  if (!parsedPayload.success) {
+    res.status(400).json({
+      received: false,
+      error: parsedPayload.error.issues[0]?.message || 'Malformed webhook payload',
+    });
+    return;
+  }
+
+  const p = parsedPayload.data;
+  const did = (p.did || p.did_no || p.did_number || '').toString().trim();
+  const rawClient = (p.client_no || p.customer_no || p.phone || p.caller_no || p.from || p.caller || '').toString().trim();
+  const extNo = (p.ext_no ?? p.agent_ext ?? '').toString().trim();
+  const directionRaw = (p.direction || (String(p.call_type || '').toLowerCase().includes('out') ? 'outbound' : 'inbound')).toString().toLowerCase();
+  const direction = directionRaw.includes('out') ? 'outbound' : 'inbound';
+  const callerNumber = direction === 'outbound' ? (extNo || did || p.caller_no || '').toString().trim() : rawClient;
+  const customerNumber = direction === 'outbound' ? rawClient : (did || p.to || '').toString().trim();
+  const contactLookupPhone = direction === 'outbound' ? customerNumber : callerNumber;
+  const ivrCallId = p.call_id ?? p.recordid ?? p.logid ?? p.unique_id ?? p.CallId ?? null;
+  const customId = p.custom_id ? String(p.custom_id).trim() : null;
+  const duration = typeof p.duration === 'number'
+    ? p.duration
+    : parseInt(String(p.duration ?? p.call_duration ?? '0'), 10) || 0;
+  const ivrDuration = parseInt(String(p.ivr_duration ?? '0'), 10) || 0;
+  const ringDuration = parseInt(String(p.ring_duration ?? '0'), 10) || 0;
+  const recordingUrl = p.recording_url || p.recording || p.record_file || null;
+  const status = (p.call_status || p.status || p.event || p.disposition || 'answered').toString().toLowerCase();
+  const callType = (p.call_type || (direction === 'inbound' ? 'Incoming' : 'Outgoing')).toString();
+  const dtmfInput = p.dtmf_input || p.dtmf || null;
+  const disconnectedBy = p.disconnected_by || null;
+  const callFlowName = p.call_flow || p.last_flow || null;
+
+  // 4. Idempotent duplicate event protection (same event_id or exact call event fingerprint)
+  const nowTs = Date.now();
+  for (const [k, exp] of processedWebhookEvents.entries()) {
+    if (exp <= nowTs) processedWebhookEvents.delete(k);
+  }
+  const dedupSource = p.event_id
+    ? `event:${String(p.event_id)}`
+    : JSON.stringify({
+        ivrCallId: ivrCallId ? String(ivrCallId) : null,
+        customId,
+        status,
+        duration,
+        recordingUrl,
+        dtmfInput,
+        extNo,
+      });
+  const dedupHash = crypto.createHash('sha256').update(dedupSource).digest('hex');
+  if (processedWebhookEvents.has(dedupHash)) {
+    res.status(200).json({ received: true, duplicate: true });
+    return;
+  }
+
+  try {
+    // Match assigned agent strictly by exact extension first (unique 3-digit suffix fallback only)
     let matchedAgentId: string | null = null;
     let matchedAgentName: string | null = null;
     if (extNo) {
-      const agentRes = await pool
+      const exactAgent = await pool
         .request()
         .input('ext', sql.NVarChar, extNo)
         .query<{ id: string; name: string }>(`
-          SELECT TOP 1 id, CONCAT(first_name, ' ', last_name) as name
-          FROM users WHERE (ivr_extension = @ext OR RIGHT(ivr_extension, 3) = RIGHT(@ext, 3)) AND deleted_at IS NULL
+          SELECT TOP 2 id, CONCAT(first_name, ' ', last_name) as name
+          FROM users WHERE ivr_extension = @ext AND deleted_at IS NULL
         `);
-      if (agentRes.recordset[0]) {
-        matchedAgentId = agentRes.recordset[0].id;
-        matchedAgentName = agentRes.recordset[0].name;
+      if (exactAgent.recordset.length === 1) {
+        matchedAgentId = exactAgent.recordset[0].id;
+        matchedAgentName = exactAgent.recordset[0].name;
+      } else if (exactAgent.recordset.length === 0 && extNo.length >= 3) {
+        const suffixAgent = await pool
+          .request()
+          .input('ext', sql.NVarChar, extNo)
+          .query<{ id: string; name: string }>(`
+            SELECT TOP 2 id, CONCAT(first_name, ' ', last_name) as name
+            FROM users WHERE RIGHT(ivr_extension, 3) = RIGHT(@ext, 3) AND deleted_at IS NULL
+          `);
+        if (suffixAgent.recordset.length === 1) {
+          matchedAgentId = suffixAgent.recordset[0].id;
+          matchedAgentName = suffixAgent.recordset[0].name;
+        }
       }
     }
 
-    // 1. Update existing call if ivrCallId matches
-    if (ivrCallId) {
-      const existing = await pool
-        .request()
-        .input('ivr_call_id', sql.NVarChar, String(ivrCallId))
-        .query<{ id: string; assigned_to: string }>('SELECT id, assigned_to FROM calls WHERE ivr_call_id = @ivr_call_id');
-
-      if (existing.recordset.length > 0) {
-        const callRecordId = existing.recordset[0].id;
-        await pool
-          .request()
-          .input('id', sql.UniqueIdentifier, callRecordId)
-          .input('status', sql.NVarChar, status)
-          .input('duration', sql.Int, duration)
-          .input('ivr_duration', sql.Int, ivrDuration)
-          .input('ring_duration', sql.Int, ringDuration)
-          .input('recording_url', sql.NVarChar, recordingUrl)
-          .input('dtmf_input', sql.NVarChar, dtmfInput)
-          .input('disconnected_by', sql.NVarChar, disconnectedBy)
-          .input('call_flow_name', sql.NVarChar, callFlowName)
-          .input('ended_at', sql.DateTime2, ['completed', 'answered', 'missed', 'failed', 'hangup'].includes(status) ? new Date() : null)
-          .query(`
-            UPDATE calls
-            SET status = @status,
-                duration = CASE WHEN @duration > 0 THEN @duration ELSE duration END,
-                ivr_duration = CASE WHEN @ivr_duration > 0 THEN @ivr_duration ELSE ivr_duration END,
-                ring_duration = CASE WHEN @ring_duration > 0 THEN @ring_duration ELSE ring_duration END,
-                recording_url = ISNULL(@recording_url, recording_url),
-                dtmf_input = ISNULL(@dtmf_input, dtmf_input),
-                disconnected_by = ISNULL(@disconnected_by, disconnected_by),
-                call_flow_name = ISNULL(@call_flow_name, call_flow_name),
-                ended_at = ISNULL(@ended_at, ended_at)
-            WHERE id = @id
-          `);
-
-        broadcastCallEvent(
-          {
-            id: callRecordId,
-            ivr_call_id: ivrCallId,
-            direction,
-            call_type: callType,
-            did_number: did,
-            caller_number: callerNumber,
-            agent_name: matchedAgentName,
-            status,
-            duration,
-            recording_url: recordingUrl,
-            dtmf_input: dtmfInput,
-            initiated_at: new Date().toISOString(),
-          },
-          matchedAgentId || existing.recordset[0].assigned_to
-        );
-
-        res.status(200).json({ received: true, updated: true });
+    // 5. Correlate existing call: custom_id UUID -> calls.id, OR ivr_call_id -> calls.ivr_call_id
+    let existingRow: { id: string; assigned_to: string; status: string } | undefined;
+    if (customId) {
+      if (!isUuid(customId)) {
+        res.status(404).json({ received: false, error: 'Unknown call ID (invalid custom_id)' });
         return;
       }
+      const byCustomId = await pool
+        .request()
+        .input('id', sql.UniqueIdentifier, customId)
+        .query<{ id: string; assigned_to: string; status: string }>('SELECT id, assigned_to, status FROM calls WHERE id = @id');
+      existingRow = byCustomId.recordset[0];
+      if (!existingRow) {
+        res.status(404).json({ received: false, error: 'Unknown call ID' });
+        return;
+      }
+    } else if (ivrCallId) {
+      const byProviderId = await pool
+        .request()
+        .input('ivr_call_id', sql.NVarChar, String(ivrCallId))
+        .query<{ id: string; assigned_to: string; status: string }>('SELECT id, assigned_to, status FROM calls WHERE ivr_call_id = @ivr_call_id');
+      existingRow = byProviderId.recordset[0];
     }
 
-    // 2. Otherwise insert new call record
-    if (callerNumber || did) {
-      const searchDigits = getLast10(callerNumber);
-      let match: { type: string; id: string; name: string } | undefined;
-      if (searchDigits.length >= 7) {
-        const matchResult = await pool
-          .request()
-          .input('phone', sql.NVarChar, searchDigits)
-          .query<{ type: string; id: string; name: string }>(`
-            SELECT TOP 1 'customer' as type, id, first_name + ISNULL(' ' + last_name, '') as name
-            FROM customers WHERE phone LIKE '%' + @phone AND deleted_at IS NULL
-            UNION ALL
-            SELECT TOP 1 'lead' as type, id, first_name + ISNULL(' ' + last_name, '') as name
-            FROM leads WHERE phone LIKE '%' + @phone AND deleted_at IS NULL
-          `);
-        match = matchResult.recordset[0];
-      }
+    if (existingRow) {
+      const callRecordId = existingRow.id;
+      const currStatus = (existingRow.status || '').toLowerCase();
+      const isTerminalCurrent = ['completed', 'answered', 'missed', 'failed', 'hangup'].includes(currStatus);
+      const isNonTerminalIncoming = ['initiated', 'ringing', 'in-progress', 'active'].includes(status);
+      const effectiveStatus = isTerminalCurrent && isNonTerminalIncoming ? currStatus : status;
 
-      // Check blocklist
-      let isBlocked = false;
-      if (searchDigits.length >= 7) {
-        const bRes = await pool
-          .request()
-          .input('phone', sql.NVarChar, searchDigits)
-          .query<{ id: string }>("SELECT TOP 1 id FROM ivr_blocked_numbers WHERE is_active = 1 AND phone LIKE '%' + @phone");
-        isBlocked = Boolean(bRes.recordset[0]);
-      }
-
-      const inserted = await pool
+      await pool
         .request()
+        .input('id', sql.UniqueIdentifier, callRecordId)
         .input('ivr_call_id', sql.NVarChar, ivrCallId ? String(ivrCallId) : null)
-        .input('caller_number', sql.NVarChar, callerNumber || null)
-        .input('customer_number', sql.NVarChar, did || null)
-        .input('did_number', sql.NVarChar, did || null)
-        .input('direction', sql.NVarChar, direction)
-        .input('call_type', sql.NVarChar, callType)
-        .input('status', sql.NVarChar, status)
+        .input('status', sql.NVarChar, effectiveStatus)
         .input('duration', sql.Int, duration)
         .input('ivr_duration', sql.Int, ivrDuration)
         .input('ring_duration', sql.Int, ringDuration)
@@ -1046,40 +1434,164 @@ export const handleWebhook = async (req: Request, res: Response) => {
         .input('dtmf_input', sql.NVarChar, dtmfInput)
         .input('disconnected_by', sql.NVarChar, disconnectedBy)
         .input('call_flow_name', sql.NVarChar, callFlowName)
-        .input('call_tag', sql.NVarChar, isBlocked ? 'Blocked' : null)
-        .input('lead_id', sql.UniqueIdentifier, match?.type === 'lead' ? match.id : null)
-        .input('customer_id', sql.UniqueIdentifier, match?.type === 'customer' ? match.id : null)
-        .input('assigned_to', sql.UniqueIdentifier, matchedAgentId)
-        .input('initiated_at', sql.DateTime2, new Date())
-        .query<{ id: string }>(`
-          INSERT INTO calls (ivr_call_id, caller_number, customer_number, did_number, direction, call_type, status, duration, ivr_duration, ring_duration, recording_url, dtmf_input, disconnected_by, call_flow_name, call_tag, lead_id, customer_id, assigned_to, initiated_at)
-          OUTPUT INSERTED.id
-          VALUES (@ivr_call_id, @caller_number, @customer_number, @did_number, @direction, @call_type, @status, @duration, @ivr_duration, @ring_duration, @recording_url, @dtmf_input, @disconnected_by, @call_flow_name, @call_tag, @lead_id, @customer_id, @assigned_to, @initiated_at)
+        .input('ended_at', sql.DateTime2, ['completed', 'answered', 'missed', 'failed', 'hangup'].includes(effectiveStatus) ? new Date() : null)
+        .query(`
+          UPDATE calls
+          SET ivr_call_id = CASE
+                WHEN @ivr_call_id IS NOT NULL AND (
+                  ivr_call_id IS NULL OR ivr_call_id = '' OR ivr_call_id LIKE 'dryrun[_]%' OR ivr_call_id LIKE 'c2c[_]%' OR ivr_call_id LIKE 'cc[_]%'
+                ) THEN @ivr_call_id
+                ELSE COALESCE(NULLIF(ivr_call_id, ''), @ivr_call_id)
+              END,
+              status = @status,
+              duration = CASE WHEN @duration > 0 THEN @duration ELSE duration END,
+              ivr_duration = CASE WHEN @ivr_duration > 0 THEN @ivr_duration ELSE ivr_duration END,
+              ring_duration = CASE WHEN @ring_duration > 0 THEN @ring_duration ELSE ring_duration END,
+              recording_url = ISNULL(@recording_url, recording_url),
+              dtmf_input = ISNULL(@dtmf_input, dtmf_input),
+              disconnected_by = ISNULL(@disconnected_by, disconnected_by),
+              call_flow_name = ISNULL(@call_flow_name, call_flow_name),
+              ended_at = ISNULL(@ended_at, ended_at)
+          WHERE id = @id
         `);
 
-      broadcastCallEvent(
-        {
-          id: inserted.recordset[0]?.id,
-          ivr_call_id: ivrCallId,
-          direction,
-          call_type: callType,
-          did_number: did,
-          caller_number: callerNumber,
-          contact_name: match?.name || callerNumber,
-          agent_name: matchedAgentName,
-          status,
-          duration,
-          recording_url: recordingUrl,
-          initiated_at: new Date().toISOString(),
-        },
-        matchedAgentId
-      );
+      processedWebhookEvents.set(dedupHash, nowTs + WEBHOOK_DEDUP_TTL_MS);
+
+      try {
+        await pool
+          .request()
+          .input('log_type', sql.NVarChar, 'Webhook')
+          .input('endpoint', sql.NVarChar, '/api/v1/calls/webhook')
+          .input('method', sql.NVarChar, req.method)
+          .input('request_payload', sql.NVarChar, JSON.stringify(p).slice(0, 4000))
+          .input('response_payload', sql.NVarChar, JSON.stringify({ received: true, updated: true, callId: callRecordId }))
+          .input('status_code', sql.Int, 200)
+          .query(`
+            INSERT INTO ivr_api_logs (log_type, endpoint, method, request_payload, response_payload, status_code)
+            VALUES (@log_type, @endpoint, @method, @request_payload, @response_payload, @status_code)
+          `);
+      } catch {}
+
+      const eventPayload = {
+        id: callRecordId,
+        ivr_call_id: ivrCallId,
+        direction,
+        call_type: callType,
+        did_number: did,
+        caller_number: callerNumber,
+        customer_number: customerNumber,
+        agent_name: matchedAgentName,
+        status: effectiveStatus,
+        duration,
+        recording_url: recordingUrl,
+        dtmf_input: dtmfInput,
+        initiated_at: new Date().toISOString(),
+      };
+      broadcastCallEvent(eventPayload, matchedAgentId || existingRow.assigned_to);
+      void ivrService.dispatchOutgoingWebhooks(`call.${effectiveStatus}`, eventPayload);
+
+      res.status(200).json({ received: true, updated: true, outOfOrderIgnored: isTerminalCurrent && isNonTerminalIncoming });
+      return;
     }
 
-    res.status(200).json({ received: true });
+    // 6. Unknown outbound call update or webhook without inbound DID + caller context -> reject 404 (no orphan rows)
+    if (direction === 'outbound' || !ivrCallId || (!rawClient && !did)) {
+      res.status(404).json({ received: false, error: 'Unknown call ID' });
+      return;
+    }
+
+    // 7. Genuine new inbound call with valid ivrCallId + party numbers
+    const searchDigits = getLast10(contactLookupPhone);
+    let match: { type: string; id: string; name: string } | undefined;
+    if (searchDigits.length >= 7) {
+      const matchResult = await pool
+        .request()
+        .input('phone', sql.NVarChar, searchDigits)
+        .query<{ type: string; id: string; name: string }>(`
+          SELECT TOP 1 'customer' as type, id, first_name + ISNULL(' ' + last_name, '') as name
+          FROM customers WHERE phone LIKE '%' + @phone AND deleted_at IS NULL
+          UNION ALL
+          SELECT TOP 1 'lead' as type, id, first_name + ISNULL(' ' + last_name, '') as name
+          FROM leads WHERE phone LIKE '%' + @phone AND deleted_at IS NULL
+        `);
+      match = matchResult.recordset[0];
+    }
+
+    let isBlocked = false;
+    if (searchDigits.length >= 7) {
+      const bRes = await pool
+        .request()
+        .input('phone', sql.NVarChar, searchDigits)
+        .query<{ id: string }>("SELECT TOP 1 id FROM ivr_blocked_numbers WHERE is_active = 1 AND phone LIKE '%' + @phone");
+      isBlocked = Boolean(bRes.recordset[0]);
+    }
+
+    const inserted = await pool
+      .request()
+      .input('ivr_call_id', sql.NVarChar, String(ivrCallId))
+      .input('caller_number', sql.NVarChar, callerNumber || null)
+      .input('customer_number', sql.NVarChar, customerNumber || null)
+      .input('did_number', sql.NVarChar, did || null)
+      .input('direction', sql.NVarChar, direction)
+      .input('call_type', sql.NVarChar, callType)
+      .input('status', sql.NVarChar, status)
+      .input('duration', sql.Int, duration)
+      .input('ivr_duration', sql.Int, ivrDuration)
+      .input('ring_duration', sql.Int, ringDuration)
+      .input('recording_url', sql.NVarChar, recordingUrl)
+      .input('dtmf_input', sql.NVarChar, dtmfInput)
+      .input('disconnected_by', sql.NVarChar, disconnectedBy)
+      .input('call_flow_name', sql.NVarChar, callFlowName)
+      .input('call_tag', sql.NVarChar, isBlocked ? 'Blocked' : null)
+      .input('lead_id', sql.UniqueIdentifier, match?.type === 'lead' ? match.id : null)
+      .input('customer_id', sql.UniqueIdentifier, match?.type === 'customer' ? match.id : null)
+      .input('assigned_to', sql.UniqueIdentifier, matchedAgentId)
+      .input('initiated_at', sql.DateTime2, new Date())
+      .query<{ id: string }>(`
+        INSERT INTO calls (ivr_call_id, caller_number, customer_number, did_number, direction, call_type, status, duration, ivr_duration, ring_duration, recording_url, dtmf_input, disconnected_by, call_flow_name, call_tag, lead_id, customer_id, assigned_to, initiated_at)
+        OUTPUT INSERTED.id
+        VALUES (@ivr_call_id, @caller_number, @customer_number, @did_number, @direction, @call_type, @status, @duration, @ivr_duration, @ring_duration, @recording_url, @dtmf_input, @disconnected_by, @call_flow_name, @call_tag, @lead_id, @customer_id, @assigned_to, @initiated_at)
+      `);
+
+    processedWebhookEvents.set(dedupHash, nowTs + WEBHOOK_DEDUP_TTL_MS);
+
+    try {
+      await pool
+        .request()
+        .input('log_type', sql.NVarChar, 'Webhook')
+        .input('endpoint', sql.NVarChar, '/api/v1/calls/webhook')
+        .input('method', sql.NVarChar, req.method)
+        .input('request_payload', sql.NVarChar, JSON.stringify(p).slice(0, 4000))
+        .input('response_payload', sql.NVarChar, JSON.stringify({ received: true, inserted: true, callId: inserted.recordset[0]?.id }))
+        .input('status_code', sql.Int, 200)
+        .query(`
+          INSERT INTO ivr_api_logs (log_type, endpoint, method, request_payload, response_payload, status_code)
+          VALUES (@log_type, @endpoint, @method, @request_payload, @response_payload, @status_code)
+        `);
+    } catch {}
+
+    const eventPayload = {
+      id: inserted.recordset[0]?.id,
+      ivr_call_id: ivrCallId,
+      direction,
+      call_type: callType,
+      did_number: did,
+      caller_number: callerNumber,
+      customer_number: customerNumber,
+      contact_name: match?.name || contactLookupPhone,
+      agent_name: matchedAgentName,
+      status,
+      duration,
+      recording_url: recordingUrl,
+      initiated_at: new Date().toISOString(),
+    };
+    broadcastCallEvent(eventPayload, matchedAgentId);
+    void ivrService.dispatchOutgoingWebhooks(`call.${status}`, eventPayload);
+
+    res.status(200).json({ received: true, inserted: true, callId: inserted.recordset[0]?.id });
   } catch (err: any) {
-    logger.warn('IVR Webhook processing warning', { error: err.message });
-    res.status(200).json({ received: true });
+    logger.error('IVR Webhook processing error', { error: err.message });
+    res.status(500).json({ received: false, error: 'Webhook processing error' });
   }
 };
 

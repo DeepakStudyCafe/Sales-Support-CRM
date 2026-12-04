@@ -9,14 +9,12 @@ const router = Router();
 // Assignable employee directory (active Admin, Sales, Support) for lead/campaign assignment & tracking
 router.get('/assignable', (req, res) => usersController.getAssignable(req, res));
 
-// All users list: Super Admin & Admin get full access; active users / dropdown queries allowed for team assignment
+// All users list: Super Admin & Admin get full access; explicit assignment dropdown queries use forAssignment=true
 router.get('/', (req, res, next) => {
   if (
     req.user?.roleName === 'Super Admin' ||
     req.user?.roleName === 'Admin' ||
-    req.query.isActive === 'true' ||
-    req.query.forAssignment === 'true' ||
-    req.query.limit !== undefined
+    req.query.forAssignment === 'true'
   ) {
     return usersController.list(req, res);
   }

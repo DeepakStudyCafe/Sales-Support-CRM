@@ -52,8 +52,10 @@ router.get('/overview', requirePermission('dashboard', 'overview', 'view'), asyn
     `);
 
     // Customers
-    const customersResult = await pool.request().query<{ total: number }>(`
-      SELECT COUNT(1) as total FROM customers WHERE deleted_at IS NULL AND is_active = 1
+    const custReq = pool.request();
+    if (!isAdmin) custReq.input('user_id', sql.UniqueIdentifier, req.user.userId);
+    const customersResult = await custReq.query<{ total: number }>(`
+      SELECT COUNT(1) as total FROM customers WHERE deleted_at IS NULL AND is_active = 1 ${!isAdmin ? 'AND assigned_to = @user_id' : ''}
     `);
 
     // Follow-ups
@@ -84,12 +86,14 @@ router.get('/overview', requirePermission('dashboard', 'overview', 'view'), asyn
     `);
 
     // Lead trend (last 7 days)
-    const trendResult = await pool.request().query(`
+    const trendReq = pool.request();
+    if (!isAdmin) trendReq.input('user_id', sql.UniqueIdentifier, req.user.userId);
+    const trendResult = await trendReq.query(`
       SELECT
         CAST(created_at AT TIME ZONE 'UTC' AT TIME ZONE 'India Standard Time' AS DATE) as date,
         COUNT(1) as count
       FROM leads
-      WHERE created_at >= DATEADD(day, -7, GETUTCDATE()) AND deleted_at IS NULL
+      WHERE created_at >= DATEADD(day, -7, GETUTCDATE()) AND deleted_at IS NULL ${!isAdmin ? 'AND assigned_to = @user_id' : ''}
       GROUP BY CAST(created_at AT TIME ZONE 'UTC' AT TIME ZONE 'India Standard Time' AS DATE)
       ORDER BY date ASC
     `);

@@ -96,7 +96,7 @@ export default function CallingCampaignsPage() {
     async function loadData() {
       try {
         const [uRes, lRes] = await Promise.all([
-          api.get('/users?limit=100&isActive=true'),
+          api.get('/users/assignable'),
           api.get('/leads?limit=100'),
         ]);
         if (uRes.data.success && uRes.data.data) setAvailableUsers(uRes.data.data);

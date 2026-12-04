@@ -1,4 +1,5 @@
 import axios, { AxiosInstance } from 'axios';
+import crypto from 'crypto';
 import { env } from '../config/environment';
 import { logger } from '../utils/logger';
 import { getPool, sql } from '../config/database';
@@ -49,7 +50,7 @@ export class IVRService {
   constructor() {
     this.token = env.IVR_API_TOKEN ?? '';
     this.baseUrl = (env.IVR_API_BASE_URL ?? 'https://api.ivrsolutions.in').replace(/\/+$/, '');
-    this.did = env.IVR_DID_NUMBER ?? '01140005000';
+    this.did = env.IVR_DID_NUMBER ?? '';
 
     this.client = axios.create({
       baseURL: this.baseUrl,
@@ -84,7 +85,7 @@ export class IVRService {
   async getCredentials(): Promise<{ token: string; baseUrl: string; did: string }> {
     let token = env.IVR_API_TOKEN || this.token || '';
     let baseUrl = env.IVR_API_BASE_URL || this.baseUrl || 'https://api.ivrsolutions.in';
-    let did = env.IVR_DID_NUMBER || this.did || '01140005000';
+    let did = env.IVR_DID_NUMBER || this.did || '';
 
     try {
       const pool = getPool();
@@ -115,6 +116,19 @@ export class IVRService {
 
   get isConfigured(): boolean {
     return !!(this.token && this.token.length > 5);
+  }
+
+  private isProviderSuccess(data: any, httpStatus: number): boolean {
+    if (httpStatus < 200 || httpStatus >= 300) return false;
+    if (!data || typeof data !== 'object') return true;
+    const rawStatus = data.status;
+    if (rawStatus === false || rawStatus === 'false' || rawStatus === 'error' || rawStatus === 'failed') return false;
+    if (data.Success === false || data.success === false) return false;
+    if (typeof rawStatus === 'number' && rawStatus >= 400) return false;
+    if (typeof data.code === 'number' && data.code >= 400) return false;
+    if (data.error && !rawStatus) return false;
+    if (String(data.message || '').toLowerCase().includes('token invalid')) return false;
+    return true;
   }
 
   private getHeaders(token: string) {
@@ -190,6 +204,7 @@ export class IVRService {
   private extractArray(data: any): any[] {
     if (Array.isArray(data)) return data;
     if (Array.isArray(data?.data)) return data.data;
+    if (Array.isArray(data?.data?.dids)) return data.data.dids;
     if (Array.isArray(data?.records)) return data.records;
     if (Array.isArray(data?.agents)) return data.agents;
     if (Array.isArray(data?.dids)) return data.dids;
@@ -201,7 +216,93 @@ export class IVRService {
   }
 
   /**
-   * Click-to-Call (C2C): POST /api/c2c_post (or GET /api/c2c_get)
+   * Normalize DID responses from both:
+   * - POST /api/get_dids ({ status: 200, dids: ["+91..."] })
+   * - POST /ivrappv2/get_dids ({ status: true, data: { dids: [{ did_no, did_alias, settings }] } })
+   */
+  parseDidResponse(payload: any): Array<{
+    did_number: string;
+    did_no: string;
+    did: string;
+    did_alias: string | null;
+    label: string | null;
+    region: string | null;
+    working_hours_flow: string | null;
+    non_working_flow: string | null;
+    break_hours_flow: string | null;
+    holiday_flow: string | null;
+    settings: any[];
+  }> {
+    const rawList: any[] = Array.isArray(payload?.data?.dids)
+      ? payload.data.dids
+      : Array.isArray(payload?.dids)
+        ? payload.dids
+        : this.extractArray(payload);
+
+    const results: Array<{
+      did_number: string;
+      did_no: string;
+      did: string;
+      did_alias: string | null;
+      label: string | null;
+      region: string | null;
+      working_hours_flow: string | null;
+      non_working_flow: string | null;
+      break_hours_flow: string | null;
+      holiday_flow: string | null;
+      settings: any[];
+    }> = [];
+
+    for (const item of rawList) {
+      if (typeof item === 'string') {
+        const clean = item.trim();
+        if (!clean) continue;
+        results.push({
+          did_number: clean,
+          did_no: clean,
+          did: clean,
+          did_alias: null,
+          label: null,
+          region: null,
+          working_hours_flow: null,
+          non_working_flow: null,
+          break_hours_flow: null,
+          holiday_flow: null,
+          settings: [],
+        });
+        continue;
+      }
+
+      if (item && typeof item === 'object') {
+        const didNum = String(item.did_no ?? item.did_number ?? item.did ?? item.number ?? '').trim();
+        if (!didNum) continue;
+        const settingsArr = Array.isArray(item.settings) ? item.settings : item.settings ? [item.settings] : [];
+        const firstSetting = settingsArr[0] || {};
+        const alias = item.did_alias ?? item.label ?? item.name ?? item.title ?? null;
+
+        results.push({
+          ...item,
+          did_number: didNum,
+          did_no: didNum,
+          did: didNum,
+          did_alias: alias ? String(alias) : null,
+          label: alias ? String(alias) : null,
+          region: item.region ?? item.circle ?? null,
+          working_hours_flow: firstSetting.working_hours_flow ? String(firstSetting.working_hours_flow) : (item.working_hours_flow ? String(item.working_hours_flow) : null),
+          non_working_flow: firstSetting.non_working_flow ? String(firstSetting.non_working_flow) : (item.non_working_flow ? String(item.non_working_flow) : null),
+          break_hours_flow: firstSetting.break_hours ? String(firstSetting.break_hours) : (firstSetting.break_hours_flow ? String(firstSetting.break_hours_flow) : null),
+          holiday_flow: firstSetting.holiday_flow ? String(firstSetting.holiday_flow) : (item.holiday_flow ? String(item.holiday_flow) : null),
+          settings: settingsArr,
+        });
+      }
+    }
+
+    return results;
+  }
+
+  /**
+   * Click-to-Call (C2C): POST /api/c2c_post
+   * Never auto-retries on timeout/5xx/network error to prevent duplicate live calls.
    */
   async initiateClickToCall(params: {
     agentExtension: string;
@@ -218,8 +319,18 @@ export class IVRService {
     }
 
     const cleanPhone = this.sanitizePhone(params.customerPhone);
-    const did = params.did || creds.did;
-    const extNo = params.agentExtension || '101';
+    const did = (params.did || creds.did || '').trim();
+    const extNo = (params.agentExtension || '').trim();
+    if (!extNo) {
+      return { success: false, message: 'Agent IVR extension is required.' };
+    }
+    if (!did) {
+      return { success: false, message: 'Caller DID number is required.' };
+    }
+    if (!cleanPhone || cleanPhone.length < 10) {
+      return { success: false, message: 'Valid customer phone number (at least 10 digits) is required.' };
+    }
+
     const payload = {
       token: creds.token,
       did,
@@ -239,7 +350,7 @@ export class IVRService {
       const data = response.data;
       await this.logApiExecution('api', '/api/c2c_post', 'POST', payload, data, response.status);
 
-      if (data?.status === 'success' || data?.status === 200 || data?.Success === true || response.status === 200) {
+      if (this.isProviderSuccess(data, response.status)) {
         return {
           success: true,
           callId: String(data?.logid ?? data?.call_id ?? data?.CallId ?? data?.unique_id ?? data?.data?.call_id ?? ''),
@@ -247,9 +358,23 @@ export class IVRService {
           rawResponse: data,
         };
       }
+      if (data?.message === 'Token Invalid' || data?.status === 401) {
+        return {
+          success: false,
+          message: 'Invalid IVR Solutions API Token. Please update your token in Settings -> Calling.',
+          rawResponse: data,
+        };
+      }
+      // Provider rejected POST explicitly without throwing -> do NOT retry via GET (avoids duplicate call)
+      return {
+        success: false,
+        message: data?.message ?? data?.error ?? 'Call initiation rejected by IVR Solutions',
+        rawResponse: data,
+      };
     } catch (postErr: any) {
+      const httpStatus = postErr.response?.status;
       const postResp = postErr.response?.data;
-      if (postResp?.message === 'Token Invalid' || postResp?.status === 401) {
+      if (postResp?.message === 'Token Invalid' || httpStatus === 401) {
         await this.logApiExecution('api', '/api/c2c_post', 'POST', payload, postResp, 401);
         return {
           success: false,
@@ -257,9 +382,21 @@ export class IVRService {
           rawResponse: postResp,
         };
       }
+
+      // Only fall back to GET /api/c2c_get when POST endpoint itself is unsupported (404 / 405).
+      // Timeouts (ECONNABORTED), connection drops, and 5xx MUST NOT trigger a second call attempt.
+      if (httpStatus !== 404 && httpStatus !== 405) {
+        const msg = postResp?.message || postResp?.error || postErr.message || 'Provider request failed or timed out';
+        await this.logApiExecution('api', '/api/c2c_post', 'POST', payload, postResp || { error: msg }, httpStatus || 504);
+        return {
+          success: false,
+          message: `IVR Solutions call aborted without retry (${httpStatus || postErr.code || 'timeout'}): ${msg}`,
+          rawResponse: postResp,
+        };
+      }
     }
 
-    // Fallback to GET /api/c2c_get
+    // Fallback to GET /api/c2c_get ONLY on explicit 404/405 for POST /api/c2c_post
     try {
       const response = await axios.get(`${creds.baseUrl}/api/c2c_get`, {
         params: payload,
@@ -269,7 +406,7 @@ export class IVRService {
       const data = response.data;
       await this.logApiExecution('api', '/api/c2c_get', 'GET', payload, data, response.status);
 
-      if (data?.status === 'success' || data?.status === 200 || data?.Success === true || response.status === 200) {
+      if (this.isProviderSuccess(data, response.status)) {
         return {
           success: true,
           callId: String(data?.logid ?? data?.call_id ?? data?.CallId ?? data?.unique_id ?? data?.data?.call_id ?? ''),
@@ -323,12 +460,13 @@ export class IVRService {
         timeout: 15000,
       });
       const data = response.data;
-      await this.logApiExecution('api', '/api/click_connect', 'POST', payload, data, response.status);
+      await this.logApiExecution('Api', '/api/click_connect', 'POST', payload, data, response.status);
 
+      const ok = this.isProviderSuccess(data, response.status);
       return {
-        success: data?.status === 200 || data?.status === 'success' || response.status === 200,
-        logId: String(data?.logid || data?.id || ''),
-        message: data?.message || 'Masked bridge call initiated',
+        success: ok,
+        logId: ok ? String(data?.logid || data?.id || '') : undefined,
+        message: data?.message || (ok ? 'Masked bridge call initiated' : 'Provider rejected Click-Connect request'),
         rawResponse: data,
       };
     } catch (err: any) {
@@ -522,8 +660,9 @@ export class IVRService {
         headers: this.getHeaders(creds.token),
         timeout: 15000,
       });
-      await this.logApiExecution('api', '/ivrappv2/addagent', 'POST', payload, response.data, response.status);
-      return { success: true, message: response.data?.message || 'Agent added on IVR', data: response.data };
+      await this.logApiExecution('Api', '/ivrappv2/addagent', 'POST', payload, response.data, response.status);
+      const ok = this.isProviderSuccess(response.data, response.status);
+      return { success: ok, message: response.data?.message || (ok ? 'Agent added on IVR' : 'Provider rejected agent creation'), data: response.data };
     } catch (err: any) {
       return { success: false, message: err.response?.data?.message || err.message };
     }
@@ -537,7 +676,8 @@ export class IVRService {
         headers: this.getHeaders(creds.token),
         timeout: 15000,
       });
-      return { success: true, message: response.data?.message || 'Agent updated on IVR', data: response.data };
+      const ok = this.isProviderSuccess(response.data, response.status);
+      return { success: ok, message: response.data?.message || (ok ? 'Agent updated on IVR' : 'Provider rejected agent update'), data: response.data };
     } catch (err: any) {
       return { success: false, message: err.response?.data?.message || err.message };
     }
@@ -593,17 +733,27 @@ export class IVRService {
     const creds = await this.getCredentials();
     if (!creds.token) return [];
     const headers = this.getHeaders(creds.token);
-    try {
-      const response = await axios.post(`${creds.baseUrl}/api/get_dids`, { token: creds.token }, { headers, timeout: 15000 });
-      const list = this.extractArray(response.data);
-      if (list.length > 0) return list;
-    } catch {}
+    const byDid = new Map<string, any>();
+
+    // Prefer /ivrappv2/get_dids because it includes DID metadata (did_alias, settings/flows)
     try {
       const response = await axios.post(`${creds.baseUrl}/ivrappv2/get_dids`, { token: creds.token }, { headers, timeout: 15000 });
-      return this.extractArray(response.data);
-    } catch {
-      return [];
-    }
+      for (const didObj of this.parseDidResponse(response.data)) {
+        byDid.set(didObj.did_number, didObj);
+      }
+    } catch {}
+
+    // Fallback/augment from /api/get_dids (returns array of DID strings)
+    try {
+      const response = await axios.post(`${creds.baseUrl}/api/get_dids`, { token: creds.token }, { headers, timeout: 15000 });
+      for (const didObj of this.parseDidResponse(response.data)) {
+        if (!byDid.has(didObj.did_number)) {
+          byDid.set(didObj.did_number, didObj);
+        }
+      }
+    } catch {}
+
+    return Array.from(byDid.values());
   }
 
   async getCallFlows(): Promise<any[]> {
@@ -628,8 +778,9 @@ export class IVRService {
         headers: this.getHeaders(creds.token),
         timeout: 15000,
       });
-      await this.logApiExecution('callflow', '/api/create_callflow', 'POST', payload, response.data, response.status);
-      return { success: true, data: response.data };
+      await this.logApiExecution('CallFlow', '/api/create_callflow', 'POST', payload, response.data, response.status);
+      const ok = this.isProviderSuccess(response.data, response.status);
+      return { success: ok, data: response.data, message: response.data?.message || (ok ? 'Call flow created on provider' : 'Provider callflow rejected') };
     } catch (err: any) {
       return { success: false, message: err.response?.data?.message || err.message };
     }
@@ -705,7 +856,9 @@ export class IVRService {
         headers: this.getHeaders(creds.token),
         timeout: 15000,
       });
-      return { success: true, data: response.data };
+      await this.logApiExecution('Api', '/api/create_customerlist', 'POST', payload, response.data, response.status);
+      const ok = this.isProviderSuccess(response.data, response.status);
+      return { success: ok, data: response.data, message: response.data?.message };
     } catch (err: any) {
       return { success: false, message: err.response?.data?.message || err.message };
     }
@@ -733,7 +886,9 @@ export class IVRService {
         headers: this.getHeaders(creds.token),
         timeout: 15000,
       });
-      return { success: true, data: response.data };
+      await this.logApiExecution('Api', '/api/create_text_template', 'POST', payload, response.data, response.status);
+      const ok = this.isProviderSuccess(response.data, response.status);
+      return { success: ok, data: response.data, message: response.data?.message };
     } catch (err: any) {
       return { success: false, message: err.response?.data?.message || err.message };
     }
@@ -748,7 +903,9 @@ export class IVRService {
         { ...payload, phone: this.sanitizePhone(payload.phone) },
         { headers: this.getHeaders(creds.token), timeout: 15000 }
       );
-      return { success: true, data: response.data };
+      await this.logApiExecution('CallFlow', '/api/dial_by_flow', 'POST', payload, response.data, response.status);
+      const ok = this.isProviderSuccess(response.data, response.status);
+      return { success: ok, data: response.data, message: response.data?.message };
     } catch (err: any) {
       return { success: false, message: err.response?.data?.message || err.message };
     }
@@ -763,7 +920,9 @@ export class IVRService {
         { ...payload, phone: this.sanitizePhone(payload.phone) },
         { headers: this.getHeaders(creds.token), timeout: 15000 }
       );
-      return { success: true, data: response.data };
+      await this.logApiExecution('Api', '/api/dial_by_text', 'POST', payload, response.data, response.status);
+      const ok = this.isProviderSuccess(response.data, response.status);
+      return { success: ok, data: response.data, message: response.data?.message };
     } catch (err: any) {
       return { success: false, message: err.response?.data?.message || err.message };
     }
@@ -792,10 +951,11 @@ export class IVRService {
       );
 
       const data = response.data;
-      await this.logApiExecution('api', '/api/add_webhook_url', 'POST', payload, data, response.status);
+      await this.logApiExecution('Api', '/api/add_webhook_url', 'POST', payload, data, response.status);
+      const ok = this.isProviderSuccess(data, response.status);
       return {
-        success: data?.status === 'success' || data?.status === 200 || response.status === 200,
-        message: data?.message || 'Webhook successfully registered with IVR Solutions',
+        success: ok,
+        message: data?.message || (ok ? 'Webhook successfully registered with IVR Solutions' : 'Provider rejected webhook registration'),
       };
     } catch (err: any) {
       const msg = err.response?.data?.message || err.message;
@@ -824,9 +984,10 @@ export class IVRService {
       );
 
       const data = response.data;
+      const ok = this.isProviderSuccess(data, response.status);
       return {
-        success: data?.status === 'success' || data?.status === 200 || response.status === 200,
-        message: data?.message || `Dialer campaign status changed to ${status}`,
+        success: ok,
+        message: data?.message || (ok ? `Dialer campaign status changed to ${status}` : 'Dialer status update rejected'),
       };
     } catch (error) {
       return { success: false, message: (error as Error).message };
@@ -851,7 +1012,7 @@ export class IVRService {
         { headers: this.getHeaders(creds.token), timeout: 15000 }
       );
 
-      return response.data?.status === 'success' || response.data?.status === 200 || response.status === 200;
+      return this.isProviderSuccess(response.data, response.status);
     } catch (error) {
       logger.error('Failed to add contacts to IVR dialer', { error: (error as Error).message, dialerId });
       return false;
@@ -859,7 +1020,80 @@ export class IVRService {
   }
 
   /**
-   * Test IVR API connection
+   * Dispatch registered outgoing CRM webhooks asynchronously with HMAC signature & retry-once backoff
+   */
+  async dispatchOutgoingWebhooks(eventName: string, eventPayload: Record<string, unknown>): Promise<void> {
+    try {
+      const pool = getPool();
+      const hooksRes = await pool.request().query<{ id: string; url: string; secret_key: string; events_json: string }>(
+        'SELECT id, url, secret_key, events_json FROM ivr_webhooks WHERE is_active = 1'
+      );
+      if (!hooksRes.recordset.length) return;
+
+      const body = { event: eventName, timestamp: new Date().toISOString(), data: eventPayload };
+      const bodyStr = JSON.stringify(body);
+
+      for (const hook of hooksRes.recordset) {
+        if (!hook.url || !hook.url.startsWith('http')) continue;
+        try {
+          if (hook.events_json) {
+            const subscribed = JSON.parse(hook.events_json);
+            if (Array.isArray(subscribed) && subscribed.length > 0) {
+              const matches = subscribed.some((e: string) => {
+                const norm = String(e).toLowerCase();
+                return norm === '*' || norm === 'all' || norm === eventName.toLowerCase() || norm === 'call_logs' || norm === 'live_events';
+              });
+              if (!matches) continue;
+            }
+          }
+        } catch {}
+
+        const sig = hook.secret_key
+          ? crypto.createHmac('sha256', hook.secret_key).update(bodyStr).digest('hex')
+          : '';
+
+        let statusCode = 0;
+        let respData: unknown = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const resp = await axios.post(hook.url, body, {
+              headers: {
+                'Content-Type': 'application/json',
+                ...(sig ? { 'X-IVR-Signature': sig } : {}),
+                'X-IVR-Event': eventName,
+              },
+              timeout: 5000,
+            });
+            statusCode = resp.status;
+            respData = resp.data;
+            break;
+          } catch (err: any) {
+            statusCode = err.response?.status || 500;
+            respData = err.response?.data || { error: err.message };
+          }
+        }
+        await this.logApiExecution('After Call', hook.url, 'POST', body, respData, statusCode);
+      }
+    } catch {
+      // Never block call flow on webhook forwarding
+    }
+  }
+
+  private isAuthFailure(httpStatus?: number, data?: any): boolean {
+    const msg = String(data?.message || '').toLowerCase();
+    return (
+      httpStatus === 401 ||
+      httpStatus === 403 ||
+      data?.status === 401 ||
+      data?.status === 403 ||
+      msg.includes('token invalid') ||
+      msg.includes('invalid token') ||
+      (msg.includes('token') && (data?.status === false || data?.success === false))
+    );
+  }
+
+  /**
+   * Test IVR API connection using lightweight read-only endpoints.
    */
   async testConnection(): Promise<{ connected: boolean; message: string; baseUrl: string }> {
     const creds = await this.getCredentials();
@@ -871,13 +1105,57 @@ export class IVRService {
       };
     }
 
+    const headers = this.getHeaders(creds.token);
+
+    // 1. Primary lightweight read-only check: GET /api/get_agents
+    try {
+      const agentResp = await axios.get(`${creds.baseUrl}/api/get_agents`, {
+        headers,
+        timeout: 15000,
+      });
+
+      if (this.isAuthFailure(agentResp.status, agentResp.data)) {
+        return {
+          connected: false,
+          message: 'Invalid IVR Solutions API Token. Please check and copy your valid token.',
+          baseUrl: creds.baseUrl,
+        };
+      }
+
+      if (agentResp.status === 200 && this.isProviderSuccess(agentResp.data, agentResp.status)) {
+        return {
+          connected: true,
+          message: 'IVR Solutions API gateway is reachable and token is authenticated successfully.',
+          baseUrl: creds.baseUrl,
+        };
+      }
+    } catch (agentErr: any) {
+      if (this.isAuthFailure(agentErr.response?.status, agentErr.response?.data)) {
+        return {
+          connected: false,
+          message: 'Invalid IVR Solutions API Token. Please check and copy your valid token.',
+          baseUrl: creds.baseUrl,
+        };
+      }
+      // Non-auth error on get_agents -> verify via documented call_logs fallback below
+    }
+
+    // 2. Fallback read-only check: POST /api/call_logs (limited to today with orderby + 20s timeout)
     try {
       const today = new Date().toISOString().split('T')[0];
       const response = await axios.post(
         `${creds.baseUrl}/api/call_logs`,
-        { token: creds.token, from_date: today, to_date: today },
-        { headers: this.getHeaders(creds.token), timeout: 12000 }
+        { token: creds.token, from_date: today, to_date: today, orderby: 'desc' },
+        { headers, timeout: 20000 }
       );
+
+      if (this.isAuthFailure(response.status, response.data)) {
+        return {
+          connected: false,
+          message: 'Invalid IVR Solutions API Token. Please check and copy your valid token.',
+          baseUrl: creds.baseUrl,
+        };
+      }
 
       if (response.status === 200 || response.data?.status === 405) {
         return {
@@ -893,7 +1171,7 @@ export class IVRService {
       };
     } catch (error: any) {
       const respData = error.response?.data;
-      // api.ivrsolutions.in returns HTTP 405 or {status: 405, message: "No records found"} when authenticated with 0 calls today!
+      // api.ivrsolutions.in returns HTTP 405 or {status: 405, message: "No records found"} when authenticated with 0 calls today
       if (respData?.status === 405 || String(respData?.message).toLowerCase().includes('no records')) {
         return {
           connected: true,
@@ -901,13 +1179,7 @@ export class IVRService {
           baseUrl: creds.baseUrl,
         };
       }
-      if (
-        error.response?.status === 401 ||
-        error.response?.status === 403 ||
-        respData?.status === 401 ||
-        respData?.message === 'Token Invalid' ||
-        String(respData?.message).toLowerCase().includes('token')
-      ) {
+      if (this.isAuthFailure(error.response?.status, respData)) {
         return {
           connected: false,
           message: 'Invalid IVR Solutions API Token. Please check and copy your valid token.',

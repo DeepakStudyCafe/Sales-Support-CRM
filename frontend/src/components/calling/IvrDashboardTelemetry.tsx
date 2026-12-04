@@ -27,7 +27,9 @@ export function IvrDashboardTelemetry() {
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    api.get('/ivr/dids').then((r) => setDids(r.data?.data || [])).catch(() => {});
+    api.get('/ivr/dids')
+      .then((r) => setDids(r.data?.data || []))
+      .catch(() => { /* optional DID filter list */ });
   }, []);
 
   const loadStats = useCallback(async () => {
@@ -44,7 +46,7 @@ export function IvrDashboardTelemetry() {
         setData(res.data.data);
       }
     } catch {
-      // ignore
+      setData(null);
     } finally {
       setIsLoading(false);
     }

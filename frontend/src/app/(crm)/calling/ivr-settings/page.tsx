@@ -31,7 +31,9 @@ export default function IVRSettingsPage() {
   const [isSyncingLogs, setIsSyncingLogs] = useState(false);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
 
-  const webhookUrl = 'https://crm.automationcafe.in/api/v1/calls/webhook';
+  const webhookUrl = typeof window !== 'undefined'
+    ? `${process.env.NEXT_PUBLIC_API_URL || `${window.location.protocol}//${window.location.hostname}/api/v1`}/calls/webhook`
+    : '/api/v1/calls/webhook';
 
   const checkHealth = async () => {
     setIsChecking(true);
@@ -222,13 +224,13 @@ export default function IVRSettingsPage() {
             <div className="p-3 rounded-lg border bg-card/60">
               <span className="text-muted-foreground block text-[11px]">API Base URL</span>
               <span className="font-mono font-semibold text-foreground mt-0.5 block truncate">
-                https://api.ivrsolutions.in
+                {healthStatus?.baseUrl || 'Not configured'}
               </span>
             </div>
             <div className="p-3 rounded-lg border bg-card/60">
-              <span className="text-muted-foreground block text-[11px]">Default Virtual DID</span>
+              <span className="text-muted-foreground block text-[11px]">Configured Virtual DID</span>
               <span className="font-mono font-semibold text-foreground mt-0.5 block">
-                01140005000 (Configurable)
+                {healthStatus?.did || 'Not configured'}
               </span>
             </div>
             <div className="p-3 rounded-lg border bg-card/60">

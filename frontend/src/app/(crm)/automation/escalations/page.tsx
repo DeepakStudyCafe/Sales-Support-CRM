@@ -12,6 +12,8 @@ import api from '@/services/api';
 import { toast } from 'sonner';
 
 export default function EscalationRulesPage() {
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [settings, setSettings] = useState({
     sla_warning_threshold_pct: '80',
@@ -21,27 +23,34 @@ export default function EscalationRulesPage() {
     escalate_lost_high_value_leads: true,
   });
 
-  useEffect(() => {
-    async function loadSettings() {
-      try {
-        const res = await api.get('/settings', { params: { category: 'escalation_rules' } });
-        if (res.data.success && res.data.data) {
-          const map: Record<string, any> = {};
-          res.data.data.forEach((s: any) => {
-            if (s.value === 'true' || s.value === 'false') {
-              map[s.key] = s.value === 'true';
-            } else {
-              map[s.key] = s.value;
-            }
-          });
-          setSettings((prev) => ({ ...prev, ...map }));
-        }
-      } catch {
-        // use defaults
+  const loadSettings = React.useCallback(async () => {
+    setIsLoading(true);
+    setLoadError(null);
+    try {
+      const res = await api.get('/settings', { params: { category: 'escalation_rules' } });
+      if (res.data.success && Array.isArray(res.data.data)) {
+        const map: Record<string, any> = {};
+        res.data.data.forEach((s: any) => {
+          if (s.value === 'true' || s.value === 'false') {
+            map[s.key] = s.value === 'true';
+          } else {
+            map[s.key] = s.value;
+          }
+        });
+        setSettings((prev) => ({ ...prev, ...map }));
       }
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || 'Failed to load escalation rules';
+      setLoadError(msg);
+      toast.error(msg);
+    } finally {
+      setIsLoading(false);
     }
-    loadSettings();
   }, []);
+
+  useEffect(() => {
+    loadSettings();
+  }, [loadSettings]);
 
   const handleSave = async () => {
     setIsSaving(true);
@@ -55,8 +64,8 @@ export default function EscalationRulesPage() {
       if (res.data.success) {
         toast.success('Escalation rules saved');
       }
-    } catch {
-      toast.error('Failed to save escalation rules');
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to save escalation rules');
     } finally {
       setIsSaving(false);
     }
@@ -72,12 +81,19 @@ export default function EscalationRulesPage() {
           { label: 'Escalation Rules' },
         ]}
         actions={
-          <Button onClick={handleSave} disabled={isSaving} className="gap-2">
+          <Button onClick={handleSave} disabled={isSaving || isLoading} className="gap-2">
             <Save className="h-4 w-4" />
             {isSaving ? 'Saving...' : 'Save Protocols'}
           </Button>
         }
       />
+
+      {loadError && (
+        <div className="p-3 rounded-lg border border-destructive/40 bg-destructive/10 flex items-center justify-between text-xs text-destructive">
+          <span className="flex items-center gap-2"><AlertTriangle className="h-4 w-4" />{loadError}</span>
+          <Button variant="outline" size="sm" onClick={loadSettings}>Retry</Button>
+        </div>
+      )}
 
       <Card>
         <CardHeader className="pb-3 border-b">

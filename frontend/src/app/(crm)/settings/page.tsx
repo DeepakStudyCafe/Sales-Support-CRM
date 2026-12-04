@@ -18,6 +18,7 @@ import {
   Save,
   Loader2,
   CheckCircle,
+  AlertTriangle,
 } from 'lucide-react';
 import Link from 'next/link';
 import api from '@/services/api';
@@ -25,28 +26,43 @@ import { toast } from 'sonner';
 
 export default function SettingsHubPage() {
   const [activeTab, setActiveTab] = useState<'general' | 'company' | 'working-hours' | 'notifications' | 'email' | 'telephony' | 'theme'>('general');
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [formData, setFormData] = useState({
-    app_name: 'Enterprise Sales & Customer Support CRM',
-    company_name: 'CRM Enterprise Solutions Pvt Ltd',
+    app_name: '',
+    company_name: '',
     timezone: 'Asia/Kolkata',
     currency: 'INR',
     date_format: 'DD/MM/YYYY hh:mm A',
     lead_prefix: 'LEAD-',
     ticket_prefix: 'TICK-',
-    contact_email: 'admin@crm.com',
-    support_phone: '+91 1800-123-4567',
+    contact_email: '',
+    support_phone: '',
   });
 
-  useEffect(() => {
-    api.get('/settings', { params: { category: 'general' } }).then((res) => {
-      if (res.data?.success && res.data?.data) {
+  const loadSettings = React.useCallback(async () => {
+    setIsLoading(true);
+    setLoadError(null);
+    try {
+      const res = await api.get('/settings', { params: { category: 'general' } });
+      if (res.data?.success && Array.isArray(res.data?.data)) {
         const map: Record<string, string> = {};
-        res.data.data.forEach((s: any) => { map[s.key] = s.value; });
+        res.data.data.forEach((s: any) => { map[s.key] = s.value ?? ''; });
         setFormData((prev) => ({ ...prev, ...map }));
       }
-    }).catch(() => {});
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || 'Failed to load system settings';
+      setLoadError(msg);
+      toast.error(msg);
+    } finally {
+      setIsLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    loadSettings();
+  }, [loadSettings]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -54,8 +70,8 @@ export default function SettingsHubPage() {
     try {
       await api.put('/settings/general', formData);
       toast.success('System settings saved successfully');
-    } catch {
-      toast.error('Failed to save settings');
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to save settings');
     } finally {
       setIsSaving(false);
     }
@@ -71,6 +87,13 @@ export default function SettingsHubPage() {
           { label: 'System Settings Hub' },
         ]}
       />
+
+      {loadError && (
+        <div className="p-3 rounded-lg border border-destructive/40 bg-destructive/10 flex items-center justify-between text-xs text-destructive">
+          <span className="flex items-center gap-2"><AlertTriangle className="h-4 w-4" />{loadError}</span>
+          <Button variant="outline" size="sm" onClick={loadSettings}>Retry</Button>
+        </div>
+      )}
 
       {/* Sub-module Navigation Tabs */}
       <div className="flex items-center gap-2 border-b border-border pb-1 overflow-x-auto">

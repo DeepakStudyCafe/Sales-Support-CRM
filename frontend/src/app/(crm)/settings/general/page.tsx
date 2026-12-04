@@ -7,14 +7,16 @@ import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Settings, Save, Globe } from 'lucide-react';
+import { Settings, Save, Globe, AlertTriangle } from 'lucide-react';
 import api from '@/services/api';
 import { toast } from 'sonner';
 
 export default function GeneralSettingsPage() {
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [formData, setFormData] = useState({
-    app_name: 'Enterprise Sales & Customer Support CRM',
+    app_name: '',
     timezone: 'Asia/Kolkata',
     currency: 'INR',
     date_format: 'DD/MM/YYYY hh:mm A',
@@ -22,23 +24,30 @@ export default function GeneralSettingsPage() {
     ticket_prefix: 'TKT-',
   });
 
-  useEffect(() => {
-    async function loadSettings() {
-      try {
-        const res = await api.get('/settings', { params: { category: 'general' } });
-        if (res.data.success && res.data.data) {
-          const map: Record<string, string> = {};
-          res.data.data.forEach((s: any) => {
-            map[s.key] = s.value;
-          });
-          setFormData((prev) => ({ ...prev, ...map }));
-        }
-      } catch {
-        // use defaults
+  const loadSettings = React.useCallback(async () => {
+    setIsLoading(true);
+    setLoadError(null);
+    try {
+      const res = await api.get('/settings', { params: { category: 'general' } });
+      if (res.data.success && Array.isArray(res.data.data)) {
+        const map: Record<string, string> = {};
+        res.data.data.forEach((s: any) => {
+          map[s.key] = s.value ?? '';
+        });
+        setFormData((prev) => ({ ...prev, ...map }));
       }
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || 'Failed to load general settings';
+      setLoadError(msg);
+      toast.error(msg);
+    } finally {
+      setIsLoading(false);
     }
-    loadSettings();
   }, []);
+
+  useEffect(() => {
+    loadSettings();
+  }, [loadSettings]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -48,8 +57,8 @@ export default function GeneralSettingsPage() {
       if (res.data.success) {
         toast.success('General system settings updated');
       }
-    } catch {
-      toast.error('Failed to save settings');
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to save settings');
     } finally {
       setIsSaving(false);
     }
@@ -65,6 +74,13 @@ export default function GeneralSettingsPage() {
           { label: 'General' },
         ]}
       />
+
+      {loadError && (
+        <div className="p-3 rounded-lg border border-destructive/40 bg-destructive/10 flex items-center justify-between text-xs text-destructive">
+          <span className="flex items-center gap-2"><AlertTriangle className="h-4 w-4" />{loadError}</span>
+          <Button variant="outline" size="sm" onClick={loadSettings}>Retry</Button>
+        </div>
+      )}
 
       <Card>
         <CardHeader className="pb-3 border-b">

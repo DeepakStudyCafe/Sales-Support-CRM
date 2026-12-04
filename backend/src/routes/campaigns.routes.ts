@@ -4,9 +4,45 @@ import { sendSuccess, sendError, sendPaginated } from '../utils/response';
 import { requirePermission } from '../middleware/permission.middleware';
 import { getPaginationParams } from '../utils/pagination';
 import { ivrService } from '../integrations/ivr.service';
+import {
+  enqueueCampaignDialJob,
+  processCampaignDialJob,
+  verifyCampaignQueueConnectivity,
+} from '../jobs/campaign.worker';
 import { z } from 'zod';
 
 const router = Router();
+
+const CAMPAIGN_MANAGEMENT_ROLES = new Set(['Super Admin', 'Admin', 'Sales']);
+
+function requireCampaignRole(req: Request, res: Response): boolean {
+  if (!req.user) {
+    sendError(res, 'Authentication required', 401);
+    return false;
+  }
+  if (!CAMPAIGN_MANAGEMENT_ROLES.has(req.user.roleName)) {
+    sendError(res, 'Access denied: Support users cannot access or manage calling campaigns.', 403);
+    return false;
+  }
+  return true;
+}
+
+const VALID_CAMPAIGN_TRANSITIONS: Record<string, string[]> = {
+  Draft: ['Active', 'Paused', 'Stopped'],
+  Active: ['Paused', 'Stopped', 'Completed'],
+  Paused: ['Active', 'Stopped', 'Completed'],
+  Stopped: ['Active', 'Completed'],
+  Completed: [],
+};
+
+const outcomeSchema = z.object({
+  contactId: z.string().uuid('Valid campaign contact ID is required'),
+  leadId: z.string().uuid().optional(),
+  callOutcome: z.string().min(1).max(100),
+  leadStatus: z.string().min(1).max(50).optional(),
+  notes: z.string().optional(),
+  followUpDate: z.string().optional(),
+});
 
 const campaignSchema = z.object({
   name: z.string().min(1).max(200),
@@ -37,6 +73,7 @@ const addContactsSchema = z.object({
 
 // List campaigns
 router.get('/', requirePermission('calling', 'campaigns', 'view'), async (req: Request, res: Response) => {
+  if (!requireCampaignRole(req, res)) return;
   const { page, limit } = getPaginationParams(req.query);
   const offset = (page - 1) * limit;
   const pool = getPool();
@@ -87,6 +124,7 @@ router.get('/', requirePermission('calling', 'campaigns', 'view'), async (req: R
 
 // Create campaign with assigned agents and leads
 router.post('/', requirePermission('calling', 'campaigns', 'create'), async (req: Request, res: Response) => {
+  if (!requireCampaignRole(req, res)) return;
   if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
   const parsed = campaignSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -164,7 +202,7 @@ router.post('/', requirePermission('calling', 'campaigns', 'create'), async (req
 });
 
 // Progressive dialer: Fetch next lead in active campaign for the logged-in agent (or any active campaign for Super Admin/Admin)
-router.get('/active-feed/my-next', requirePermission('calling', 'click-to-call', 'view'), async (req: Request, res: Response) => {
+router.get('/active-feed/my-next', requirePermission('calling', 'click-to-call', 'create'), async (req: Request, res: Response) => {
   if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
   try {
     const pool = getPool();
@@ -222,22 +260,25 @@ router.get('/active-feed/my-next', requirePermission('calling', 'click-to-call',
 });
 
 // Progressive dialer: Record outcome and advance lead
-router.post('/active-feed/outcome', requirePermission('calling', 'click-to-call', 'edit'), async (req: Request, res: Response) => {
+router.post('/active-feed/outcome', requirePermission('calling', 'click-to-call', 'create'), async (req: Request, res: Response) => {
   if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
-  const { contactId, leadId, callOutcome, leadStatus, notes, followUpDate } = req.body;
+  const parsed = outcomeSchema.safeParse(req.body);
+  if (!parsed.success) {
+    sendError(res, 'Validation failed', 400, parsed.error.flatten().fieldErrors as Record<string, string[]>);
+    return;
+  }
+  const { contactId, leadId, callOutcome, leadStatus, notes, followUpDate } = parsed.data;
   const pool = getPool();
 
   try {
-    if (contactId) {
-      await pool.request()
-        .input('contactId', sql.UniqueIdentifier, contactId)
-        .input('outcome', sql.NVarChar, callOutcome || 'Completed')
-        .query(`
-          UPDATE campaign_contacts
-          SET status = 'Completed', last_outcome = @outcome, last_attempt_at = GETUTCDATE(), attempts = attempts + 1, updated_at = GETUTCDATE()
-          WHERE id = @contactId
-        `);
-    }
+    await pool.request()
+      .input('contactId', sql.UniqueIdentifier, contactId)
+      .input('outcome', sql.NVarChar, callOutcome)
+      .query(`
+        UPDATE campaign_contacts
+        SET status = 'Completed', last_outcome = @outcome, last_attempt_at = GETUTCDATE(), attempts = attempts + 1, updated_at = GETUTCDATE()
+        WHERE id = @contactId
+      `);
 
     if (leadId && leadStatus) {
       await pool.request()
@@ -268,6 +309,7 @@ router.post('/active-feed/outcome', requirePermission('calling', 'click-to-call'
 
 // Get campaign by ID with metrics and assigned agent details
 router.get('/:id', requirePermission('calling', 'campaigns', 'view'), async (req: Request, res: Response) => {
+  if (!requireCampaignRole(req, res)) return;
   if (!/^[0-9a-fA-F-]{36}$/.test(req.params.id)) {
     sendError(res, 'Campaign not found', 404);
     return;
@@ -320,6 +362,7 @@ router.get('/:id', requirePermission('calling', 'campaigns', 'view'), async (req
 
 // Get all contacts in campaign with assigned agent info
 router.get('/:id/contacts', requirePermission('calling', 'campaigns', 'view'), async (req: Request, res: Response) => {
+  if (!requireCampaignRole(req, res)) return;
   const pool = getPool();
   const contacts = await pool.request()
     .input('campaignId', sql.UniqueIdentifier, req.params.id)
@@ -339,6 +382,7 @@ router.get('/:id/contacts', requirePermission('calling', 'campaigns', 'view'), a
 
 // Get per-agent progress breakdown in campaign
 router.get('/:id/agent-progress', requirePermission('calling', 'campaigns', 'view'), async (req: Request, res: Response) => {
+  if (!requireCampaignRole(req, res)) return;
   const pool = getPool();
   const progress = await pool.request()
     .input('campaignId', sql.UniqueIdentifier, req.params.id)
@@ -364,6 +408,11 @@ router.get('/:id/agent-progress', requirePermission('calling', 'campaigns', 'vie
 
 // Add contacts to campaign
 router.post('/:id/contacts', requirePermission('calling', 'campaigns', 'edit'), async (req: Request, res: Response) => {
+  if (!requireCampaignRole(req, res)) return;
+  if (!/^[0-9a-fA-F-]{36}$/.test(req.params.id)) {
+    sendError(res, 'Invalid campaign ID', 400);
+    return;
+  }
   const parsed = addContactsSchema.safeParse(req.body);
   if (!parsed.success) {
     sendError(res, 'Validation failed', 400);
@@ -422,8 +471,13 @@ router.post('/:id/contacts', requirePermission('calling', 'campaigns', 'edit'), 
   sendSuccess(res, { addedCount }, `${addedCount} contacts added to campaign`);
 });
 
-// Update campaign status (start, pause, stop)
+// Update campaign status (start, pause, stop, complete)
 router.patch('/:id/status', requirePermission('calling', 'campaigns', 'edit'), async (req: Request, res: Response) => {
+  if (!requireCampaignRole(req, res)) return;
+  if (!/^[0-9a-fA-F-]{36}$/.test(req.params.id)) {
+    sendError(res, 'Invalid campaign ID', 400);
+    return;
+  }
   const { status } = req.body;
   if (!['Active', 'Paused', 'Stopped', 'Completed'].includes(status)) {
     sendError(res, 'Invalid status', 400);
@@ -433,12 +487,19 @@ router.patch('/:id/status', requirePermission('calling', 'campaigns', 'edit'), a
   const pool = getPool();
   const campaign = await pool.request()
     .input('id', sql.UniqueIdentifier, req.params.id)
-    .query<{ id: string; ivr_dialer_id: string }>(`
-      SELECT id, ivr_dialer_id FROM call_campaigns WHERE id = @id
+    .query<{ id: string; status: string; ivr_dialer_id: string }>(`
+      SELECT id, status, ivr_dialer_id FROM call_campaigns WHERE id = @id
     `);
 
   if (!campaign.recordset[0]) {
     sendError(res, 'Campaign not found', 404);
+    return;
+  }
+
+  const currentStatus = campaign.recordset[0].status || 'Draft';
+  const allowedNext = VALID_CAMPAIGN_TRANSITIONS[currentStatus] || [];
+  if (currentStatus !== status && !allowedNext.includes(status)) {
+    sendError(res, `Invalid campaign status transition from ${currentStatus} to ${status}`, 400);
     return;
   }
 
@@ -459,7 +520,126 @@ router.patch('/:id/status', requirePermission('calling', 'campaigns', 'edit'), a
     .input('status', sql.NVarChar, status)
     .query('UPDATE call_campaigns SET status = @status, updated_at = GETUTCDATE() WHERE id = @id');
 
-  sendSuccess(res, null, `Campaign status updated to ${status}`);
+  sendSuccess(res, { id: req.params.id, previousStatus: currentStatus, status }, `Campaign status updated to ${status}`);
+});
+
+// Controlled batch dispatch endpoint (supports dryRun execution for safe testing; never auto-runs without explicit request)
+router.post('/:id/dispatch', requirePermission('calling', 'campaigns', 'edit'), async (req: Request, res: Response) => {
+  if (!requireCampaignRole(req, res)) return;
+  if (!/^[0-9a-fA-F-]{36}$/.test(req.params.id)) {
+    sendError(res, 'Invalid campaign ID', 400);
+    return;
+  }
+
+  const isDryRun = Boolean(req.body?.dryRun);
+  const allowDryRun = process.env.NODE_ENV === 'test' || process.env.IVR_ALLOW_DRY_RUN === 'true';
+  if (isDryRun && !allowDryRun) {
+    sendError(res, 'Dry-run mode is disabled in this environment.', 400);
+    return;
+  }
+
+  const pool = getPool();
+  const campRes = await pool
+    .request()
+    .input('id', sql.UniqueIdentifier, req.params.id)
+    .query<{ id: string; status: string; assigned_to: string; max_attempts: number; max_concurrent_calls: number }>(`
+      SELECT id, status, assigned_to, max_attempts, max_concurrent_calls FROM call_campaigns WHERE id = @id
+    `);
+  const campaign = campRes.recordset[0];
+  if (!campaign) {
+    sendError(res, 'Campaign not found', 404);
+    return;
+  }
+  if (campaign.status !== 'Active') {
+    sendError(res, `Campaign must be Active to dispatch calls (current status: ${campaign.status})`, 400);
+    return;
+  }
+
+  if (!isDryRun) {
+    const queueCheck = await verifyCampaignQueueConnectivity();
+    if (!queueCheck.available) {
+      res.status(503).json({
+        success: false,
+        message: 'Campaign dispatch blocked: Redis/BullMQ queue is unavailable.',
+        data: {
+          campaignId: campaign.id,
+          queued: false,
+          reason: queueCheck.reason || 'Redis queue unreachable',
+        },
+      });
+      return;
+    }
+  }
+
+  const pendingRes = await pool
+    .request()
+    .input('campaign_id', sql.UniqueIdentifier, campaign.id)
+    .input('limit', sql.Int, Math.max(1, Math.min(10, campaign.max_concurrent_calls || 1)))
+    .query<{ id: string; phone: string; attempts: number; lead_assigned_to: string | null }>(`
+      SELECT TOP (@limit) cc.id, cc.phone, cc.attempts, l.assigned_to AS lead_assigned_to
+      FROM campaign_contacts cc
+      LEFT JOIN leads l ON cc.lead_id = l.id
+      WHERE cc.campaign_id = @campaign_id AND cc.status = 'Pending'
+      ORDER BY cc.created_at ASC
+    `);
+
+  const results: any[] = [];
+  let queuedCount = 0;
+  let failedQueueCount = 0;
+
+  for (const contact of pendingRes.recordset) {
+    const jobData = {
+      campaignId: campaign.id,
+      contactId: contact.id,
+      agentUserId: contact.lead_assigned_to || campaign.assigned_to,
+      customerPhone: contact.phone,
+      attempt: contact.attempts + 1,
+      dryRun: isDryRun,
+    };
+    if (isDryRun) {
+      const execRes = await processCampaignDialJob(jobData, { ignoreCallingWindow: true });
+      results.push(execRes);
+    } else {
+      const qRes = await enqueueCampaignDialJob(jobData);
+      results.push(qRes);
+      if (qRes.queued) {
+        queuedCount++;
+      } else {
+        failedQueueCount++;
+      }
+    }
+  }
+
+  if (!isDryRun && pendingRes.recordset.length > 0 && failedQueueCount > 0) {
+    res.status(503).json({
+      success: false,
+      message:
+        queuedCount === 0
+          ? 'Campaign dispatch blocked: Redis/BullMQ did not accept any jobs.'
+          : `Partial campaign queue failure: ${queuedCount} queued, ${failedQueueCount} blocked.`,
+      data: {
+        campaignId: campaign.id,
+        count: queuedCount,
+        queuedCount,
+        blockedCount: failedQueueCount,
+        dryRun: false,
+        results,
+      },
+    });
+    return;
+  }
+
+  sendSuccess(
+    res,
+    {
+      campaignId: campaign.id,
+      count: results.length,
+      ...(isDryRun ? {} : { queuedCount, blockedCount: 0 }),
+      dryRun: isDryRun,
+      results,
+    },
+    isDryRun ? 'Campaign dry-run dispatch processed' : 'Campaign jobs queued in BullMQ'
+  );
 });
 
 export default router;

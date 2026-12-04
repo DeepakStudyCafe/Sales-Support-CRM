@@ -2,9 +2,11 @@ import http from 'http';
 import { createApp } from './app';
 import { env } from './config/environment';
 import { initializeDatabase, closeDatabase } from './config/database';
+import { initializeRedis, closeRedis } from './config/redis';
 import { ensureIvrSchema } from './config/ivrSchema';
 import { initializeSocketServer } from './events/socket.server';
-import { initializeQueues } from './jobs/queue.setup';
+import { initializeQueues, closeQueues } from './jobs/queue.setup';
+import { initializeCampaignWorker, closeCampaignWorker } from './jobs/campaign.worker';
 import { reminderEngine } from './jobs/reminder.job';
 import { logger } from './utils/logger';
 
@@ -23,8 +25,10 @@ async function startServer(): Promise<void> {
       });
     }
 
-    // 2. Initialize Queues
+    // 2. Initialize Redis, BullMQ Queues & Campaign Worker cleanly in order
+    await initializeRedis(3000);
     initializeQueues();
+    await initializeCampaignWorker({ timeoutMs: 3000 });
 
     // 3. Create Express app & HTTP Server
     const app = createApp();
@@ -48,6 +52,7 @@ async function startServer(): Promise<void> {
     const handleShutdown = async (signal: string) => {
       logger.info(`Received ${signal}. Starting graceful shutdown...`);
       reminderEngine.stop();
+      await Promise.allSettled([closeCampaignWorker(), closeQueues(), closeRedis()]);
       server.close(async () => {
         logger.info('HTTP server closed');
         await closeDatabase();

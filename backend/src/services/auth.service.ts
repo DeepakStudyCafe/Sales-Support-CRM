@@ -228,22 +228,74 @@ export class AuthService {
     }
 
     const resetToken = generateToken(32);
-    const redis = getRedis();
-    await redis.setex(`pwd_reset:${resetToken}`, 3600, user.id); // 1 hour TTL
+    const { hashToken } = await import('../utils/crypto');
+    const resetTokenHash = hashToken(`pwd_reset:${resetToken}`);
+    const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour TTL
+
+    // Store hashed single-use reset token in SQL user_sessions (works even if Redis is offline)
+    await userRepository.createSession({
+      userId: user.id,
+      refreshTokenHash: resetTokenHash,
+      userAgent: 'PWD_RESET',
+      expiresAt,
+    });
+
+    try {
+      const redis = getRedis();
+      if (redis.status === 'ready') {
+        await redis.setex(`pwd_reset:${resetToken}`, 3600, user.id);
+      }
+    } catch {
+      // Redis optional; SQL fallback handles reset verification
+    }
 
     logger.info('Password reset initiated', { userId: user.id });
     return resetToken;
   }
 
   async resetPassword(token: string, newPassword: string): Promise<void> {
-    const redis = getRedis();
-    const userId = await redis.get(`pwd_reset:${token}`);
+    const { hashToken } = await import('../utils/crypto');
+    const { getPool, sql } = await import('../config/database');
+    const resetTokenHash = hashToken(`pwd_reset:${token}`);
+
+    let userId: string | null = null;
+    try {
+      const redis = getRedis();
+      if (redis.status === 'ready') {
+        userId = await redis.get(`pwd_reset:${token}`);
+      }
+    } catch {
+      // Ignore Redis read failure and fall back to SQL
+    }
+
+    if (!userId) {
+      const pool = getPool();
+      const dbRes = await pool
+        .request()
+        .input('hash', sql.NVarChar, resetTokenHash)
+        .query<{ user_id: string }>(`
+          SELECT TOP 1 user_id
+          FROM user_sessions
+          WHERE refresh_token_hash = @hash
+            AND user_agent = 'PWD_RESET'
+            AND expires_at > GETUTCDATE()
+        `);
+      userId = dbRes.recordset[0]?.user_id ?? null;
+    }
+
     if (!userId) throw new Error('Invalid or expired reset token');
 
     const newHash = await hashPassword(newPassword);
     await userRepository.updateUser(userId, { password_hash: newHash });
     await userRepository.deleteAllUserSessions(userId);
-    await redis.del(`pwd_reset:${token}`);
+    try {
+      const redis = getRedis();
+      if (redis.status === 'ready') {
+        await redis.del(`pwd_reset:${token}`);
+      }
+    } catch {
+      // Ignore Redis cleanup failure
+    }
     await this.clearPermissionCache(userId);
 
     logger.info('Password reset completed', { userId });

@@ -3,10 +3,23 @@ import { getPool, sql } from '../config/database';
 import { sendSuccess, sendError } from '../utils/response';
 import { requirePermission } from '../middleware/permission.middleware';
 import { ivrService } from '../integrations/ivr.service';
+import { emitToRole } from '../events/socket.server';
 import { parseDateFrom, parseDateTo } from '../utils/date';
-import { z } from 'zod';
 
 const router = Router();
+
+const isUuid = (val?: string | null): boolean =>
+  !!val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
+
+const getLast10 = (phone?: string | null): string => {
+  const digits = String(phone || '').replace(/\D/g, '');
+  return digits.length >= 10 ? digits.slice(-10) : digits;
+};
+
+const toJsonStr = (val: unknown, fallback: string | null = null): string | null => {
+  if (val === undefined || val === null || val === '') return fallback;
+  return typeof val === 'string' ? val : JSON.stringify(val);
+};
 
 // =========================================================================
 // 1. DID NUMBERS & OPERATING HOURS
@@ -35,8 +48,24 @@ router.get('/dids', requirePermission('calling', 'ivr-settings', 'view'), async 
 });
 
 router.post('/dids', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
-  const { didNumber, label, region, timezone, forwardingType, forwardingTarget } = req.body;
-  if (!didNumber) { sendError(res, 'DID number is required', 400); return; }
+  const b = req.body || {};
+  const didNumber = b.didNumber ?? b.did_number;
+  const label = b.label;
+  const region = b.region;
+  const timezone = b.timezone;
+  const workingHoursFlowId = b.workingHoursFlowId ?? b.working_hours_flow_id ?? null;
+  const nonWorkingFlowId = b.nonWorkingFlowId ?? b.non_working_flow_id ?? null;
+  const breakHoursFlowId = b.breakHoursFlowId ?? b.break_hours_flow_id ?? null;
+  const holidayFlowId = b.holidayFlowId ?? b.holiday_flow_id ?? null;
+  const scheduleJson = toJsonStr(b.scheduleJson ?? b.schedule_json);
+  const holidaysJson = toJsonStr(b.holidaysJson ?? b.holidays_json);
+  const forwardingType = b.forwardingType ?? b.forwarding_type ?? 'none';
+  const forwardingTarget = b.forwardingTarget ?? b.forwarding_target ?? null;
+
+  if (!didNumber || !String(didNumber).trim()) {
+    sendError(res, 'DID number is required', 400);
+    return;
+  }
 
   try {
     const pool = getPool();
@@ -46,15 +75,33 @@ router.post('/dids', requirePermission('calling', 'ivr-settings', 'edit'), async
       .input('label', sql.NVarChar, label || 'Primary Virtual Number')
       .input('region', sql.NVarChar, region || 'India')
       .input('timezone', sql.NVarChar, timezone || 'Asia/Kolkata')
-      .input('forwarding_type', sql.NVarChar, forwardingType || 'none')
-      .input('forwarding_target', sql.NVarChar, forwardingTarget || null)
+      .input('working_hours_flow_id', sql.UniqueIdentifier, isUuid(workingHoursFlowId) ? workingHoursFlowId : null)
+      .input('non_working_flow_id', sql.UniqueIdentifier, isUuid(nonWorkingFlowId) ? nonWorkingFlowId : null)
+      .input('break_hours_flow_id', sql.UniqueIdentifier, isUuid(breakHoursFlowId) ? breakHoursFlowId : null)
+      .input('holiday_flow_id', sql.UniqueIdentifier, isUuid(holidayFlowId) ? holidayFlowId : null)
+      .input('schedule_json', sql.NVarChar, scheduleJson)
+      .input('holidays_json', sql.NVarChar, holidaysJson)
+      .input('forwarding_type', sql.NVarChar, forwardingType)
+      .input('forwarding_target', sql.NVarChar, forwardingTarget)
       .query(`
         IF NOT EXISTS (SELECT 1 FROM ivr_dids WHERE did_number = @did_number)
-          INSERT INTO ivr_dids (did_number, label, region, timezone, forwarding_type, forwarding_target)
+          INSERT INTO ivr_dids (did_number, label, region, timezone, working_hours_flow_id, non_working_flow_id, break_hours_flow_id, holiday_flow_id, schedule_json, holidays_json, forwarding_type, forwarding_target)
           OUTPUT INSERTED.*
-          VALUES (@did_number, @label, @region, @timezone, @forwarding_type, @forwarding_target)
+          VALUES (@did_number, @label, @region, @timezone, @working_hours_flow_id, @non_working_flow_id, @break_hours_flow_id, @holiday_flow_id, @schedule_json, @holidays_json, @forwarding_type, @forwarding_target)
         ELSE
-          UPDATE ivr_dids SET label = @label, region = @region, timezone = @timezone, forwarding_type = @forwarding_type, forwarding_target = @forwarding_target, updated_at = GETUTCDATE()
+          UPDATE ivr_dids SET
+            label = @label,
+            region = @region,
+            timezone = @timezone,
+            working_hours_flow_id = @working_hours_flow_id,
+            non_working_flow_id = @non_working_flow_id,
+            break_hours_flow_id = @break_hours_flow_id,
+            holiday_flow_id = @holiday_flow_id,
+            schedule_json = ISNULL(@schedule_json, schedule_json),
+            holidays_json = ISNULL(@holidays_json, holidays_json),
+            forwarding_type = @forwarding_type,
+            forwarding_target = @forwarding_target,
+            updated_at = GETUTCDATE()
           OUTPUT INSERTED.*
           WHERE did_number = @did_number
       `);
@@ -65,20 +112,23 @@ router.post('/dids', requirePermission('calling', 'ivr-settings', 'edit'), async
 });
 
 router.put('/dids/:id', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
-  const {
-    label,
-    region,
-    timezone,
-    isActive,
-    workingHoursFlowId,
-    nonWorkingFlowId,
-    breakHoursFlowId,
-    holidayFlowId,
-    scheduleJson,
-    holidaysJson,
-    forwardingType,
-    forwardingTarget,
-  } = req.body;
+  if (!isUuid(req.params.id)) {
+    sendError(res, 'Invalid DID ID format', 400);
+    return;
+  }
+  const b = req.body || {};
+  const label = b.label;
+  const region = b.region;
+  const timezone = b.timezone;
+  const isActive = b.isActive ?? b.is_active;
+  const workingHoursFlowId = b.workingHoursFlowId ?? b.working_hours_flow_id ?? null;
+  const nonWorkingFlowId = b.nonWorkingFlowId ?? b.non_working_flow_id ?? null;
+  const breakHoursFlowId = b.breakHoursFlowId ?? b.break_hours_flow_id ?? null;
+  const holidayFlowId = b.holidayFlowId ?? b.holiday_flow_id ?? null;
+  const scheduleJson = toJsonStr(b.scheduleJson ?? b.schedule_json);
+  const holidaysJson = toJsonStr(b.holidaysJson ?? b.holidays_json);
+  const forwardingType = b.forwardingType ?? b.forwarding_type ?? 'none';
+  const forwardingTarget = b.forwardingTarget ?? b.forwarding_target ?? null;
 
   try {
     const pool = getPool();
@@ -89,14 +139,14 @@ router.put('/dids/:id', requirePermission('calling', 'ivr-settings', 'edit'), as
       .input('region', sql.NVarChar, region ?? null)
       .input('timezone', sql.NVarChar, timezone ?? 'Asia/Kolkata')
       .input('is_active', sql.Bit, isActive !== undefined ? (isActive ? 1 : 0) : 1)
-      .input('working_hours_flow_id', sql.UniqueIdentifier, workingHoursFlowId || null)
-      .input('non_working_flow_id', sql.UniqueIdentifier, nonWorkingFlowId || null)
-      .input('break_hours_flow_id', sql.UniqueIdentifier, breakHoursFlowId || null)
-      .input('holiday_flow_id', sql.UniqueIdentifier, holidayFlowId || null)
-      .input('schedule_json', sql.NVarChar, scheduleJson ? (typeof scheduleJson === 'string' ? scheduleJson : JSON.stringify(scheduleJson)) : null)
-      .input('holidays_json', sql.NVarChar, holidaysJson ? (typeof holidaysJson === 'string' ? holidaysJson : JSON.stringify(holidaysJson)) : null)
-      .input('forwarding_type', sql.NVarChar, forwardingType ?? 'none')
-      .input('forwarding_target', sql.NVarChar, forwardingTarget ?? null)
+      .input('working_hours_flow_id', sql.UniqueIdentifier, isUuid(workingHoursFlowId) ? workingHoursFlowId : null)
+      .input('non_working_flow_id', sql.UniqueIdentifier, isUuid(nonWorkingFlowId) ? nonWorkingFlowId : null)
+      .input('break_hours_flow_id', sql.UniqueIdentifier, isUuid(breakHoursFlowId) ? breakHoursFlowId : null)
+      .input('holiday_flow_id', sql.UniqueIdentifier, isUuid(holidayFlowId) ? holidayFlowId : null)
+      .input('schedule_json', sql.NVarChar, scheduleJson)
+      .input('holidays_json', sql.NVarChar, holidaysJson)
+      .input('forwarding_type', sql.NVarChar, forwardingType)
+      .input('forwarding_target', sql.NVarChar, forwardingTarget)
       .query(`
         UPDATE ivr_dids SET
           label = ISNULL(@label, label),
@@ -121,6 +171,7 @@ router.put('/dids/:id', requirePermission('calling', 'ivr-settings', 'edit'), as
 });
 
 router.delete('/dids/:id', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
+  if (!isUuid(req.params.id)) { sendError(res, 'Invalid DID ID', 400); return; }
   try {
     const pool = getPool();
     await pool.request().input('id', sql.UniqueIdentifier, req.params.id).query('DELETE FROM ivr_dids WHERE id = @id');
@@ -137,16 +188,23 @@ router.post('/dids/sync', requirePermission('calling', 'ivr-settings', 'edit'), 
     let count = 0;
 
     for (const d of providerDids) {
-      const didNum = String(d.did || d.did_no || d.number || d.did_number || '').trim();
+      const isStr = typeof d === 'string';
+      const didNum = isStr ? d.trim() : String(d?.did_number || d?.did_no || d?.did || d?.number || '').trim();
       if (!didNum) continue;
+      const label = isStr ? 'IVR Virtual Number' : String(d.label || d.did_alias || d.name || d.title || 'IVR Virtual Number');
+      const region = isStr ? 'India' : String(d.region || d.circle || 'India');
+      const scheduleJson = !isStr && d.settings ? JSON.stringify(d.settings) : null;
+
       await pool
         .request()
         .input('did_number', sql.NVarChar, didNum)
-        .input('label', sql.NVarChar, String(d.label || d.name || d.title || 'IVR Virtual Number'))
-        .input('region', sql.NVarChar, String(d.region || d.circle || 'India'))
+        .input('label', sql.NVarChar, label)
+        .input('region', sql.NVarChar, region)
+        .input('schedule_json', sql.NVarChar, scheduleJson)
         .query(`
           IF NOT EXISTS (SELECT 1 FROM ivr_dids WHERE did_number = @did_number)
-            INSERT INTO ivr_dids (did_number, label, region) VALUES (@did_number, @label, @region)
+            INSERT INTO ivr_dids (did_number, label, region, schedule_json)
+            VALUES (@did_number, @label, @region, @schedule_json)
         `);
       count++;
     }
@@ -172,7 +230,13 @@ router.get('/call-routers', requirePermission('calling', 'ivr-settings', 'view')
 });
 
 router.post('/call-routers', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
-  const { callerNumber, didNumber, actionType, actionValue, priority } = req.body;
+  const b = req.body || {};
+  const callerNumber = b.callerNumber ?? b.caller_number;
+  const didNumber = b.didNumber ?? b.did_number;
+  const actionType = b.actionType ?? b.action_type;
+  const actionValue = b.actionValue ?? b.action_value;
+  const priority = b.priority ?? 1;
+
   if (!callerNumber || !actionType || !actionValue) {
     sendError(res, 'Caller number, action type and target value are required', 400);
     return;
@@ -183,7 +247,7 @@ router.post('/call-routers', requirePermission('calling', 'ivr-settings', 'edit'
       .request()
       .input('caller_number', sql.NVarChar, String(callerNumber).trim())
       .input('did_number', sql.NVarChar, didNumber ? String(didNumber).trim() : null)
-      .input('action_type', sql.NVarChar, actionType)
+      .input('action_type', sql.NVarChar, String(actionType))
       .input('action_value', sql.NVarChar, String(actionValue).trim())
       .input('priority', sql.Int, Number(priority || 1))
       .query(`
@@ -198,6 +262,7 @@ router.post('/call-routers', requirePermission('calling', 'ivr-settings', 'edit'
 });
 
 router.delete('/call-routers/:id', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
+  if (!isUuid(req.params.id)) { sendError(res, 'Invalid router rule ID', 400); return; }
   try {
     const pool = getPool();
     await pool.request().input('id', sql.UniqueIdentifier, req.params.id).query('DELETE FROM ivr_call_routers WHERE id = @id');
@@ -227,32 +292,43 @@ router.get('/call-flows', requirePermission('calling', 'ivr-settings', 'view'), 
 });
 
 router.post('/call-flows', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
-  const { name, description, flowType, welcomeAudioId, hasMenu, routingTargetType, routingTargetValue, nodesJson, edgesJson, triggerKeywords } = req.body;
-  if (!name) { sendError(res, 'Flow name is required', 400); return; }
+  const b = req.body || {};
+  const name = b.name;
+  const description = b.description ?? null;
+  const flowType = b.flowType ?? b.flow_type ?? 'basic';
+  const welcomeAudioId = b.welcomeAudioId ?? b.welcome_audio_id ?? null;
+  const hasMenu = b.hasMenu ?? b.has_menu ?? false;
+  const routingTargetType = b.routingTargetType ?? b.routing_target_type ?? 'department';
+  const routingTargetValue = b.routingTargetValue ?? b.routing_target_value ?? null;
+  const nodesJson = toJsonStr(b.nodesJson ?? b.nodes_json);
+  const edgesJson = toJsonStr(b.edgesJson ?? b.edges_json);
+  const triggerKeywords = b.triggerKeywords ?? b.trigger_keywords ?? null;
+
+  if (!name || !String(name).trim()) { sendError(res, 'Flow name is required', 400); return; }
 
   try {
     const pool = getPool();
     const providerRes = await ivrService.createCallFlow({
-      name,
-      flow_type: flowType || 'basic',
+      name: String(name).trim(),
+      flow_type: flowType,
       routing_target_type: routingTargetType,
       routing_target_value: routingTargetValue,
     });
 
-    const extId = providerRes.data?.flow_id || providerRes.data?.id || null;
+    const extId = providerRes.success ? (providerRes.data?.flow_id || providerRes.data?.id || null) : null;
     const result = await pool
       .request()
       .input('external_flow_id', sql.NVarChar, extId ? String(extId) : null)
-      .input('name', sql.NVarChar, name)
-      .input('description', sql.NVarChar, description || null)
-      .input('flow_type', sql.NVarChar, flowType || 'basic')
-      .input('welcome_audio_id', sql.UniqueIdentifier, welcomeAudioId || null)
+      .input('name', sql.NVarChar, String(name).trim())
+      .input('description', sql.NVarChar, description)
+      .input('flow_type', sql.NVarChar, String(flowType))
+      .input('welcome_audio_id', sql.UniqueIdentifier, isUuid(welcomeAudioId) ? welcomeAudioId : null)
       .input('has_menu', sql.Bit, hasMenu ? 1 : 0)
-      .input('routing_target_type', sql.NVarChar, routingTargetType || 'department')
-      .input('routing_target_value', sql.NVarChar, routingTargetValue || null)
-      .input('nodes_json', sql.NVarChar, nodesJson ? (typeof nodesJson === 'string' ? nodesJson : JSON.stringify(nodesJson)) : null)
-      .input('edges_json', sql.NVarChar, edgesJson ? (typeof edgesJson === 'string' ? edgesJson : JSON.stringify(edgesJson)) : null)
-      .input('trigger_keywords', sql.NVarChar, triggerKeywords || null)
+      .input('routing_target_type', sql.NVarChar, String(routingTargetType))
+      .input('routing_target_value', sql.NVarChar, routingTargetValue ? String(routingTargetValue) : null)
+      .input('nodes_json', sql.NVarChar, nodesJson)
+      .input('edges_json', sql.NVarChar, edgesJson)
+      .input('trigger_keywords', sql.NVarChar, triggerKeywords)
       .input('created_by', sql.UniqueIdentifier, req.user?.userId || null)
       .query(`
         INSERT INTO ivr_call_flows (external_flow_id, name, description, flow_type, welcome_audio_id, has_menu, routing_target_type, routing_target_value, nodes_json, edges_json, trigger_keywords, created_by)
@@ -260,29 +336,47 @@ router.post('/call-flows', requirePermission('calling', 'ivr-settings', 'edit'),
         VALUES (@external_flow_id, @name, @description, @flow_type, @welcome_audio_id, @has_menu, @routing_target_type, @routing_target_value, @nodes_json, @edges_json, @trigger_keywords, @created_by)
       `);
 
-    sendSuccess(res, result.recordset[0], 'Call flow created', 201);
+    sendSuccess(
+      res,
+      { ...result.recordset[0], providerSynced: providerRes.success, providerMessage: providerRes.message },
+      'Call flow created',
+      201
+    );
   } catch (err: any) {
     sendError(res, err.message, 500);
   }
 });
 
 router.put('/call-flows/:id', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
-  const { name, description, flowType, welcomeAudioId, hasMenu, routingTargetType, routingTargetValue, nodesJson, edgesJson, triggerKeywords, isActive } = req.body;
+  if (!isUuid(req.params.id)) { sendError(res, 'Invalid call flow ID', 400); return; }
+  const b = req.body || {};
+  const name = b.name;
+  const description = b.description ?? null;
+  const flowType = b.flowType ?? b.flow_type ?? 'basic';
+  const welcomeAudioId = b.welcomeAudioId ?? b.welcome_audio_id ?? null;
+  const hasMenu = b.hasMenu ?? b.has_menu ?? false;
+  const routingTargetType = b.routingTargetType ?? b.routing_target_type ?? 'department';
+  const routingTargetValue = b.routingTargetValue ?? b.routing_target_value ?? null;
+  const nodesJson = toJsonStr(b.nodesJson ?? b.nodes_json);
+  const edgesJson = toJsonStr(b.edgesJson ?? b.edges_json);
+  const triggerKeywords = b.triggerKeywords ?? b.trigger_keywords ?? null;
+  const isActive = b.isActive ?? b.is_active;
+
   try {
     const pool = getPool();
     await pool
       .request()
       .input('id', sql.UniqueIdentifier, req.params.id)
-      .input('name', sql.NVarChar, name)
-      .input('description', sql.NVarChar, description || null)
-      .input('flow_type', sql.NVarChar, flowType || 'basic')
-      .input('welcome_audio_id', sql.UniqueIdentifier, welcomeAudioId || null)
+      .input('name', sql.NVarChar, name ?? null)
+      .input('description', sql.NVarChar, description)
+      .input('flow_type', sql.NVarChar, String(flowType))
+      .input('welcome_audio_id', sql.UniqueIdentifier, isUuid(welcomeAudioId) ? welcomeAudioId : null)
       .input('has_menu', sql.Bit, hasMenu ? 1 : 0)
-      .input('routing_target_type', sql.NVarChar, routingTargetType || 'department')
-      .input('routing_target_value', sql.NVarChar, routingTargetValue || null)
-      .input('nodes_json', sql.NVarChar, nodesJson ? (typeof nodesJson === 'string' ? nodesJson : JSON.stringify(nodesJson)) : null)
-      .input('edges_json', sql.NVarChar, edgesJson ? (typeof edgesJson === 'string' ? edgesJson : JSON.stringify(edgesJson)) : null)
-      .input('trigger_keywords', sql.NVarChar, triggerKeywords || null)
+      .input('routing_target_type', sql.NVarChar, String(routingTargetType))
+      .input('routing_target_value', sql.NVarChar, routingTargetValue ? String(routingTargetValue) : null)
+      .input('nodes_json', sql.NVarChar, nodesJson)
+      .input('edges_json', sql.NVarChar, edgesJson)
+      .input('trigger_keywords', sql.NVarChar, triggerKeywords)
       .input('is_active', sql.Bit, isActive !== undefined ? (isActive ? 1 : 0) : 1)
       .query(`
         UPDATE ivr_call_flows SET
@@ -307,6 +401,7 @@ router.put('/call-flows/:id', requirePermission('calling', 'ivr-settings', 'edit
 });
 
 router.delete('/call-flows/:id', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
+  if (!isUuid(req.params.id)) { sendError(res, 'Invalid call flow ID', 400); return; }
   try {
     const pool = getPool();
     await pool.request().input('id', sql.UniqueIdentifier, req.params.id).query('DELETE FROM ivr_call_flows WHERE id = @id');
@@ -350,7 +445,7 @@ router.post('/call-flows/sync', requirePermission('calling', 'ivr-settings', 'ed
 // 4. IVR DEPARTMENTS & CALL QUEUES
 // =========================================================================
 
-router.get('/departments', requirePermission('calling', 'agents', 'view'), async (_req: Request, res: Response) => {
+router.get('/departments', requirePermission('calling', 'ivr-settings', 'view'), async (_req: Request, res: Response) => {
   try {
     const pool = getPool();
     const resDb = await pool.request().query(`
@@ -365,21 +460,30 @@ router.get('/departments', requirePermission('calling', 'agents', 'view'), async
   }
 });
 
-router.post('/departments', requirePermission('calling', 'agents', 'view'), async (req: Request, res: Response) => {
-  const { name, description, callType, stickyAgent, ringingTime, agentIds, reportingManagerId } = req.body;
-  if (!name) { sendError(res, 'Department name required', 400); return; }
+router.post('/departments', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
+  const b = req.body || {};
+  const name = b.name;
+  const description = b.description ?? null;
+  const callType = b.callType ?? b.call_type ?? 'Parallel';
+  const stickyAgent = b.stickyAgent ?? b.sticky_agent ?? false;
+  const ringingTime = b.ringingTime ?? b.ringing_time ?? 30;
+  const rawAgentIds = b.agentIds ?? b.agent_ids_json ?? [];
+  const reportingManagerId = b.reportingManagerId ?? b.reporting_manager_id ?? null;
+
+  if (!name || !String(name).trim()) { sendError(res, 'Department name required', 400); return; }
 
   try {
     const pool = getPool();
+    const agentIdsJson = typeof rawAgentIds === 'string' ? rawAgentIds : JSON.stringify(rawAgentIds);
     const result = await pool
       .request()
-      .input('name', sql.NVarChar, name)
-      .input('description', sql.NVarChar, description || null)
-      .input('call_type', sql.NVarChar, callType || 'Parallel')
+      .input('name', sql.NVarChar, String(name).trim())
+      .input('description', sql.NVarChar, description)
+      .input('call_type', sql.NVarChar, String(callType))
       .input('sticky_agent', sql.Bit, stickyAgent ? 1 : 0)
       .input('ringing_time', sql.Int, Number(ringingTime || 30))
-      .input('agent_ids_json', sql.NVarChar, JSON.stringify(agentIds || []))
-      .input('reporting_manager_id', sql.UniqueIdentifier, reportingManagerId || null)
+      .input('agent_ids_json', sql.NVarChar, agentIdsJson)
+      .input('reporting_manager_id', sql.UniqueIdentifier, isUuid(reportingManagerId) ? reportingManagerId : null)
       .query(`
         INSERT INTO ivr_departments (name, description, call_type, sticky_agent, ringing_time, agent_ids_json, reporting_manager_id)
         OUTPUT INSERTED.*
@@ -391,20 +495,31 @@ router.post('/departments', requirePermission('calling', 'agents', 'view'), asyn
   }
 });
 
-router.put('/departments/:id', requirePermission('calling', 'agents', 'view'), async (req: Request, res: Response) => {
-  const { name, description, callType, stickyAgent, ringingTime, agentIds, reportingManagerId, isActive } = req.body;
+router.put('/departments/:id', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
+  if (!isUuid(req.params.id)) { sendError(res, 'Invalid department ID', 400); return; }
+  const b = req.body || {};
+  const name = b.name;
+  const description = b.description ?? null;
+  const callType = b.callType ?? b.call_type ?? 'Parallel';
+  const stickyAgent = b.stickyAgent ?? b.sticky_agent ?? false;
+  const ringingTime = b.ringingTime ?? b.ringing_time ?? 30;
+  const rawAgentIds = b.agentIds ?? b.agent_ids_json ?? [];
+  const reportingManagerId = b.reportingManagerId ?? b.reporting_manager_id ?? null;
+  const isActive = b.isActive ?? b.is_active;
+
   try {
     const pool = getPool();
+    const agentIdsJson = typeof rawAgentIds === 'string' ? rawAgentIds : JSON.stringify(rawAgentIds);
     await pool
       .request()
       .input('id', sql.UniqueIdentifier, req.params.id)
-      .input('name', sql.NVarChar, name)
-      .input('description', sql.NVarChar, description || null)
-      .input('call_type', sql.NVarChar, callType || 'Parallel')
+      .input('name', sql.NVarChar, name ?? null)
+      .input('description', sql.NVarChar, description)
+      .input('call_type', sql.NVarChar, String(callType))
       .input('sticky_agent', sql.Bit, stickyAgent ? 1 : 0)
       .input('ringing_time', sql.Int, Number(ringingTime || 30))
-      .input('agent_ids_json', sql.NVarChar, JSON.stringify(agentIds || []))
-      .input('reporting_manager_id', sql.UniqueIdentifier, reportingManagerId || null)
+      .input('agent_ids_json', sql.NVarChar, agentIdsJson)
+      .input('reporting_manager_id', sql.UniqueIdentifier, isUuid(reportingManagerId) ? reportingManagerId : null)
       .input('is_active', sql.Bit, isActive !== undefined ? (isActive ? 1 : 0) : 1)
       .query(`
         UPDATE ivr_departments SET
@@ -425,7 +540,8 @@ router.put('/departments/:id', requirePermission('calling', 'agents', 'view'), a
   }
 });
 
-router.delete('/departments/:id', requirePermission('calling', 'agents', 'view'), async (req: Request, res: Response) => {
+router.delete('/departments/:id', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
+  if (!isUuid(req.params.id)) { sendError(res, 'Invalid department ID', 400); return; }
   try {
     const pool = getPool();
     await pool.request().input('id', sql.UniqueIdentifier, req.params.id).query('DELETE FROM ivr_departments WHERE id = @id');
@@ -435,7 +551,8 @@ router.delete('/departments/:id', requirePermission('calling', 'agents', 'view')
   }
 });
 
-router.get('/departments/:id/report', requirePermission('calling', 'agents', 'view'), async (req: Request, res: Response) => {
+router.get('/departments/:id/report', requirePermission('calling', 'ivr-settings', 'view'), async (req: Request, res: Response) => {
+  if (!isUuid(req.params.id)) { sendError(res, 'Invalid department ID', 400); return; }
   try {
     const pool = getPool();
     const deptRes = await pool.request().input('id', sql.UniqueIdentifier, req.params.id).query('SELECT * FROM ivr_departments WHERE id = @id');
@@ -445,17 +562,17 @@ router.get('/departments/:id/report', requirePermission('calling', 'agents', 'vi
     let agentIds: string[] = [];
     try { agentIds = JSON.parse(dept.agent_ids_json || '[]'); } catch {}
 
-    if (agentIds.length === 0) {
-      sendSuccess(res, { department: dept, agents: [] });
+    const safeList = Array.isArray(agentIds) ? agentIds.filter((id) => isUuid(id)) : [];
+    if (safeList.length === 0) {
+      sendSuccess(res, {
+        department: dept,
+        summary: { totalCalls: 0, answeredCalls: 0, missedCalls: 0, avgDuration: 0 },
+        agents: [],
+      });
       return;
     }
 
-    const safeIds = agentIds.filter((id) => /^[0-9a-f-]{36}$/i.test(id)).map((id) => `'${id}'`).join(',');
-    if (!safeIds) {
-      sendSuccess(res, { department: dept, agents: [] });
-      return;
-    }
-
+    const safeIds = safeList.map((id) => `'${id}'`).join(',');
     const reportRes = await pool.request().query(`
       SELECT
         u.id,
@@ -471,14 +588,29 @@ router.get('/departments/:id/report', requirePermission('calling', 'agents', 'vi
       GROUP BY u.id, u.first_name, u.last_name, u.ivr_extension
     `);
 
-    sendSuccess(res, { department: dept, agents: reportRes.recordset });
+    const agents = reportRes.recordset || [];
+    const totalCalls = agents.reduce((acc: number, a: any) => acc + Number(a.total_calls || 0), 0);
+    const answeredCalls = agents.reduce((acc: number, a: any) => acc + Number(a.answered_calls || 0), 0);
+    const missedCalls = agents.reduce((acc: number, a: any) => acc + Number(a.missed_calls || 0), 0);
+    const totalDur = agents.reduce((acc: number, a: any) => acc + Number(a.total_duration || 0), 0);
+
+    sendSuccess(res, {
+      department: dept,
+      summary: {
+        totalCalls,
+        answeredCalls,
+        missedCalls,
+        avgDuration: totalCalls > 0 ? Math.round(totalDur / totalCalls) : 0,
+      },
+      agents,
+    });
   } catch (err: any) {
     sendError(res, err.message, 500);
   }
 });
 
 // Call Queues
-router.get('/queues', requirePermission('calling', 'agents', 'view'), async (_req: Request, res: Response) => {
+router.get('/queues', requirePermission('calling', 'ivr-settings', 'view'), async (_req: Request, res: Response) => {
   try {
     const pool = getPool();
     const resDb = await pool.request().query('SELECT * FROM ivr_call_queues ORDER BY created_at DESC');
@@ -488,21 +620,30 @@ router.get('/queues', requirePermission('calling', 'agents', 'view'), async (_re
   }
 });
 
-router.post('/queues', requirePermission('calling', 'agents', 'view'), async (req: Request, res: Response) => {
-  const { name, strategy, maxQueueLength, retryTime, agentRestTime, agentRingTime, agentIds } = req.body;
-  if (!name) { sendError(res, 'Queue name required', 400); return; }
+router.post('/queues', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
+  const b = req.body || {};
+  const name = b.name;
+  const strategy = b.strategy ?? 'Ring All';
+  const maxQueueLength = b.maxQueueLength ?? b.max_queue_length ?? 0;
+  const retryTime = b.retryTime ?? b.retry_time ?? 15;
+  const agentRestTime = b.agentRestTime ?? b.agent_rest_time ?? 10;
+  const agentRingTime = b.agentRingTime ?? b.agent_ring_time ?? 30;
+  const rawAgentIds = b.agentIds ?? b.agent_ids_json ?? [];
+
+  if (!name || !String(name).trim()) { sendError(res, 'Queue name required', 400); return; }
 
   try {
     const pool = getPool();
+    const agentIdsJson = typeof rawAgentIds === 'string' ? rawAgentIds : JSON.stringify(rawAgentIds);
     const result = await pool
       .request()
-      .input('name', sql.NVarChar, name)
-      .input('strategy', sql.NVarChar, strategy || 'Ring All')
+      .input('name', sql.NVarChar, String(name).trim())
+      .input('strategy', sql.NVarChar, String(strategy))
       .input('max_queue_length', sql.Int, Number(maxQueueLength || 0))
       .input('retry_time', sql.Int, Number(retryTime || 15))
       .input('agent_rest_time', sql.Int, Number(agentRestTime || 10))
       .input('agent_ring_time', sql.Int, Number(agentRingTime || 30))
-      .input('agent_ids_json', sql.NVarChar, JSON.stringify(agentIds || []))
+      .input('agent_ids_json', sql.NVarChar, agentIdsJson)
       .query(`
         INSERT INTO ivr_call_queues (name, strategy, max_queue_length, retry_time, agent_rest_time, agent_ring_time, agent_ids_json)
         OUTPUT INSERTED.*
@@ -514,20 +655,31 @@ router.post('/queues', requirePermission('calling', 'agents', 'view'), async (re
   }
 });
 
-router.put('/queues/:id', requirePermission('calling', 'agents', 'view'), async (req: Request, res: Response) => {
-  const { name, strategy, maxQueueLength, retryTime, agentRestTime, agentRingTime, agentIds, isActive } = req.body;
+router.put('/queues/:id', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
+  if (!isUuid(req.params.id)) { sendError(res, 'Invalid queue ID', 400); return; }
+  const b = req.body || {};
+  const name = b.name;
+  const strategy = b.strategy ?? 'Ring All';
+  const maxQueueLength = b.maxQueueLength ?? b.max_queue_length ?? 0;
+  const retryTime = b.retryTime ?? b.retry_time ?? 15;
+  const agentRestTime = b.agentRestTime ?? b.agent_rest_time ?? 10;
+  const agentRingTime = b.agentRingTime ?? b.agent_ring_time ?? 30;
+  const rawAgentIds = b.agentIds ?? b.agent_ids_json ?? [];
+  const isActive = b.isActive ?? b.is_active;
+
   try {
     const pool = getPool();
+    const agentIdsJson = typeof rawAgentIds === 'string' ? rawAgentIds : JSON.stringify(rawAgentIds);
     await pool
       .request()
       .input('id', sql.UniqueIdentifier, req.params.id)
-      .input('name', sql.NVarChar, name)
-      .input('strategy', sql.NVarChar, strategy || 'Ring All')
+      .input('name', sql.NVarChar, name ?? null)
+      .input('strategy', sql.NVarChar, String(strategy))
       .input('max_queue_length', sql.Int, Number(maxQueueLength || 0))
       .input('retry_time', sql.Int, Number(retryTime || 15))
       .input('agent_rest_time', sql.Int, Number(agentRestTime || 10))
       .input('agent_ring_time', sql.Int, Number(agentRingTime || 30))
-      .input('agent_ids_json', sql.NVarChar, JSON.stringify(agentIds || []))
+      .input('agent_ids_json', sql.NVarChar, agentIdsJson)
       .input('is_active', sql.Bit, isActive !== undefined ? (isActive ? 1 : 0) : 1)
       .query(`
         UPDATE ivr_call_queues SET
@@ -548,7 +700,8 @@ router.put('/queues/:id', requirePermission('calling', 'agents', 'view'), async 
   }
 });
 
-router.delete('/queues/:id', requirePermission('calling', 'agents', 'view'), async (req: Request, res: Response) => {
+router.delete('/queues/:id', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
+  if (!isUuid(req.params.id)) { sendError(res, 'Invalid queue ID', 400); return; }
   try {
     const pool = getPool();
     await pool.request().input('id', sql.UniqueIdentifier, req.params.id).query('DELETE FROM ivr_call_queues WHERE id = @id');
@@ -573,19 +726,27 @@ router.get('/audios', requirePermission('calling', 'ivr-settings', 'view'), asyn
 });
 
 router.post('/audios', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
-  const { name, category, sourceType, languageCode, ttsText, fileUrl, isMohEnabled } = req.body;
-  if (!name) { sendError(res, 'Audio name is required', 400); return; }
+  const b = req.body || {};
+  const name = b.name;
+  const category = b.category ?? 'greeting';
+  const sourceType = b.sourceType ?? b.source_type ?? 'tts';
+  const languageCode = b.languageCode ?? b.language_code ?? 'en-IN';
+  const ttsText = b.ttsText ?? b.tts_text ?? null;
+  const fileUrl = b.fileUrl ?? b.file_url ?? null;
+  const isMohEnabled = b.isMohEnabled ?? b.is_moh_enabled ?? false;
+
+  if (!name || !String(name).trim()) { sendError(res, 'Audio name is required', 400); return; }
 
   try {
     const pool = getPool();
     const result = await pool
       .request()
-      .input('name', sql.NVarChar, name)
-      .input('category', sql.NVarChar, category || 'greeting')
-      .input('source_type', sql.NVarChar, sourceType || 'tts')
-      .input('language_code', sql.NVarChar, languageCode || 'en-IN')
-      .input('tts_text', sql.NVarChar, ttsText || null)
-      .input('file_url', sql.NVarChar, fileUrl || null)
+      .input('name', sql.NVarChar, String(name).trim())
+      .input('category', sql.NVarChar, String(category))
+      .input('source_type', sql.NVarChar, String(sourceType))
+      .input('language_code', sql.NVarChar, String(languageCode))
+      .input('tts_text', sql.NVarChar, ttsText)
+      .input('file_url', sql.NVarChar, fileUrl)
       .input('is_moh_enabled', sql.Bit, isMohEnabled ? 1 : 0)
       .input('created_by', sql.UniqueIdentifier, req.user?.userId || null)
       .query(`
@@ -600,6 +761,7 @@ router.post('/audios', requirePermission('calling', 'ivr-settings', 'edit'), asy
 });
 
 router.patch('/audios/:id/toggle-moh', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
+  if (!isUuid(req.params.id)) { sendError(res, 'Invalid audio ID', 400); return; }
   try {
     const pool = getPool();
     await pool
@@ -613,6 +775,7 @@ router.patch('/audios/:id/toggle-moh', requirePermission('calling', 'ivr-setting
 });
 
 router.delete('/audios/:id', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
+  if (!isUuid(req.params.id)) { sendError(res, 'Invalid audio ID', 400); return; }
   try {
     const pool = getPool();
     const rec = await pool
@@ -682,25 +845,30 @@ router.get('/blocked-numbers', requirePermission('calling', 'history', 'view'), 
   }
 });
 
-router.post('/blocked-numbers', requirePermission('calling', 'history', 'view'), async (req: Request, res: Response) => {
+router.post('/blocked-numbers', requirePermission('calling', 'click-to-call', 'create'), async (req: Request, res: Response) => {
   const { phone, reason } = req.body;
-  if (!phone) { sendError(res, 'Phone number required', 400); return; }
+  const cleanPhone = String(phone || '').trim();
+  const last10 = getLast10(cleanPhone);
+  if (!cleanPhone || last10.length < 7) {
+    sendError(res, 'Valid phone number required', 400);
+    return;
+  }
 
   try {
     const pool = getPool();
-    const cleanPhone = String(phone).trim();
     const result = await pool
       .request()
       .input('phone', sql.NVarChar, cleanPhone)
+      .input('last10', sql.NVarChar, `%${last10}`)
       .input('reason', sql.NVarChar, reason || 'Manually blocked from CRM')
       .input('blocked_by', sql.UniqueIdentifier, req.user?.userId || null)
       .query(`
-        IF NOT EXISTS (SELECT 1 FROM ivr_blocked_numbers WHERE phone = @phone AND is_active = 1)
+        IF NOT EXISTS (SELECT 1 FROM ivr_blocked_numbers WHERE is_active = 1 AND phone LIKE @last10)
           INSERT INTO ivr_blocked_numbers (phone, reason, blocked_by)
           OUTPUT INSERTED.*
           VALUES (@phone, @reason, @blocked_by)
         ELSE
-          SELECT TOP 1 * FROM ivr_blocked_numbers WHERE phone = @phone AND is_active = 1
+          SELECT TOP 1 * FROM ivr_blocked_numbers WHERE is_active = 1 AND phone LIKE @last10
       `);
     sendSuccess(res, result.recordset[0], 'Caller blocked successfully', 201);
   } catch (err: any) {
@@ -708,7 +876,8 @@ router.post('/blocked-numbers', requirePermission('calling', 'history', 'view'),
   }
 });
 
-router.delete('/blocked-numbers/:id', requirePermission('calling', 'history', 'view'), async (req: Request, res: Response) => {
+router.delete('/blocked-numbers/:id', requirePermission('calling', 'click-to-call', 'create'), async (req: Request, res: Response) => {
+  if (!isUuid(req.params.id)) { sendError(res, 'Invalid blocklist entry ID', 400); return; }
   try {
     const pool = getPool();
     await pool.request().input('id', sql.UniqueIdentifier, req.params.id).query('UPDATE ivr_blocked_numbers SET is_active = 0 WHERE id = @id');
@@ -722,7 +891,7 @@ router.delete('/blocked-numbers/:id', requirePermission('calling', 'history', 'v
 // 7. NUMBER MASKING (CLICK CONNECT)
 // =========================================================================
 
-router.get('/click-connect', requirePermission('calling', 'click-to-call', 'view'), async (_req: Request, res: Response) => {
+router.get('/click-connect', requirePermission('calling', 'click-to-call', 'create'), async (_req: Request, res: Response) => {
   try {
     const pool = getPool();
     const resDb = await pool.request().query(`
@@ -738,13 +907,37 @@ router.get('/click-connect', requirePermission('calling', 'click-to-call', 'view
 });
 
 router.post('/click-connect', requirePermission('calling', 'click-to-call', 'create'), async (req: Request, res: Response) => {
-  const { firstPhone, secondPhone, did, didToBeUsed, timeout, mode, expiry } = req.body;
+  const b = req.body || {};
+  const firstPhone = String(b.firstPhone ?? b.first_phone ?? '').trim();
+  const secondPhone = String(b.secondPhone ?? b.second_phone ?? '').trim();
+  const did = b.did ? String(b.did).trim() : undefined;
+  const didToBeUsed = b.didToBeUsed ?? b.did_to_be_used;
+  const timeout = b.timeout ?? 60;
+  const mode = b.mode === 'persistent' ? 'persistent' : 'single';
+  const expiry = Number(b.expiry ?? b.expiry_seconds ?? 3600);
+
   if (!firstPhone || !secondPhone) {
     sendError(res, 'Both first phone and second phone numbers are required', 400);
     return;
   }
 
   try {
+    const pool = getPool();
+    // Enforce blocklist validation on both masked parties
+    for (const num of [firstPhone, secondPhone]) {
+      const l10 = getLast10(num);
+      if (l10.length >= 7) {
+        const blk = await pool
+          .request()
+          .input('last10', sql.NVarChar, `%${l10}`)
+          .query<{ id: string; reason: string }>('SELECT TOP 1 id, reason FROM ivr_blocked_numbers WHERE is_active = 1 AND phone LIKE @last10');
+        if (blk.recordset[0]) {
+          sendError(res, `Number ${num} is blocked (${blk.recordset[0].reason || 'Blocked'}). Unblock before initiating Click Connect.`, 403);
+          return;
+        }
+      }
+    }
+
     const creds = await ivrService.getCredentials();
     const activeDid = did || creds.did;
 
@@ -754,11 +947,10 @@ router.post('/click-connect', requirePermission('calling', 'click-to-call', 'cre
       did: activeDid,
       didToBeUsed,
       timeout: Number(timeout || 60),
-      mode: mode === 'persistent' ? 'persistent' : 'single',
-      expiry: Number(expiry || 3600),
+      mode,
+      expiry,
     });
 
-    const pool = getPool();
     const saved = await pool
       .request()
       .input('external_log_id', sql.NVarChar, result.logId || null)
@@ -766,8 +958,8 @@ router.post('/click-connect', requirePermission('calling', 'click-to-call', 'cre
       .input('second_phone', sql.NVarChar, secondPhone)
       .input('did', sql.NVarChar, activeDid)
       .input('did_to_be_used', sql.NVarChar, didToBeUsed || activeDid)
-      .input('mode', sql.NVarChar, mode === 'persistent' ? 'persistent' : 'single')
-      .input('expiry_seconds', sql.Int, Number(expiry || 3600))
+      .input('mode', sql.NVarChar, mode)
+      .input('expiry_seconds', sql.Int, expiry)
       .input('status', sql.NVarChar, result.success ? 'connected' : 'failed')
       .input('created_by', sql.UniqueIdentifier, req.user?.userId || null)
       .query(`
@@ -777,7 +969,7 @@ router.post('/click-connect', requirePermission('calling', 'click-to-call', 'cre
       `);
 
     if (!result.success) {
-      sendError(res, result.message || 'Click Connect failed', 503);
+      sendError(res, result.message || 'Click Connect failed at IVR provider', 503);
       return;
     }
 
@@ -787,7 +979,7 @@ router.post('/click-connect', requirePermission('calling', 'click-to-call', 'cre
   }
 });
 
-router.post('/click-connect/sync', requirePermission('calling', 'click-to-call', 'view'), async (_req: Request, res: Response) => {
+router.post('/click-connect/sync', requirePermission('calling', 'click-to-call', 'create'), async (_req: Request, res: Response) => {
   try {
     const todayStr = new Date().toISOString().split('T')[0];
     const pastWeekStr = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
@@ -825,7 +1017,7 @@ router.post('/click-connect/sync', requirePermission('calling', 'click-to-call',
 // 8. DIAL LISTS, TEXT TEMPLATES, CUSTOMER LISTS & DIAL TRIGGERS
 // =========================================================================
 
-router.get('/dial-lists', requirePermission('calling', 'click-to-call', 'view'), async (_req: Request, res: Response) => {
+router.get('/dial-lists', requirePermission('calling', 'click-to-call', 'create'), async (_req: Request, res: Response) => {
   try {
     const pool = getPool();
     const resDb = await pool.request().query('SELECT * FROM ivr_dial_lists ORDER BY created_at DESC');
@@ -836,16 +1028,21 @@ router.get('/dial-lists', requirePermission('calling', 'click-to-call', 'view'),
 });
 
 router.post('/dial-lists', requirePermission('calling', 'click-to-call', 'create'), async (req: Request, res: Response) => {
-  const { name, description, numbers, assignedAgents } = req.body;
-  if (!name) { sendError(res, 'Dial list name is required', 400); return; }
+  const b = req.body || {};
+  const name = b.name;
+  const description = b.description ?? null;
+  const numbers = b.numbers ?? b.numbers_json ?? [];
+  const assignedAgents = b.assignedAgents ?? b.assigned_agents_json ?? [];
+
+  if (!name || !String(name).trim()) { sendError(res, 'Dial list name is required', 400); return; }
   try {
     const pool = getPool();
     const result = await pool
       .request()
-      .input('name', sql.NVarChar, name)
-      .input('description', sql.NVarChar, description || null)
-      .input('numbers_json', sql.NVarChar, JSON.stringify(numbers || []))
-      .input('assigned_agents_json', sql.NVarChar, JSON.stringify(assignedAgents || []))
+      .input('name', sql.NVarChar, String(name).trim())
+      .input('description', sql.NVarChar, description)
+      .input('numbers_json', sql.NVarChar, typeof numbers === 'string' ? numbers : JSON.stringify(numbers))
+      .input('assigned_agents_json', sql.NVarChar, typeof assignedAgents === 'string' ? assignedAgents : JSON.stringify(assignedAgents))
       .input('created_by', sql.UniqueIdentifier, req.user?.userId || null)
       .query(`
         INSERT INTO ivr_dial_lists (name, description, numbers_json, assigned_agents_json, created_by)
@@ -859,6 +1056,7 @@ router.post('/dial-lists', requirePermission('calling', 'click-to-call', 'create
 });
 
 router.delete('/dial-lists/:id', requirePermission('calling', 'click-to-call', 'create'), async (req: Request, res: Response) => {
+  if (!isUuid(req.params.id)) { sendError(res, 'Invalid dial list ID', 400); return; }
   try {
     const pool = getPool();
     await pool.request().input('id', sql.UniqueIdentifier, req.params.id).query('DELETE FROM ivr_dial_lists WHERE id = @id');
@@ -879,27 +1077,36 @@ router.get('/text-templates', requirePermission('calling', 'campaigns', 'view'),
 });
 
 router.post('/text-templates', requirePermission('calling', 'campaigns', 'create'), async (req: Request, res: Response) => {
-  const { name, templateType, content, languageCode } = req.body;
+  const b = req.body || {};
+  const name = b.name;
+  const templateType = b.templateType ?? b.template_type ?? 'single';
+  const content = b.content ?? b.text;
+  const languageCode = b.languageCode ?? b.language_code ?? 'en-IN';
   if (!name || !content) { sendError(res, 'Name and template text content are required', 400); return; }
 
   try {
-    const providerRes = await ivrService.createTextTemplate({ name, text: content, type: templateType || 'single' });
-    const extId = providerRes.data?.id || providerRes.data?.template_id || null;
+    const providerRes = await ivrService.createTextTemplate({ name: String(name), text: String(content), type: String(templateType) });
+    const extId = providerRes.success ? (providerRes.data?.id || providerRes.data?.template_id || null) : null;
     const pool = getPool();
     const result = await pool
       .request()
       .input('external_template_id', sql.NVarChar, extId ? String(extId) : null)
-      .input('name', sql.NVarChar, name)
-      .input('template_type', sql.NVarChar, templateType || 'single')
-      .input('content', sql.NVarChar, content)
-      .input('language_code', sql.NVarChar, languageCode || 'en-IN')
+      .input('name', sql.NVarChar, String(name).trim())
+      .input('template_type', sql.NVarChar, String(templateType))
+      .input('content', sql.NVarChar, String(content))
+      .input('language_code', sql.NVarChar, String(languageCode))
       .input('created_by', sql.UniqueIdentifier, req.user?.userId || null)
       .query(`
         INSERT INTO ivr_text_templates (external_template_id, name, template_type, content, language_code, created_by)
         OUTPUT INSERTED.*
         VALUES (@external_template_id, @name, @template_type, @content, @language_code, @created_by)
       `);
-    sendSuccess(res, result.recordset[0], 'TTS text template created', 201);
+    sendSuccess(
+      res,
+      { ...result.recordset[0], providerSynced: providerRes.success, providerMessage: providerRes.message },
+      'TTS text template created',
+      201
+    );
   } catch (err: any) {
     sendError(res, err.message, 500);
   }
@@ -952,7 +1159,7 @@ router.post('/customer-lists', requirePermission('calling', 'campaigns', 'create
 
   try {
     const providerRes = await ivrService.createCustomerList({ name, description });
-    const extId = providerRes.data?.id || providerRes.data?.list_id || null;
+    const extId = providerRes.success ? (providerRes.data?.id || providerRes.data?.list_id || null) : null;
     const contactsArr = Array.isArray(contacts) ? contacts : [];
     const pool = getPool();
     const result = await pool
@@ -968,7 +1175,12 @@ router.post('/customer-lists', requirePermission('calling', 'campaigns', 'create
         OUTPUT INSERTED.*
         VALUES (@external_list_id, @name, @description, @contacts_json, @contact_count, @created_by)
       `);
-    sendSuccess(res, result.recordset[0], 'Customer list created', 201);
+    sendSuccess(
+      res,
+      { ...result.recordset[0], providerSynced: providerRes.success, providerMessage: providerRes.message },
+      'Customer list created',
+      201
+    );
   } catch (err: any) {
     sendError(res, err.message, 500);
   }
@@ -1003,19 +1215,80 @@ router.post('/customer-lists/sync', requirePermission('calling', 'campaigns', 'v
   }
 });
 
+router.get('/dialers', requirePermission('calling', 'campaigns', 'view'), async (_req: Request, res: Response) => {
+  try {
+    const providerDialers = await ivrService.getDialersList();
+    sendSuccess(res, providerDialers);
+  } catch (err: any) {
+    sendError(res, err.message, 500);
+  }
+});
+
+router.post('/dial-by-flow', requirePermission('calling', 'campaigns', 'create'), async (req: Request, res: Response) => {
+  const b = req.body || {};
+  const did = String(b.did || '').trim();
+  const flowId = String(b.flowId ?? b.flow_id ?? '').trim();
+  const phone = String(b.phone || '').trim();
+  if (!phone || !flowId) { sendError(res, 'Phone and flow_id are required', 400); return; }
+
+  try {
+    const pool = getPool();
+    const l10 = getLast10(phone);
+    if (l10.length >= 7) {
+      const blk = await pool.request().input('l10', sql.NVarChar, `%${l10}`).query('SELECT TOP 1 id FROM ivr_blocked_numbers WHERE is_active = 1 AND phone LIKE @l10');
+      if (blk.recordset[0]) { sendError(res, 'Number is blocked in IVR blocklist', 403); return; }
+    }
+    const creds = await ivrService.getCredentials();
+    const result = await ivrService.dialByFlow({ did: did || creds.did, flow_id: flowId, phone });
+    if (!result.success) { sendError(res, result.message || 'Dial by flow failed at provider', 503); return; }
+    sendSuccess(res, result.data, result.message || 'Automated flow dial initiated');
+  } catch (err: any) {
+    sendError(res, err.message, 500);
+  }
+});
+
+router.post('/dial-by-text', requirePermission('calling', 'campaigns', 'create'), async (req: Request, res: Response) => {
+  const b = req.body || {};
+  const did = String(b.did || '').trim();
+  const templateId = String(b.templateId ?? b.template_id ?? '').trim();
+  const phone = String(b.phone || '').trim();
+  if (!phone || !templateId) { sendError(res, 'Phone and template_id are required', 400); return; }
+
+  try {
+    const pool = getPool();
+    const l10 = getLast10(phone);
+    if (l10.length >= 7) {
+      const blk = await pool.request().input('l10', sql.NVarChar, `%${l10}`).query('SELECT TOP 1 id FROM ivr_blocked_numbers WHERE is_active = 1 AND phone LIKE @l10');
+      if (blk.recordset[0]) { sendError(res, 'Number is blocked in IVR blocklist', 403); return; }
+    }
+    const creds = await ivrService.getCredentials();
+    const result = await ivrService.dialByText({ did: did || creds.did, template_id: templateId, phone });
+    if (!result.success) { sendError(res, result.message || 'Dial by text failed at provider', 503); return; }
+    sendSuccess(res, result.data, result.message || 'Automated TTS dial initiated');
+  } catch (err: any) {
+    sendError(res, err.message, 500);
+  }
+});
+
 // =========================================================================
 // 9. AGENTS TELEPHONY CONFIG, SCHEDULES & LIVE/HISTORY AGENT REPORTS
 // =========================================================================
 
-router.get('/agents', requirePermission('calling', 'agents', 'view'), async (_req: Request, res: Response) => {
+router.get('/agents', requirePermission('calling', 'agents', 'manage'), async (_req: Request, res: Response) => {
   try {
     const pool = getPool();
     const result = await pool.request().query(`
       SELECT
-        u.id, u.first_name, u.last_name, u.email, u.phone, u.is_active as user_active,
-        u.ivr_agent_id, u.ivr_extension,
+        u.id, u.first_name, u.last_name,
+        LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))) as full_name,
+        u.email, u.phone, u.is_active as user_active,
+        u.ivr_agent_id,
+        ISNULL(ia.extension, u.ivr_extension) as ivr_extension,
+        ISNULL(ia.extension, u.ivr_extension) as agent_extension,
         r.name as role_name,
-        ia.id as ivr_agent_row_id, ia.did_number, ia.is_active as ivr_online,
+        ia.id as ivr_agent_row_id, ia.did_number,
+        ISNULL(ia.is_active, 0) as is_online,
+        CASE WHEN ISNULL(ia.is_active, 0) = 1 THEN 'online' ELSE 'offline' END as ivr_online_status,
         ISNULL(ias.timezone, 'Asia/Kolkata') as timezone,
         ISNULL(ias.voip_protocol, 'WebRTC') as voip_protocol,
         ISNULL(ias.routing_preference, 'parallel') as routing_preference,
@@ -1035,9 +1308,20 @@ router.get('/agents', requirePermission('calling', 'agents', 'view'), async (_re
   }
 });
 
-router.put('/agents/:userId', requirePermission('calling', 'agents', 'view'), async (req: Request, res: Response) => {
-  const { ivrExtension, ivrAgentId, didNumber, timezone, voipProtocol, routingPreference, connectivityMode, autoAnswer, scheduleJson } = req.body;
+router.put('/agents/:userId', requirePermission('calling', 'agents', 'manage'), async (req: Request, res: Response) => {
   const userId = req.params.userId;
+  if (!isUuid(userId)) { sendError(res, 'Invalid agent user ID', 400); return; }
+  const b = req.body || {};
+  const ivrExtension = b.ivrExtension ?? b.agent_extension ?? b.ivr_extension ?? null;
+  const ivrAgentId = b.ivrAgentId ?? b.ivr_agent_id ?? null;
+  const phone = b.phone ?? null;
+  const didNumber = b.didNumber ?? b.did_number ?? null;
+  const timezone = b.timezone ?? 'Asia/Kolkata';
+  const voipProtocol = b.voipProtocol ?? b.voip_protocol ?? 'WebRTC';
+  const routingPreference = b.routingPreference ?? b.routing_preference ?? 'parallel';
+  const connectivityMode = b.connectivityMode ?? b.connectivity_mode ?? 'apps';
+  const autoAnswer = b.autoAnswer ?? b.auto_answer ?? 'no';
+  const scheduleJson = toJsonStr(b.scheduleJson ?? b.schedule_json);
 
   try {
     const pool = getPool();
@@ -1046,7 +1330,8 @@ router.put('/agents/:userId', requirePermission('calling', 'agents', 'view'), as
       .input('id', sql.UniqueIdentifier, userId)
       .input('ext', sql.NVarChar, ivrExtension || null)
       .input('agent_id', sql.NVarChar, ivrAgentId || null)
-      .query('UPDATE users SET ivr_extension = @ext, ivr_agent_id = @agent_id, updated_at = GETUTCDATE() WHERE id = @id');
+      .input('phone', sql.NVarChar, phone || null)
+      .query('UPDATE users SET ivr_extension = @ext, ivr_agent_id = ISNULL(@agent_id, ivr_agent_id), phone = ISNULL(@phone, phone), updated_at = GETUTCDATE() WHERE id = @id');
 
     await pool
       .request()
@@ -1056,7 +1341,7 @@ router.put('/agents/:userId', requirePermission('calling', 'agents', 'view'), as
       .input('did_number', sql.NVarChar, didNumber || null)
       .query(`
         IF EXISTS (SELECT 1 FROM ivr_agents WHERE user_id = @user_id)
-          UPDATE ivr_agents SET agent_id = @agent_id, extension = @extension, did_number = @did_number, updated_at = GETUTCDATE() WHERE user_id = @user_id
+          UPDATE ivr_agents SET agent_id = ISNULL(@agent_id, agent_id), extension = @extension, did_number = @did_number, updated_at = GETUTCDATE() WHERE user_id = @user_id
         ELSE
           INSERT INTO ivr_agents (user_id, agent_id, extension, did_number) VALUES (@user_id, @agent_id, @extension, @did_number)
       `);
@@ -1064,12 +1349,12 @@ router.put('/agents/:userId', requirePermission('calling', 'agents', 'view'), as
     await pool
       .request()
       .input('user_id', sql.UniqueIdentifier, userId)
-      .input('timezone', sql.NVarChar, timezone || 'Asia/Kolkata')
-      .input('voip_protocol', sql.NVarChar, voipProtocol || 'WebRTC')
-      .input('routing_preference', sql.NVarChar, routingPreference || 'parallel')
-      .input('connectivity_mode', sql.NVarChar, connectivityMode || 'apps')
-      .input('auto_answer', sql.NVarChar, autoAnswer || 'no')
-      .input('schedule_json', sql.NVarChar, scheduleJson ? (typeof scheduleJson === 'string' ? scheduleJson : JSON.stringify(scheduleJson)) : null)
+      .input('timezone', sql.NVarChar, String(timezone))
+      .input('voip_protocol', sql.NVarChar, String(voipProtocol))
+      .input('routing_preference', sql.NVarChar, String(routingPreference))
+      .input('connectivity_mode', sql.NVarChar, String(connectivityMode))
+      .input('auto_answer', sql.NVarChar, String(autoAnswer))
+      .input('schedule_json', sql.NVarChar, scheduleJson)
       .query(`
         MERGE ivr_agent_schedules AS target
         USING (SELECT @user_id as user_id) AS source
@@ -1083,19 +1368,26 @@ router.put('/agents/:userId', requirePermission('calling', 'agents', 'view'), as
           VALUES (@user_id, @timezone, @voip_protocol, @routing_preference, @connectivity_mode, @auto_answer, @schedule_json);
       `);
 
+    let providerSynced = false;
     if (ivrAgentId && didNumber) {
-      await ivrService.updateAgentDid({ agent_id: ivrAgentId, did: didNumber });
+      providerSynced = await ivrService.updateAgentDid({ agent_id: ivrAgentId, did: didNumber });
     }
 
-    sendSuccess(res, null, 'Agent IVR configuration saved');
+    sendSuccess(res, { providerSynced }, 'Agent IVR configuration saved');
   } catch (err: any) {
     sendError(res, err.message, 500);
   }
 });
 
-router.post('/agents/:userId/toggle-status', requirePermission('calling', 'agents', 'view'), async (req: Request, res: Response) => {
+router.post('/agents/:userId/toggle-status', requirePermission('calling', 'agents', 'manage'), async (req: Request, res: Response) => {
   const userId = req.params.userId;
-  const active = Boolean(req.body.active);
+  if (!isUuid(userId)) { sendError(res, 'Invalid agent user ID', 400); return; }
+  const rawStatus = req.body?.status;
+  const active =
+    typeof req.body?.active === 'boolean'
+      ? req.body.active
+      : String(rawStatus || '').toLowerCase() === 'online' || String(rawStatus || '').toLowerCase() === 'active';
+
   try {
     const pool = getPool();
     await pool
@@ -1109,55 +1401,193 @@ router.post('/agents/:userId/toggle-status', requirePermission('calling', 'agent
           INSERT INTO ivr_agents (user_id, is_active) VALUES (@user_id, @is_active)
       `);
 
+    let providerSynced = false;
     const userRow = await pool.request().input('id', sql.UniqueIdentifier, userId).query<{ ivr_agent_id: string }>('SELECT ivr_agent_id FROM users WHERE id = @id');
     if (userRow.recordset[0]?.ivr_agent_id) {
-      await ivrService.toggleAgentStatus(userRow.recordset[0].ivr_agent_id, active ? 'active' : 'inactive');
+      providerSynced = await ivrService.toggleAgentStatus(userRow.recordset[0].ivr_agent_id, active ? 'active' : 'inactive');
     }
 
-    sendSuccess(res, { active }, `Agent marked ${active ? 'Online' : 'Offline'}`);
+    emitToRole('Super Admin', 'ivr:agent_status', { userId, isOnline: active, status: active ? 'online' : 'offline' });
+    emitToRole('Admin', 'ivr:agent_status', { userId, isOnline: active, status: active ? 'online' : 'offline' });
+
+    sendSuccess(res, { active, isOnline: active, providerSynced }, `Agent marked ${active ? 'Online' : 'Offline'}`);
   } catch (err: any) {
     sendError(res, err.message, 500);
   }
 });
 
-router.post('/agents/sync', requirePermission('calling', 'agents', 'view'), async (_req: Request, res: Response) => {
+export interface CrmUserForAgentMatch {
+  id: string;
+  first_name: string | null;
+  last_name: string | null;
+  email: string | null;
+  phone: string | null;
+  ivr_agent_id: string | null;
+  ivr_extension: string | null;
+}
+
+export interface ProviderAgentRecord {
+  agent_id?: string | number | null;
+  id?: string | number | null;
+  ext_no?: string | number | null;
+  extension?: string | number | null;
+  name?: string | null;
+  phone?: string | null;
+  did_num?: string | null;
+  email?: string | null;
+}
+
+const normalizeDigitsLast10 = (val?: string | null): string => {
+  const digits = String(val || '').replace(/\D/g, '');
+  return digits.length >= 10 ? digits.slice(-10) : '';
+};
+
+const normalizeAgentName = (val?: string | null): string =>
+  String(val || '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+/**
+ * Match a provider agent ({ agent_id, ext_no, name, phone, did_num }) against CRM users
+ * while preserving existing CRM user associations (never overwriting linked users).
+ */
+export function matchProviderAgentToCrmUsers(
+  pa: ProviderAgentRecord,
+  crmUsers: CrmUserForAgentMatch[]
+): { user: CrmUserForAgentMatch | null; matchType: string; preserved: boolean } {
+  const agentId = String(pa.agent_id ?? pa.id ?? '').trim();
+  const extNo = String(pa.ext_no ?? pa.extension ?? '').trim();
+  const phone10 = normalizeDigitsLast10(pa.phone);
+  const email = String(pa.email || '').trim().toLowerCase();
+  const fullName = normalizeAgentName(pa.name);
+
+  // 1. Preserve existing CRM user associations by agent_id or extension first
+  if (agentId) {
+    const existingById = crmUsers.find((u) => String(u.ivr_agent_id || '').trim() === agentId);
+    if (existingById) return { user: existingById, matchType: 'existing_agent_id', preserved: true };
+  }
+  if (extNo) {
+    const existingByExt = crmUsers.find((u) => String(u.ivr_extension || '').trim() === extNo);
+    if (existingByExt) return { user: existingByExt, matchType: 'existing_extension', preserved: true };
+  }
+
+  // Only match unlinked CRM users (preserving any existing associations on other users)
+  const unlinkedUsers = crmUsers.filter(
+    (u) => !String(u.ivr_agent_id || '').trim() && !String(u.ivr_extension || '').trim()
+  );
+
+  // 2. Phone number match (last 10 digits)
+  if (phone10) {
+    const phoneMatches = unlinkedUsers.filter((u) => normalizeDigitsLast10(u.phone) === phone10);
+    if (phoneMatches.length === 1) {
+      return { user: phoneMatches[0], matchType: 'phone', preserved: false };
+    }
+  }
+
+  // 3. Email match (when present)
+  if (email) {
+    const emailMatches = unlinkedUsers.filter((u) => String(u.email || '').trim().toLowerCase() === email);
+    if (emailMatches.length === 1) {
+      return { user: emailMatches[0], matchType: 'email', preserved: false };
+    }
+  }
+
+  // 4. Unique normalized full name match
+  if (fullName) {
+    const nameMatches = unlinkedUsers.filter((u) => {
+      const crmName = normalizeAgentName(`${u.first_name || ''} ${u.last_name || ''}`);
+      return crmName === fullName;
+    });
+    if (nameMatches.length === 1) {
+      return { user: nameMatches[0], matchType: 'name', preserved: false };
+    }
+  }
+
+  return { user: null, matchType: 'unmatched', preserved: false };
+}
+
+router.post('/agents/sync', requirePermission('calling', 'agents', 'manage'), async (_req: Request, res: Response) => {
   try {
     const pool = getPool();
     const providerAgents = await ivrService.getAgents();
+    const usersRes = await pool.request().query<CrmUserForAgentMatch>(`
+      SELECT id, first_name, last_name, email, phone, ivr_agent_id, ivr_extension
+      FROM users
+      WHERE deleted_at IS NULL
+    `);
+    const crmUsers = usersRes.recordset || [];
+    const claimedUserIds = new Set<string>();
+    const matches: Array<{
+      providerAgentId: string;
+      extNo: string;
+      name: string;
+      didNum: string | null;
+      crmUserId: string | null;
+      matchType: string;
+      preserved: boolean;
+    }> = [];
+
     let matched = 0;
+    let preservedCount = 0;
 
     for (const pa of providerAgents) {
-      const ext = String(pa.ext_no || pa.extension || '');
-      const email = String(pa.email || '').trim().toLowerCase();
-      const agentId = String(pa.id || pa.agent_id || '');
-      if (!ext && !email) continue;
+      const extNo = String(pa.ext_no ?? pa.extension ?? '').trim();
+      const agentId = String(pa.agent_id ?? pa.id ?? '').trim();
+      const didNum = pa.did_num ? String(pa.did_num).trim() : null;
 
-      const uRes = await pool
-        .request()
-        .input('email', sql.NVarChar, email || '___')
-        .input('ext', sql.NVarChar, ext || '___')
-        .query<{ id: string }>('SELECT TOP 1 id FROM users WHERE LOWER(email) = @email OR ivr_extension = @ext');
+      const availableUsers = crmUsers.filter((u) => !claimedUserIds.has(u.id));
+      const result = matchProviderAgentToCrmUsers(pa, availableUsers);
 
-      if (uRes.recordset[0]?.id) {
-        const uid = uRes.recordset[0].id;
-        await pool
-          .request()
-          .input('id', sql.UniqueIdentifier, uid)
-          .input('ext', sql.NVarChar, ext || null)
-          .input('aid', sql.NVarChar, agentId || null)
-          .query('UPDATE users SET ivr_extension = ISNULL(@ext, ivr_extension), ivr_agent_id = ISNULL(@aid, ivr_agent_id) WHERE id = @id');
+      if (result.user) {
+        claimedUserIds.add(result.user.id);
         matched++;
+        if (result.preserved) {
+          preservedCount++;
+        } else {
+          // Fill only empty association fields; never overwrite existing assignments
+          await pool
+            .request()
+            .input('id', sql.UniqueIdentifier, result.user.id)
+            .input('ext', sql.NVarChar, extNo || null)
+            .input('aid', sql.NVarChar, agentId || null)
+            .query(`
+              UPDATE users
+              SET ivr_extension = COALESCE(NULLIF(ivr_extension, ''), @ext),
+                  ivr_agent_id = COALESCE(NULLIF(ivr_agent_id, ''), @aid),
+                  updated_at = GETUTCDATE()
+              WHERE id = @id
+            `);
+        }
       }
+
+      matches.push({
+        providerAgentId: agentId,
+        extNo,
+        name: String(pa.name || ''),
+        didNum,
+        crmUserId: result.user?.id ?? null,
+        matchType: result.matchType,
+        preserved: result.preserved,
+      });
     }
 
-    sendSuccess(res, { matched, totalProviderAgents: providerAgents.length, providerAgents }, `Synced ${matched} matching CRM agents with IVR Solutions`);
+    sendSuccess(
+      res,
+      {
+        matched,
+        preserved: preservedCount,
+        unmatched: providerAgents.length - matched,
+        totalProviderAgents: providerAgents.length,
+        providerAgents,
+        matches,
+      },
+      `Matched ${matched} of ${providerAgents.length} IVR Solutions agents (${preservedCount} existing associations preserved)`
+    );
   } catch (err: any) {
     sendError(res, err.message, 500);
   }
 });
 
 // Live & Historical Agent Report (/ivr/reports/agents)
-router.get('/reports/agents', requirePermission('calling', 'agents', 'view'), async (req: Request, res: Response) => {
+router.get('/reports/agents', requirePermission('calling', 'agents', 'manage'), async (req: Request, res: Response) => {
   try {
     const pool = getPool();
     const dateFrom = req.query.dateFrom ? parseDateFrom(req.query.dateFrom) : new Date(new Date().setHours(0, 0, 0, 0));
@@ -1170,16 +1600,17 @@ router.get('/reports/agents', requirePermission('calling', 'agents', 'view'), as
       .query(`
         SELECT
           u.id,
-          CONCAT(u.first_name, ' ', u.last_name) as agent_name,
-          ISNULL(ia.extension, u.ivr_extension) as extension,
-          ISNULL(ia.is_active, u.is_active) as is_online,
+          LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))) as full_name,
+          u.email,
+          ISNULL(ia.extension, u.ivr_extension) as agent_extension,
+          ISNULL(ia.is_active, 0) as is_online,
           r.name as role_name,
-          (SELECT MIN(lh.login_at) FROM login_history lh WHERE lh.user_id = u.id AND lh.login_at BETWEEN @date_from AND @date_to) as first_login,
-          (SELECT MAX(lh.logout_at) FROM login_history lh WHERE lh.user_id = u.id AND lh.login_at BETWEEN @date_from AND @date_to) as last_logout,
-          (SELECT COUNT(1) FROM login_history lh WHERE lh.user_id = u.id AND lh.login_at BETWEEN @date_from AND @date_to) as sessions,
+          (SELECT MIN(lh.created_at) FROM login_history lh WHERE lh.user_id = u.id AND lh.status = 'success' AND lh.created_at BETWEEN @date_from AND @date_to) as first_login,
+          (SELECT MAX(lh.created_at) FROM login_history lh WHERE lh.user_id = u.id AND lh.status = 'success' AND lh.created_at BETWEEN @date_from AND @date_to) as last_logout,
+          (SELECT COUNT(1) FROM login_history lh WHERE lh.user_id = u.id AND lh.status = 'success' AND lh.created_at BETWEEN @date_from AND @date_to) as sessions,
           COUNT(c.id) as total_calls,
-          SUM(CASE WHEN c.direction = 'inbound' THEN 1 ELSE 0 END) as inbound_calls,
-          SUM(CASE WHEN c.direction = 'outbound' THEN 1 ELSE 0 END) as outbound_calls,
+          SUM(CASE WHEN c.direction = 'inbound' THEN 1 ELSE 0 END) as incoming_calls,
+          SUM(CASE WHEN c.direction = 'outbound' THEN 1 ELSE 0 END) as outgoing_calls,
           SUM(CASE WHEN c.status IN ('answered', 'completed') THEN 1 ELSE 0 END) as answered_calls,
           SUM(CASE WHEN c.status = 'missed' THEN 1 ELSE 0 END) as missed_calls,
           ISNULL(SUM(c.duration), 0) as talk_time_seconds,
@@ -1189,8 +1620,8 @@ router.get('/reports/agents', requirePermission('calling', 'agents', 'view'), as
         LEFT JOIN ivr_agents ia ON ia.user_id = u.id
         LEFT JOIN calls c ON c.assigned_to = u.id AND c.initiated_at BETWEEN @date_from AND @date_to
         WHERE u.deleted_at IS NULL AND u.is_active = 1
-        GROUP BY u.id, u.first_name, u.last_name, ia.extension, u.ivr_extension, ia.is_active, u.is_active, r.name
-        ORDER BY total_calls DESC, agent_name ASC
+        GROUP BY u.id, u.first_name, u.last_name, u.email, ia.extension, u.ivr_extension, ia.is_active, r.name
+        ORDER BY total_calls DESC, full_name ASC
       `);
 
     const agents = agentsRes.recordset.map((a: any) => {
@@ -1205,25 +1636,37 @@ router.get('/reports/agents', requirePermission('calling', 'agents', 'view'), as
 
       return {
         ...a,
-        status: a.on_call ? 'On Call' : a.is_online ? 'Available' : 'Offline',
+        agent_name: a.full_name,
+        extension: a.agent_extension,
+        status: a.on_call ? 'On Call' : a.is_online ? 'Online' : 'Offline',
         work_time_seconds: workSeconds,
         idle_time_seconds: idleSeconds,
         break_time_seconds: 0,
         answer_rate: answerRate,
-        productivity,
+        productivity_rate: productivity,
       };
     });
 
+    const totalCalls = agents.reduce((acc: number, a: any) => acc + Number(a.total_calls || 0), 0);
+    const answeredCalls = agents.reduce((acc: number, a: any) => acc + Number(a.answered_calls || 0), 0);
+    const missedCalls = agents.reduce((acc: number, a: any) => acc + Number(a.missed_calls || 0), 0);
+    const onlineAgents = agents.filter((a: any) => a.is_online).length;
+
     const summary = {
       totalAgents: agents.length,
-      online: agents.filter((a: any) => a.is_online).length,
+      online: onlineAgents,
+      onlineAgents,
       onCall: agents.filter((a: any) => a.on_call).length,
-      totalCalls: agents.reduce((acc: number, a: any) => acc + a.total_calls, 0),
-      inboundCalls: agents.reduce((acc: number, a: any) => acc + a.inbound_calls, 0),
-      outboundCalls: agents.reduce((acc: number, a: any) => acc + a.outbound_calls, 0),
-      answered: agents.reduce((acc: number, a: any) => acc + a.answered_calls, 0),
-      missed: agents.reduce((acc: number, a: any) => acc + a.missed_calls, 0),
-      totalTalkSeconds: agents.reduce((acc: number, a: any) => acc + a.talk_time_seconds, 0),
+      totalCalls,
+      inboundCalls: agents.reduce((acc: number, a: any) => acc + Number(a.incoming_calls || 0), 0),
+      outboundCalls: agents.reduce((acc: number, a: any) => acc + Number(a.outgoing_calls || 0), 0),
+      answered: answeredCalls,
+      answeredCalls,
+      missed: missedCalls,
+      missedCalls,
+      totalTalkSeconds: agents.reduce((acc: number, a: any) => acc + Number(a.talk_time_seconds || 0), 0),
+      avgAnswerRate: totalCalls > 0 ? Math.round((answeredCalls / totalCalls) * 100) : 0,
+      avgProductivity: agents.length > 0 ? Math.round(agents.reduce((acc: number, a: any) => acc + a.productivity_rate, 0) / agents.length) : 0,
     };
 
     sendSuccess(res, { summary, agents });
@@ -1251,7 +1694,7 @@ router.get('/reports/dashboard', requirePermission('calling', 'history', 'view')
       SELECT
         -- Incoming
         SUM(CASE WHEN c.direction = 'inbound' THEN 1 ELSE 0 END) as in_total,
-        SUM(CASE WHEN c.direction = 'inbound' AND c.status IN ('answered','completed') THEN 1 ELSE 0 END) as in_received,
+        SUM(CASE WHEN c.direction = 'inbound' AND c.status IN ('answered','completed') THEN 1 ELSE 0 END) as in_answered,
         SUM(CASE WHEN c.direction = 'inbound' AND c.status = 'missed' THEN 1 ELSE 0 END) as in_missed,
         SUM(CASE WHEN c.direction = 'inbound' AND c.status LIKE '%ivr%' THEN 1 ELSE 0 END) as in_ivr,
         ISNULL(SUM(CASE WHEN c.direction = 'inbound' THEN c.duration ELSE 0 END), 0) as in_seconds,
@@ -1262,13 +1705,13 @@ router.get('/reports/dashboard', requirePermission('calling', 'history', 'view')
         SUM(CASE WHEN c.direction = 'outbound' AND ISNULL(c.call_type, 'Outgoing') = 'Outgoing' AND c.status = 'failed' THEN 1 ELSE 0 END) as out_failed,
         ISNULL(SUM(CASE WHEN c.direction = 'outbound' AND ISNULL(c.call_type, 'Outgoing') = 'Outgoing' THEN c.duration ELSE 0 END), 0) as out_seconds,
         -- Click2Call
-        SUM(CASE WHEN c.call_type = 'Click2Call' THEN 1 ELSE 0 END) as c2c_total,
-        SUM(CASE WHEN c.call_type = 'Click2Call' AND c.status IN ('answered','completed') THEN 1 ELSE 0 END) as c2c_connected,
-        SUM(CASE WHEN c.call_type = 'Click2Call' AND c.status IN ('missed','failed') THEN 1 ELSE 0 END) as c2c_missed,
-        ISNULL(SUM(CASE WHEN c.call_type = 'Click2Call' THEN c.duration ELSE 0 END), 0) as c2c_seconds,
+        SUM(CASE WHEN c.call_type IN ('Click2Call', 'CTC', 'click_to_call') THEN 1 ELSE 0 END) as c2c_total,
+        SUM(CASE WHEN c.call_type IN ('Click2Call', 'CTC', 'click_to_call') AND c.status IN ('answered','completed') THEN 1 ELSE 0 END) as c2c_answered,
+        SUM(CASE WHEN c.call_type IN ('Click2Call', 'CTC', 'click_to_call') AND c.status IN ('missed','failed') THEN 1 ELSE 0 END) as c2c_missed,
+        ISNULL(SUM(CASE WHEN c.call_type IN ('Click2Call', 'CTC', 'click_to_call') THEN c.duration ELSE 0 END), 0) as c2c_seconds,
         -- Dialer
         SUM(CASE WHEN c.call_type = 'Dialer' THEN 1 ELSE 0 END) as dialer_total,
-        SUM(CASE WHEN c.call_type = 'Dialer' AND c.status IN ('answered','completed') THEN 1 ELSE 0 END) as dialer_attended,
+        SUM(CASE WHEN c.call_type = 'Dialer' AND c.status IN ('answered','completed') THEN 1 ELSE 0 END) as dialer_answered,
         SUM(CASE WHEN c.call_type = 'Dialer' AND c.status = 'missed' THEN 1 ELSE 0 END) as dialer_missed,
         ISNULL(SUM(CASE WHEN c.call_type = 'Dialer' THEN c.duration ELSE 0 END), 0) as dialer_seconds
       FROM calls c
@@ -1282,6 +1725,8 @@ router.get('/reports/dashboard', requirePermission('calling', 'history', 'view')
       .query(`
         SELECT
           COUNT(1) as total,
+          SUM(CASE WHEN mode = 'single' THEN 1 ELSE 0 END) as single,
+          SUM(CASE WHEN mode = 'persistent' THEN 1 ELSE 0 END) as persistent,
           SUM(CASE WHEN status IN ('connected','completed','answered') THEN 1 ELSE 0 END) as connected,
           SUM(CASE WHEN status NOT IN ('connected','completed','answered') THEN 1 ELSE 0 END) as not_connected,
           ISNULL(SUM(duration), 0) as total_seconds,
@@ -1297,7 +1742,8 @@ router.get('/reports/dashboard', requirePermission('calling', 'history', 'view')
       .query(`
         SELECT
           ISNULL(call_flow_name, 'Direct / Default') as flow_name,
-          SUM(CASE WHEN status IN ('answered','completed') THEN 1 ELSE 0 END) as received,
+          COUNT(1) as total,
+          SUM(CASE WHEN status IN ('answered','completed') THEN 1 ELSE 0 END) as answered,
           SUM(CASE WHEN status = 'missed' THEN 1 ELSE 0 END) as missed,
           SUM(CASE WHEN status LIKE '%ivr%' THEN 1 ELSE 0 END) as ivr_managed
         FROM calls
@@ -1311,27 +1757,77 @@ router.get('/reports/dashboard', requirePermission('calling', 'history', 'view')
       .input('date_to', sql.DateTime2, dateTo)
       .query(`
         SELECT
+          ISNULL(call_tag, 'Untagged') as tag,
           ISNULL(call_tag, 'Untagged') as call_tag,
+          COUNT(1) as total,
           COUNT(1) as total_calls,
-          SUM(CASE WHEN status IN ('answered','completed') THEN 1 ELSE 0 END) as received,
+          SUM(CASE WHEN status IN ('answered','completed') THEN 1 ELSE 0 END) as answered,
           SUM(CASE WHEN status = 'missed' THEN 1 ELSE 0 END) as missed
         FROM calls
         WHERE initiated_at BETWEEN @date_from AND @date_to
         GROUP BY ISNULL(call_tag, 'Untagged')
       `);
 
-    const didCountRes = await pool.request().query('SELECT COUNT(1) as total FROM ivr_dids WHERE is_active = 1');
-    const activeAgentsRes = await pool.request().query('SELECT COUNT(1) as total FROM users WHERE deleted_at IS NULL AND is_active = 1');
-    const onlineAgentsRes = await pool.request().query('SELECT COUNT(1) as total FROM ivr_agents WHERE is_active = 1');
+    const countsRes = await pool.request().query(`
+      SELECT
+        (SELECT COUNT(1) FROM ivr_dids WHERE is_active = 1) as totalDids,
+        (SELECT COUNT(1) FROM ivr_call_flows WHERE is_active = 1) as totalFlows,
+        (SELECT COUNT(1) FROM ivr_departments WHERE is_active = 1) as totalDepartments,
+        (SELECT COUNT(1) FROM ivr_call_queues WHERE is_active = 1) as totalQueues,
+        (SELECT COUNT(1) FROM ivr_blocked_numbers WHERE is_active = 1) as blockedNumbers,
+        (SELECT COUNT(1) FROM users WHERE deleted_at IS NULL AND is_active = 1) as activeAgents,
+        (SELECT COUNT(1) FROM ivr_agents WHERE is_active = 1) as onlineAgents
+    `);
+
+    const raw = statsRes.recordset[0] || {};
+    const inTotal = Number(raw.in_total || 0);
+    const outTotal = Number(raw.out_total || 0);
+    const c2cTotal = Number(raw.c2c_total || 0);
+    const dialerTotal = Number(raw.dialer_total || 0);
 
     sendSuccess(res, {
-      accountSummary: {
-        totalDids: didCountRes.recordset[0]?.total || 0,
-        activeAgents: activeAgentsRes.recordset[0]?.total || 0,
-        onlineAgents: onlineAgentsRes.recordset[0]?.total || 0,
+      accountSummary: countsRes.recordset[0] || {
+        totalDids: 0,
+        totalFlows: 0,
+        totalDepartments: 0,
+        totalQueues: 0,
+        blockedNumbers: 0,
+        activeAgents: 0,
+        onlineAgents: 0,
       },
-      categories: statsRes.recordset[0] || {},
-      clickConnect: clickConnectRes.recordset[0] || {},
+      categories: {
+        incoming: {
+          total: inTotal,
+          answered: Number(raw.in_answered || 0),
+          missed: Number(raw.in_missed || 0),
+          ivrManaged: Number(raw.in_ivr || 0),
+          totalSeconds: Number(raw.in_seconds || 0),
+          avgDuration: inTotal > 0 ? Number(raw.in_seconds || 0) / inTotal : 0,
+        },
+        outgoing: {
+          total: outTotal,
+          answered: Number(raw.out_answered || 0),
+          missed: Number(raw.out_missed || 0),
+          failed: Number(raw.out_failed || 0),
+          totalSeconds: Number(raw.out_seconds || 0),
+          avgDuration: outTotal > 0 ? Number(raw.out_seconds || 0) / outTotal : 0,
+        },
+        click2call: {
+          total: c2cTotal,
+          answered: Number(raw.c2c_answered || 0),
+          missed: Number(raw.c2c_missed || 0),
+          totalSeconds: Number(raw.c2c_seconds || 0),
+          avgDuration: c2cTotal > 0 ? Number(raw.c2c_seconds || 0) / c2cTotal : 0,
+        },
+        dialer: {
+          total: dialerTotal,
+          answered: Number(raw.dialer_answered || 0),
+          missed: Number(raw.dialer_missed || 0),
+          totalSeconds: Number(raw.dialer_seconds || 0),
+          avgDuration: dialerTotal > 0 ? Number(raw.dialer_seconds || 0) / dialerTotal : 0,
+        },
+      },
+      clickConnect: clickConnectRes.recordset[0] || { total: 0, single: 0, persistent: 0, connected: 0, not_connected: 0 },
       flowReport: flowReportRes.recordset || [],
       tagReport: tagReportRes.recordset || [],
     });
@@ -1355,7 +1851,12 @@ router.get('/webhooks', requirePermission('calling', 'ivr-settings', 'view'), as
 });
 
 router.post('/webhooks', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
-  const { url, secretKey, events, variables } = req.body;
+  const b = req.body || {};
+  const url = b.url;
+  const secretKey = b.secretKey ?? b.secret_key;
+  const events = b.events ?? b.events_json;
+  const variables = b.variables ?? b.variables_json;
+
   if (!url) { sendError(res, 'Webhook URL is required', 400); return; }
 
   try {
@@ -1363,10 +1864,10 @@ router.post('/webhooks', requirePermission('calling', 'ivr-settings', 'edit'), a
     const pool = getPool();
     const result = await pool
       .request()
-      .input('url', sql.NVarChar, url)
+      .input('url', sql.NVarChar, String(url).trim())
       .input('secret_key', sql.NVarChar, secretKey || 'ivr_crm_secret')
-      .input('events_json', sql.NVarChar, JSON.stringify(events || ['call_logs', 'live_events']))
-      .input('variables_json', sql.NVarChar, JSON.stringify(variables || []))
+      .input('events_json', sql.NVarChar, typeof events === 'string' ? events : JSON.stringify(events || ['call_logs', 'live_events']))
+      .input('variables_json', sql.NVarChar, typeof variables === 'string' ? variables : JSON.stringify(variables || []))
       .input('created_by', sql.UniqueIdentifier, req.user?.userId || null)
       .query(`
         INSERT INTO ivr_webhooks (url, secret_key, events_json, variables_json, created_by)
@@ -1374,13 +1875,14 @@ router.post('/webhooks', requirePermission('calling', 'ivr-settings', 'edit'), a
         VALUES (@url, @secret_key, @events_json, @variables_json, @created_by)
       `);
 
-    sendSuccess(res, { ...result.recordset[0], providerSync: regResult }, regResult.message);
+    sendSuccess(res, { ...result.recordset[0], providerSync: regResult }, 'Webhook saved cleanly', 201);
   } catch (err: any) {
     sendError(res, err.message, 500);
   }
 });
 
 router.delete('/webhooks/:id', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
+  if (!isUuid(req.params.id)) { sendError(res, 'Invalid webhook ID', 400); return; }
   try {
     const pool = getPool();
     await pool.request().input('id', sql.UniqueIdentifier, req.params.id).query('DELETE FROM ivr_webhooks WHERE id = @id');

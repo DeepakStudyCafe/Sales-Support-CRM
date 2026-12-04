@@ -221,6 +221,13 @@ router.get('/:id', requirePermission('tickets', 'all', 'view'), async (req: Requ
       return;
     }
 
+    const ticketRow = result.recordset[0];
+    const isAdmin = ['Super Admin', 'Admin'].includes(req.user?.roleName || '');
+    if (!isAdmin && ticketRow.assigned_to !== req.user?.userId && ticketRow.created_by !== req.user?.userId) {
+      sendError(res, 'Access denied: you do not have permission to view this ticket', 403);
+      return;
+    }
+
     // Get messages
     const messages = await pool.request().input('id', sql.UniqueIdentifier, id).query(`
       SELECT tm.*, CONCAT(u.first_name, ' ', u.last_name) as sent_by_name, u.role_id
@@ -585,11 +592,11 @@ router.get('/stats/support', async (req: Request, res: Response) => {
   }>(`
     SELECT
       COUNT(1) as total,
-      SUM(CASE WHEN status = 'Open' THEN 1 ELSE 0 END) as [open],
-      SUM(CASE WHEN status = 'In Progress' THEN 1 ELSE 0 END) as in_progress,
-      SUM(CASE WHEN status = 'Waiting for Customer' THEN 1 ELSE 0 END) as waiting,
-      SUM(CASE WHEN status = 'Resolved' THEN 1 ELSE 0 END) as resolved,
-      SUM(CASE WHEN resolution_due_at < GETUTCDATE() AND status NOT IN ('Resolved', 'Closed') THEN 1 ELSE 0 END) as overdue
+      ISNULL(SUM(CASE WHEN status = 'Open' THEN 1 ELSE 0 END), 0) as [open],
+      ISNULL(SUM(CASE WHEN status = 'In Progress' THEN 1 ELSE 0 END), 0) as in_progress,
+      ISNULL(SUM(CASE WHEN status = 'Waiting for Customer' THEN 1 ELSE 0 END), 0) as waiting,
+      ISNULL(SUM(CASE WHEN status = 'Resolved' THEN 1 ELSE 0 END), 0) as resolved,
+      ISNULL(SUM(CASE WHEN resolution_due_at < GETUTCDATE() AND status NOT IN ('Resolved', 'Closed') THEN 1 ELSE 0 END), 0) as overdue
     FROM tickets ${where}
   `);
 

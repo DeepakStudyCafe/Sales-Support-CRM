@@ -28,14 +28,16 @@ export function IvrWebhooksAndLogs() {
   const loadData = useCallback(async () => {
     try {
       const [whRes, logRes] = await Promise.all([
-        api.get('/ivr/webhooks').catch(() => ({ data: { data: [] } })),
+        api.get('/ivr/webhooks'),
         api.get('/ivr/api-logs', {
           params: { logType: logTypeFilter !== 'all' ? logTypeFilter : undefined },
-        }).catch(() => ({ data: { data: [] } })),
+        }),
       ]);
       setWebhooks(whRes.data?.data || []);
       setApiLogs(logRes.data?.data || []);
-    } catch {}
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to load IVR webhooks or API logs');
+    }
   }, [logTypeFilter]);
 
   useEffect(() => {

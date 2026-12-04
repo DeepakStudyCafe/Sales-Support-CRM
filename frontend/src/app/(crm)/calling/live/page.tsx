@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { useSocket } from '@/contexts/SocketContext';
+import { useAuth } from '@/contexts/AuthContext';
 import api from '@/services/api';
 import { toast } from 'sonner';
 import {
@@ -29,6 +30,7 @@ import {
 
 export default function LiveCallsPage() {
   const { socket } = useSocket();
+  const { user } = useAuth();
   const [liveCalls, setLiveCalls] = useState<any[]>([]);
   const [providerLiveCalls, setProviderLiveCalls] = useState<any[]>([]);
   const [recentCalls, setRecentCalls] = useState<any[]>([]);
@@ -41,7 +43,10 @@ export default function LiveCallsPage() {
   const [spyModalOpen, setSpyModalOpen] = useState(false);
   const [spyMode, setSpyMode] = useState<'listen' | 'whisper' | 'barge'>('listen');
   const [spyTarget, setSpyTarget] = useState<any>(null);
-  const [supervisorExt, setSupervisorExt] = useState('');
+  const [supervisorExt, setSupervisorExt] = useState(user?.ivrExtension || '');
+  useEffect(() => {
+    if (user?.ivrExtension) setSupervisorExt((prev) => prev || user.ivrExtension || '');
+  }, [user]);
 
   const fetchLive = useCallback(async (silent = false) => {
     if (!silent) setIsLoading(true);
@@ -74,8 +79,10 @@ export default function LiveCallsPage() {
       fetchLive(true);
     };
     socket.on('ivr:call_event', onCallEvent);
+    socket.on('ivr:agent_status', onCallEvent);
     return () => {
       socket.off('ivr:call_event', onCallEvent);
+      socket.off('ivr:agent_status', onCallEvent);
     };
   }, [socket, fetchLive]);
 
@@ -97,11 +104,14 @@ export default function LiveCallsPage() {
           call_type: p.call_type || p.type || 'Incoming',
           status: p.call_status || p.status || 'live',
           caller_phone: p.client_no || p.caller_number || p.from,
-          callee_phone: p.did_no || p.agent_no || p.to,
+          callee_phone: p.did_no || p.agent_no || p.to || p.customer_number,
+          caller_number: p.caller_number || p.client_no || p.from,
+          customer_number: p.customer_number || p.did_no || p.to,
           did_number: p.did_no || p.did,
           agent_extension: p.ext_no || p.agent_ext,
           agent_name: p.attended_by || p.agent_name,
-          created_at: p.call_time || p.start_time || new Date().toISOString(),
+          created_at: p.call_time || p.start_time || p.initiated_at || new Date().toISOString(),
+          initiated_at: p.call_time || p.start_time || p.initiated_at || new Date().toISOString(),
           source: 'provider',
         });
       }
@@ -276,7 +286,10 @@ export default function LiveCallsPage() {
                 <div className="divide-y divide-border">
                   {filteredLive.map((call, idx) => {
                     const isInbound = (call.direction || '').toLowerCase() === 'inbound';
-                    const phone = call.caller_phone || call.callee_phone || 'Unknown';
+                    const phone = isInbound
+                      ? (call.caller_number || call.caller_phone || call.customer_number || call.callee_phone || 'Unknown')
+                      : (call.customer_number || call.callee_phone || call.caller_number || call.caller_phone || 'Unknown');
+                    const targetContactId = call.customer_id || call.resolved_customer_id || call.lead_id || call.resolved_lead_id;
                     return (
                       <div
                         key={call.id || idx}
@@ -339,14 +352,8 @@ export default function LiveCallsPage() {
                           >
                             <ShieldAlert className="h-3 w-3" /> Barge
                           </Button>
-                          {(call.resolved_customer_id || call.resolved_lead_id) && (
-                            <Link
-                              href={
-                                call.resolved_customer_id
-                                  ? `/contact-360?type=customer&id=${call.resolved_customer_id}`
-                                  : `/contact-360?type=lead&id=${call.resolved_lead_id}`
-                              }
-                            >
+                          {targetContactId && (
+                            <Link href={`/contact-360?id=${targetContactId}`}>
                               <Button size="sm" variant="ghost" className="h-7 text-xs gap-1">
                                 <ExternalLink className="h-3 w-3" /> 360
                               </Button>
@@ -380,28 +387,34 @@ export default function LiveCallsPage() {
                 <div className="p-6 text-center text-xs text-muted-foreground">No recent call telemetry yet.</div>
               ) : (
                 <div className="divide-y divide-border">
-                  {recentCalls.slice(0, 8).map((rc, i) => (
-                    <div key={rc.id || i} className="px-4 py-2.5 flex items-center justify-between text-xs">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <Badge variant="outline" className="text-[10px] capitalize shrink-0">
-                          {rc.direction || 'call'}
-                        </Badge>
-                        <span className="font-medium text-foreground truncate">
-                          {rc.contact_name || rc.caller_phone || rc.callee_phone || 'Unknown'}
-                        </span>
-                        <span className="text-muted-foreground font-mono hidden sm:inline">
-                          {rc.caller_phone || rc.callee_phone}
-                        </span>
+                  {recentCalls.slice(0, 8).map((rc, i) => {
+                    const rcPhone = (rc.direction || '').toLowerCase() === 'outbound'
+                      ? (rc.customer_number || rc.callee_phone || rc.caller_number)
+                      : (rc.caller_number || rc.caller_phone || rc.customer_number);
+                    const dur = rc.duration ?? rc.duration_seconds ?? 0;
+                    return (
+                      <div key={rc.id || i} className="px-4 py-2.5 flex items-center justify-between text-xs">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <Badge variant="outline" className="text-[10px] capitalize shrink-0">
+                            {rc.direction || 'call'}
+                          </Badge>
+                          <span className="font-medium text-foreground truncate">
+                            {rc.contact_name || rcPhone || 'Unknown'}
+                          </span>
+                          <span className="text-muted-foreground font-mono hidden sm:inline">
+                            {rcPhone}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-3 shrink-0 text-muted-foreground">
+                          <span>{rc.agent_name || rc.attended_by || (rc.agent_extension ? `Ext ${rc.agent_extension}` : '-')}</span>
+                          <span className="font-mono">{dur ? `${dur}s` : '0s'}</span>
+                          <Badge variant="secondary" className="text-[10px] capitalize">
+                            {rc.status || 'logged'}
+                          </Badge>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-3 shrink-0 text-muted-foreground">
-                        <span>{rc.agent_name || rc.attended_by || (rc.agent_extension ? `Ext ${rc.agent_extension}` : '-')}</span>
-                        <span className="font-mono">{rc.duration_seconds ? `${rc.duration_seconds}s` : '0s'}</span>
-                        <Badge variant="secondary" className="text-[10px] capitalize">
-                          {rc.status || 'logged'}
-                        </Badge>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </CardContent>
@@ -437,9 +450,9 @@ export default function LiveCallsPage() {
                   return (
                     <div key={ag.id} className="px-4 py-3 flex items-center justify-between gap-2">
                       <div className="min-w-0">
-                        <p className="text-xs font-semibold text-foreground truncate">{ag.full_name}</p>
+                        <p className="text-xs font-semibold text-foreground truncate">{ag.full_name || ag.name}</p>
                         <p className="text-[11px] text-muted-foreground font-mono truncate">
-                          Ext: {ag.agent_extension || 'Unassigned'} {ag.voip_type ? `• ${ag.voip_type}` : ''}
+                          Ext: {ag.agent_extension || ag.extension || 'Unassigned'} {ag.voip_type ? `• ${ag.voip_type}` : ''}
                         </p>
                       </div>
                       <Badge

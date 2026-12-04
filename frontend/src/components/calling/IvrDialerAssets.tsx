@@ -34,12 +34,14 @@ export function IvrDialerAssets() {
   const loadAssets = useCallback(async () => {
     try {
       const [clRes, ttRes] = await Promise.all([
-        api.get('/ivr/customer-lists').catch(() => ({ data: { data: [] } })),
-        api.get('/ivr/text-templates').catch(() => ({ data: { data: [] } })),
+        api.get('/ivr/customer-lists'),
+        api.get('/ivr/text-templates'),
       ]);
       setCustomerLists(clRes.data?.data || []);
       setTextTemplates(ttRes.data?.data || []);
-    } catch {}
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to load dialer customer lists or TTS templates');
+    }
   }, []);
 
   useEffect(() => {

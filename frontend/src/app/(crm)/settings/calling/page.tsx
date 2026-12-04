@@ -7,20 +7,22 @@ import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
-import { PhoneCall, ShieldCheck, Copy, Check, Activity, Save, ExternalLink } from 'lucide-react';
+import { PhoneCall, ShieldCheck, Copy, Check, Activity, Save, ExternalLink, AlertTriangle } from 'lucide-react';
 import api from '@/services/api';
 import { toast } from 'sonner';
 
 export default function CallingSettingsPage() {
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
   const [healthStatus, setHealthStatus] = useState<any | null>(null);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
 
   const [formData, setFormData] = useState({
-    ivr_base_url: 'https://api.ivrsolutions.in',
-    ivr_did_number: '01140005000',
-    ivr_token: '••••••••••••••••',
+    ivr_base_url: '',
+    ivr_did_number: '',
+    ivr_token: '',
     c2c_endpoint: '/api/c2c_get',
     record_all_calls: true,
     recording_retention_days: '180',
@@ -28,29 +30,36 @@ export default function CallingSettingsPage() {
 
   const webhookUrl = typeof window !== 'undefined'
     ? `${process.env.NEXT_PUBLIC_API_URL || `${window.location.protocol}//${window.location.hostname}/api/v1`}/calls/webhook`
-    : 'https://crm.automationcafe.in/api/v1/calls/webhook';
+    : '/api/v1/calls/webhook';
+
+  const loadSettings = React.useCallback(async () => {
+    setIsLoading(true);
+    setLoadError(null);
+    try {
+      const res = await api.get('/settings', { params: { category: 'calling' } });
+      if (res.data.success && Array.isArray(res.data.data)) {
+        const map: Record<string, any> = {};
+        res.data.data.forEach((s: any) => {
+          if (s.value === 'true' || s.value === 'false') {
+            map[s.key] = s.value === 'true';
+          } else {
+            map[s.key] = s.value ?? '';
+          }
+        });
+        setFormData((prev) => ({ ...prev, ...map }));
+      }
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || 'Failed to load calling settings';
+      setLoadError(msg);
+      toast.error(msg);
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    async function loadSettings() {
-      try {
-        const res = await api.get('/settings', { params: { category: 'calling' } });
-        if (res.data.success && res.data.data) {
-          const map: Record<string, any> = {};
-          res.data.data.forEach((s: any) => {
-            if (s.value === 'true' || s.value === 'false') {
-              map[s.key] = s.value === 'true';
-            } else {
-              map[s.key] = s.value;
-            }
-          });
-          setFormData((prev) => ({ ...prev, ...map }));
-        }
-      } catch {
-        // use defaults
-      }
-    }
     loadSettings();
-  }, []);
+  }, [loadSettings]);
 
   const handleTestConnection = async () => {
     setIsTesting(true);
@@ -85,6 +94,7 @@ export default function CallingSettingsPage() {
     try {
       const payload: Record<string, string> = {};
       Object.entries(formData).forEach(([k, v]) => {
+        if (k === 'ivr_token' && (!v || v === '••••••••')) return;
         payload[k] = String(v);
       });
 
@@ -120,6 +130,13 @@ export default function CallingSettingsPage() {
           </Button>
         }
       />
+
+      {loadError && (
+        <div className="p-3 rounded-lg border border-destructive/40 bg-destructive/10 flex items-center justify-between text-xs text-destructive">
+          <span className="flex items-center gap-2"><AlertTriangle className="h-4 w-4" />{loadError}</span>
+          <Button variant="outline" size="sm" onClick={loadSettings}>Retry</Button>
+        </div>
+      )}
 
       {healthStatus && (
         <div
@@ -177,10 +194,11 @@ export default function CallingSettingsPage() {
                 <Input
                   id="token"
                   type="password"
+                  placeholder="Configured securely on server"
                   value={formData.ivr_token}
                   onChange={(e) => setFormData({ ...formData, ivr_token: e.target.value })}
                 />
-                <p className="text-[11px] text-muted-foreground">Configured in `.env` (`IVR_TOKEN`).</p>
+                <p className="text-[11px] text-muted-foreground">Configured on backend via `IVR_API_TOKEN`.</p>
               </div>
 
               <div className="space-y-1.5">

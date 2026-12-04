@@ -87,12 +87,12 @@ export function LiveCallWidget() {
   }
 
   const isInbound = (activeEvent.direction || '').toLowerCase() === 'inbound';
+  const ev = activeEvent as Record<string, any>;
   const phoneDisplay =
-    activeEvent.callerNumber ||
-    activeEvent.calleeNumber ||
-    (isInbound ? activeEvent.from : activeEvent.to) ||
-    'Unknown Number';
-  const statusText = activeEvent.status || activeEvent.event || 'Active';
+    (isInbound
+      ? ev.caller_number || ev.callerNumber || ev.from || ev.customer_number
+      : ev.customer_number || ev.calleeNumber || ev.to || ev.caller_number) || 'Unknown Number';
+  const statusText = ev.status || ev.event || 'Active';
   const statusLower = statusText.toLowerCase();
   const isBlocked = statusLower.includes('block');
   const isEnded =
@@ -105,11 +105,10 @@ export function LiveCallWidget() {
   const secs = elapsedSeconds % 60;
   const formattedTimer = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 
-  const contactHref = activeEvent.customerId
-    ? `/contact-360?type=customer&id=${activeEvent.customerId}`
-    : activeEvent.leadId
-      ? `/contact-360?type=lead&id=${activeEvent.leadId}`
-      : `/calling/callers?search=${encodeURIComponent(phoneDisplay)}`;
+  const contactId = ev.customerId || ev.customer_id || ev.leadId || ev.lead_id;
+  const contactHref = contactId
+    ? `/contact-360?id=${contactId}`
+    : `/calling/callers?search=${encodeURIComponent(phoneDisplay)}`;
 
   return (
     <div
@@ -159,7 +158,7 @@ export function LiveCallWidget() {
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <p className="text-sm font-bold text-foreground truncate">
-              {activeEvent.contactName || phoneDisplay}
+              {ev.contactName || ev.contact_name || phoneDisplay}
             </p>
             <p className="text-xs font-mono text-muted-foreground truncate">{phoneDisplay}</p>
           </div>
@@ -186,13 +185,13 @@ export function LiveCallWidget() {
           <div>
             <span className="block text-[10px] uppercase tracking-wider">DID / Route</span>
             <span className="font-mono font-medium text-foreground truncate block">
-              {activeEvent.did || activeEvent.flowName || 'Direct'}
+              {ev.did || ev.did_number || ev.flowName || ev.call_flow_name || 'Direct'}
             </span>
           </div>
           <div>
             <span className="block text-[10px] uppercase tracking-wider">Agent / Ext</span>
             <span className="font-medium text-foreground truncate block">
-              {activeEvent.agentName || (activeEvent.agentExt ? `Ext ${activeEvent.agentExt}` : 'Unassigned')}
+              {ev.agentName || ev.agent_name || (ev.agentExt || ev.agent_extension ? `Ext ${ev.agentExt || ev.agent_extension}` : 'Unassigned')}
             </span>
           </div>
         </div>
@@ -201,7 +200,7 @@ export function LiveCallWidget() {
           <Link href={contactHref} className="flex-1">
             <Button size="sm" variant="outline" className="w-full h-7 text-xs gap-1">
               <ExternalLink className="h-3 w-3" />
-              {activeEvent.customerId || activeEvent.leadId ? 'Open 360 View' : 'Caller Timeline'}
+              {contactId ? 'Open 360 View' : 'Caller Timeline'}
             </Button>
           </Link>
           <Link href="/calling/live">

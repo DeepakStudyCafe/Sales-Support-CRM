@@ -212,10 +212,10 @@ router.get('/stats', async (req: Request, res: Response) => {
 
   const result = await request.query<{ today: number; upcoming: number; overdue: number; completed: number }>(`
     SELECT
-      SUM(CASE WHEN scheduled_at BETWEEN @today_start AND @today_end AND status IN ('Pending', 'In Progress') THEN 1 ELSE 0 END) as today,
-      SUM(CASE WHEN scheduled_at > @today_end AND status = 'Pending' THEN 1 ELSE 0 END) as upcoming,
-      SUM(CASE WHEN scheduled_at < @now AND status IN ('Pending', 'In Progress') THEN 1 ELSE 0 END) as overdue,
-      SUM(CASE WHEN status = 'Completed' THEN 1 ELSE 0 END) as completed
+      ISNULL(SUM(CASE WHEN scheduled_at BETWEEN @today_start AND @today_end AND status IN ('Pending', 'In Progress') THEN 1 ELSE 0 END), 0) as today,
+      ISNULL(SUM(CASE WHEN scheduled_at > @today_end AND status = 'Pending' THEN 1 ELSE 0 END), 0) as upcoming,
+      ISNULL(SUM(CASE WHEN scheduled_at < @now AND status IN ('Pending', 'In Progress') THEN 1 ELSE 0 END), 0) as overdue,
+      ISNULL(SUM(CASE WHEN status = 'Completed' THEN 1 ELSE 0 END), 0) as completed
     FROM follow_ups ${where}
   `);
 

@@ -33,7 +33,11 @@ const environmentSchema = z.object({
   IVR_API_BASE_URL: z.string().optional().default('https://api.ivrsolutions.in'),
   IVR_API_TOKEN: z.string().optional(),
   IVR_SUBDOMAIN: z.string().optional(),
-  IVR_DID_NUMBER: z.string().optional().default('01140005000'),
+  IVR_DID_NUMBER: z.string().optional().default(''),
+  IVR_CONTROLLED_MODE: z.string().transform((v) => v === 'true').optional().default('false'),
+  IVR_ALLOWED_NUMBERS: z.string().optional().default(''),
+  IVR_WEBHOOK_SECRET: z.string().optional().default(''),
+  IVR_ALLOW_DRY_RUN: z.string().optional().default('false'),
 
   // Email
   SMTP_HOST: z.string().optional().default('smtp.gmail.com'),

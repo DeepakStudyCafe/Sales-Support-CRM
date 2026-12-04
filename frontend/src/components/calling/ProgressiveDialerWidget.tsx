@@ -126,12 +126,16 @@ export function ProgressiveDialerWidget({ onLeadProcessed, className }: Progress
 
   // Trigger outbound call
   const handleInitiateCall = async () => {
-    if (!currentLead?.phone) return;
+    const cleanDigits = String(currentLead?.phone || '').replace(/\D/g, '');
+    if (cleanDigits.length < 10) {
+      toast.error('Lead does not have a valid 10-digit phone number');
+      return;
+    }
     setIsCalling(true);
     setIsTimerRunning(false);
     try {
       await api.post('/calls/click-to-call', {
-        destinationNumber: currentLead.phone,
+        customerPhone: currentLead.phone,
         leadId: currentLead.lead_id,
       });
       toast.success(`Click-to-Call initiated for ${currentLead.first_name} (${currentLead.phone})! Pick up your IVR extension to bridge.`);

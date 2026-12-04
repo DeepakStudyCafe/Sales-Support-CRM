@@ -8,44 +8,53 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
-import { Mail, Save, Shield } from 'lucide-react';
+import { Mail, Save, Shield, AlertTriangle } from 'lucide-react';
 import api from '@/services/api';
 import { toast } from 'sonner';
 
 export default function EmailSettingsPage() {
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [formData, setFormData] = useState({
-    smtp_host: 'smtp.sendgrid.net',
+    smtp_host: '',
     smtp_port: '587',
-    smtp_user: 'apikey',
-    smtp_pass: '••••••••••••••••',
+    smtp_user: '',
+    smtp_pass: '',
     smtp_secure: true,
-    from_name: 'CRM Notifications',
-    from_email: 'notifications@crm.com',
-    email_signature: 'Warm regards,\nCustomer Success Team\nEnterprise CRM Solutions',
+    from_name: '',
+    from_email: '',
+    email_signature: '',
   });
 
-  useEffect(() => {
-    async function loadSettings() {
-      try {
-        const res = await api.get('/settings', { params: { category: 'email' } });
-        if (res.data.success && res.data.data) {
-          const map: Record<string, any> = {};
-          res.data.data.forEach((s: any) => {
-            if (s.value === 'true' || s.value === 'false') {
-              map[s.key] = s.value === 'true';
-            } else {
-              map[s.key] = s.value;
-            }
-          });
-          setFormData((prev) => ({ ...prev, ...map }));
-        }
-      } catch {
-        // use defaults
+  const loadSettings = React.useCallback(async () => {
+    setIsLoading(true);
+    setLoadError(null);
+    try {
+      const res = await api.get('/settings', { params: { category: 'email' } });
+      if (res.data.success && Array.isArray(res.data.data)) {
+        const map: Record<string, any> = {};
+        res.data.data.forEach((s: any) => {
+          if (s.value === 'true' || s.value === 'false') {
+            map[s.key] = s.value === 'true';
+          } else {
+            map[s.key] = s.value ?? '';
+          }
+        });
+        setFormData((prev) => ({ ...prev, ...map }));
       }
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || 'Failed to load email settings';
+      setLoadError(msg);
+      toast.error(msg);
+    } finally {
+      setIsLoading(false);
     }
-    loadSettings();
   }, []);
+
+  useEffect(() => {
+    loadSettings();
+  }, [loadSettings]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -53,6 +62,7 @@ export default function EmailSettingsPage() {
     try {
       const payload: Record<string, string> = {};
       Object.entries(formData).forEach(([k, v]) => {
+        if (k === 'smtp_pass' && (!v || v === '••••••••')) return;
         payload[k] = String(v);
       });
 
@@ -60,8 +70,8 @@ export default function EmailSettingsPage() {
       if (res.data.success) {
         toast.success('SMTP email configuration saved');
       }
-    } catch {
-      toast.error('Failed to save email settings');
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to save email settings');
     } finally {
       setIsSaving(false);
     }
@@ -77,6 +87,13 @@ export default function EmailSettingsPage() {
           { label: 'Email' },
         ]}
       />
+
+      {loadError && (
+        <div className="p-3 rounded-lg border border-destructive/40 bg-destructive/10 flex items-center justify-between text-xs text-destructive">
+          <span className="flex items-center gap-2"><AlertTriangle className="h-4 w-4" />{loadError}</span>
+          <Button variant="outline" size="sm" onClick={loadSettings}>Retry</Button>
+        </div>
+      )}
 
       <Card>
         <CardHeader className="pb-3 border-b">

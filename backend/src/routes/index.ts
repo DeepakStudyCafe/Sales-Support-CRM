@@ -16,6 +16,7 @@ import auditRoutes from './audit.routes';
 import settingsRoutes from './settings.routes';
 import dashboardRoutes from './dashboard.routes';
 import opportunitiesRoutes from './opportunities.routes';
+import quotationsRoutes from './quotations.routes';
 import campaignsRoutes from './campaigns.routes';
 import automationRoutes from './automation.routes';
 import teamsRoutes from './teams.routes';
@@ -27,10 +28,9 @@ const router = Router();
 // Public routes
 router.use('/auth', authRoutes);
 
-// Webhook (no auth - validated by IVR signature or token)
+// Public webhook endpoint (authenticated via signature/secret verification inside handleWebhook)
 router.post('/calls/webhook', handleWebhook);
 router.get('/calls/webhook', handleWebhook);
-router.use('/calls/webhook', callsRoutes);
 
 // All remaining routes require authentication
 router.use(authenticate);
@@ -45,6 +45,7 @@ router.use('/teams', teamsRoutes);
 router.use('/leads', leadsRoutes);
 router.use('/customers', customersRoutes);
 router.use('/opportunities', opportunitiesRoutes);
+router.use('/quotations', quotationsRoutes);
 router.use('/calls', callsRoutes);
 router.use('/ivr', ivrRoutes);
 router.use('/campaigns', campaignsRoutes);

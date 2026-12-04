@@ -41,6 +41,7 @@ export function CallLogsHub({ initialTab = 'inbound' }: CallLogsHubProps) {
   const [activeTab, setActiveTab] = useState(initialTab);
   const [calls, setCalls] = useState<any[]>([]);
   const [callers, setCallers] = useState<any[]>([]);
+  const [maskingLogs, setMaskingLogs] = useState<any[]>([]);
   const [dids, setDids] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -70,7 +71,9 @@ export function CallLogsHub({ initialTab = 'inbound' }: CallLogsHubProps) {
   const [timelineData, setTimelineData] = useState<any>(null);
 
   useEffect(() => {
-    api.get('/ivr/dids').then((r) => setDids(r.data?.data || [])).catch(() => {});
+    api.get('/ivr/dids')
+      .then((r) => setDids(r.data?.data || []))
+      .catch(() => toast.error('Failed to load DID list'));
   }, []);
 
   const fetchData = useCallback(async () => {
@@ -90,6 +93,23 @@ export function CallLogsHub({ initialTab = 'inbound' }: CallLogsHubProps) {
           setCallers(res.data.data || []);
           if (res.data.pagination) setPagination((prev) => ({ ...prev, ...res.data.pagination }));
         }
+      } else if (activeTab === 'masking') {
+        const res = await api.get('/ivr/click-connect');
+        if (res.data?.success) {
+          let rows: any[] = res.data.data || [];
+          if (search.trim()) {
+            const q = search.trim().toLowerCase();
+            rows = rows.filter(
+              (r) =>
+                String(r.first_phone || '').toLowerCase().includes(q) ||
+                String(r.second_phone || '').toLowerCase().includes(q) ||
+                String(r.did || '').toLowerCase().includes(q) ||
+                String(r.created_by_name || '').toLowerCase().includes(q)
+            );
+          }
+          setMaskingLogs(rows);
+          setPagination((prev) => ({ ...prev, page: 1, total: rows.length, totalPages: 1 }));
+        }
       } else {
         const params: Record<string, any> = {
           page: pagination.page,
@@ -105,9 +125,8 @@ export function CallLogsHub({ initialTab = 'inbound' }: CallLogsHubProps) {
         if (activeTab === 'inbound') params.direction = 'inbound';
         else if (activeTab === 'outbound') params.direction = 'outbound';
         else if (activeTab === 'missed') params.status = 'missed';
-        else if (activeTab === 'click2call') params.callType = 'CTC';
+        else if (activeTab === 'click2call') params.callType = 'Click2Call';
         else if (activeTab === 'dialer') params.callType = 'Dialer';
-        else if (activeTab === 'masking') params.callType = 'ClickConnect';
         else if (activeTab === 'voicemail') params.status = 'voicemail';
 
         if (statusFilter !== 'all' && activeTab !== 'missed' && activeTab !== 'voicemail') {
@@ -207,7 +226,7 @@ export function CallLogsHub({ initialTab = 'inbound' }: CallLogsHubProps) {
   };
 
   const handleExportCsv = () => {
-    const rows = activeTab === 'tracker' ? callers : calls;
+    const rows = activeTab === 'tracker' ? callers : activeTab === 'masking' ? maskingLogs : calls;
     if (!rows.length) {
       toast.info('No records to export');
       return;
@@ -215,23 +234,27 @@ export function CallLogsHub({ initialTab = 'inbound' }: CallLogsHubProps) {
     const headers =
       activeTab === 'tracker'
         ? ['Phone', 'Client', 'Email', 'Call Count', 'Total Duration', 'Last Call', 'Last Flow', 'Status']
-        : ['Date', 'Direction', 'Type', 'Caller Phone', 'Client', 'DID', 'Agent', 'Duration(s)', 'Status', 'Tag', 'Notes'];
+        : activeTab === 'masking'
+          ? ['Date', 'Party A', 'Party B', 'Virtual DID', 'Mode', 'Status', 'Duration(s)']
+          : ['Date', 'Direction', 'Type', 'Caller Phone', 'Client', 'DID', 'Agent', 'Duration(s)', 'Status', 'Tag', 'Notes'];
     const lines = rows.map((r) =>
       activeTab === 'tracker'
         ? [r.phone, r.contact_name || '', r.contact_email || '', r.call_count, r.total_duration, r.last_call_at, r.last_flow || '', r.callback_status || '']
-        : [
-            r.created_at,
-            r.direction,
-            r.call_type || r.direction,
-            r.caller_phone || r.callee_phone,
-            r.contact_name || '',
-            r.did_number || '',
-            r.agent_name || r.attended_by || r.agent_extension || '',
-            r.duration_seconds || 0,
-            r.status,
-            r.call_tag || '',
-            (r.notes || '').replace(/"/g, '""'),
-          ]
+        : activeTab === 'masking'
+          ? [r.created_at, r.first_phone, r.second_phone, r.did, r.mode, r.status, r.duration || 0]
+          : [
+              r.initiated_at || r.created_at,
+              r.direction,
+              r.call_type || r.direction,
+              r.direction === 'outbound' ? (r.customer_number || r.caller_number) : (r.caller_number || r.customer_number),
+              r.contact_name || '',
+              r.did_number || '',
+              r.agent_name || r.attended_by || r.agent_extension || '',
+              r.duration ?? r.duration_seconds ?? 0,
+              r.status,
+              r.call_tag || '',
+              (r.notes || '').replace(/"/g, '""'),
+            ]
     );
     const csv = [headers.join(','), ...lines.map((l) => l.map((v) => `"${v ?? ''}"`).join(','))].join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -415,8 +438,8 @@ export function CallLogsHub({ initialTab = 'inbound' }: CallLogsHubProps) {
                           <Button size="sm" variant="outline" className="h-7 text-xs gap-1" onClick={() => openCallerTimeline(c.phone)}>
                             <History className="h-3 w-3" /> Timeline
                           </Button>
-                          {(c.resolved_customer_id || c.resolved_lead_id) && (
-                            <Link href={c.resolved_customer_id ? `/contact-360?type=customer&id=${c.resolved_customer_id}` : `/contact-360?type=lead&id=${c.resolved_lead_id}`}>
+                          {(c.resolved_customer_id || c.resolved_lead_id || c.customer_id || c.lead_id) && (
+                            <Link href={`/contact-360?id=${c.resolved_customer_id || c.customer_id || c.resolved_lead_id || c.lead_id}`}>
                               <Button size="sm" variant="ghost" className="h-7 text-xs gap-1">
                                 <ExternalLink className="h-3 w-3" /> 360
                               </Button>
@@ -426,6 +449,49 @@ export function CallLogsHub({ initialTab = 'inbound' }: CallLogsHubProps) {
                             <Button size="sm" variant="ghost" className="h-7 w-7 p-0 text-rose-600" onClick={() => handleBlockNumber(c.phone)} title="Block Caller">
                               <Ban className="h-3.5 w-3.5" />
                             </Button>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            ) : activeTab === 'masking' ? (
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b bg-muted/40 text-muted-foreground">
+                    <th className="p-3 font-semibold">Timestamp</th>
+                    <th className="p-3 font-semibold">Party A &lt;-&gt; Party B</th>
+                    <th className="p-3 font-semibold">Virtual DID</th>
+                    <th className="p-3 font-semibold">Mode</th>
+                    <th className="p-3 font-semibold">Duration</th>
+                    <th className="p-3 font-semibold">Status</th>
+                    <th className="p-3 font-semibold">Recording</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {isLoading ? (
+                    <tr><td colSpan={7} className="p-8 text-center text-muted-foreground">Loading number masking sessions...</td></tr>
+                  ) : maskingLogs.length === 0 ? (
+                    <tr><td colSpan={7} className="p-8 text-center text-muted-foreground">No number masking sessions logged yet.</td></tr>
+                  ) : (
+                    maskingLogs.map((m) => (
+                      <tr key={m.id} className="hover:bg-muted/20">
+                        <td className="p-3 whitespace-nowrap text-muted-foreground">
+                          {m.created_at ? new Date(m.created_at).toLocaleString() : '-'}
+                        </td>
+                        <td className="p-3 font-mono font-semibold text-foreground">
+                          {m.first_phone} &lt;-&gt; {m.second_phone}
+                        </td>
+                        <td className="p-3 font-mono">{m.did}</td>
+                        <td className="p-3 capitalize"><Badge variant="outline" className="text-[10px]">{m.mode || 'single'}</Badge></td>
+                        <td className="p-3 font-mono">{formatDur(m.duration)}</td>
+                        <td className="p-3 capitalize"><Badge variant="secondary" className="text-[10px]">{m.status}</Badge></td>
+                        <td className="p-3">
+                          {m.recording_url ? (
+                            <audio controls preload="none" className="h-7 w-40"><source src={m.recording_url} /></audio>
+                          ) : (
+                            <span className="text-[11px] text-muted-foreground">None</span>
                           )}
                         </td>
                       </tr>
@@ -454,14 +520,18 @@ export function CallLogsHub({ initialTab = 'inbound' }: CallLogsHubProps) {
                     <tr><td colSpan={8} className="p-8 text-center text-muted-foreground">No matching call logs found.</td></tr>
                   ) : (
                     calls.map((c) => {
-                      const phone = (c.direction || '').toLowerCase() === 'inbound' ? (c.caller_phone || c.callee_phone) : (c.callee_phone || c.caller_phone);
+                      const phone = (c.direction || '').toLowerCase() === 'inbound'
+                        ? (c.caller_number || c.caller_phone || c.customer_number || c.callee_phone)
+                        : (c.customer_number || c.callee_phone || c.caller_number || c.caller_phone);
                       const customerId = c.resolved_customer_id || c.customer_id;
                       const leadId = c.resolved_lead_id || c.lead_id;
+                      const callTimestamp = c.initiated_at || c.created_at;
+                      const callDuration = c.duration ?? c.duration_seconds ?? 0;
                       return (
                         <tr key={c.id} className="hover:bg-muted/20">
                           <td className="p-3 whitespace-nowrap text-muted-foreground">
-                            <div>{c.created_at ? new Date(c.created_at).toLocaleDateString() : '-'}</div>
-                            <div className="text-[11px] font-mono">{c.created_at ? new Date(c.created_at).toLocaleTimeString() : ''}</div>
+                            <div>{callTimestamp ? new Date(callTimestamp).toLocaleDateString() : '-'}</div>
+                            <div className="text-[11px] font-mono">{callTimestamp ? new Date(callTimestamp).toLocaleTimeString() : ''}</div>
                             <Badge variant="outline" className="text-[10px] mt-1 capitalize">{c.call_type || c.direction}</Badge>
                           </td>
                           <td className="p-3">
@@ -482,10 +552,12 @@ export function CallLogsHub({ initialTab = 'inbound' }: CallLogsHubProps) {
                           </td>
                           <td className="p-3">
                             <div className="font-medium">{c.agent_name || c.attended_by || '-'}</div>
-                            <div className="font-mono text-[11px] text-muted-foreground">{c.agent_extension ? `Ext ${c.agent_extension}` : ''}</div>
+                            <div className="font-mono text-[11px] text-muted-foreground">
+                              {c.agent_extension || (c.direction === 'outbound' ? c.caller_number : '') ? `Ext ${c.agent_extension || c.caller_number}` : ''}
+                            </div>
                           </td>
                           <td className="p-3 font-mono text-[11px] space-y-0.5">
-                            <div>Talk: <span className="font-semibold text-foreground">{formatDur(c.duration_seconds)}</span></div>
+                            <div>Talk: <span className="font-semibold text-foreground">{formatDur(callDuration)}</span></div>
                             <div className="text-muted-foreground">
                               IVR {c.ivr_duration || 0}s • Ring {c.ring_duration || 0}s
                             </div>
@@ -516,7 +588,7 @@ export function CallLogsHub({ initialTab = 'inbound' }: CallLogsHubProps) {
                               <Sparkles className="h-3.5 w-3.5" />
                             </Button>
                             {(customerId || leadId) && (
-                              <Link href={customerId ? `/contact-360?type=customer&id=${customerId}` : `/contact-360?type=lead&id=${leadId}`}>
+                              <Link href={`/contact-360?id=${customerId || leadId}`}>
                                 <Button size="sm" variant="ghost" className="h-7 w-7 p-0" title="Open Contact 360">
                                   <ExternalLink className="h-3.5 w-3.5" />
                                 </Button>
@@ -594,20 +666,23 @@ export function CallLogsHub({ initialTab = 'inbound' }: CallLogsHubProps) {
               <div className="grid grid-cols-3 gap-2">
                 <div className="p-2.5 rounded-lg bg-muted/40 border border-border">
                   <span className="text-[10px] text-muted-foreground block">Sentiment</span>
-                  <span className="font-semibold capitalize">{analysisResult.sentiment || 'Neutral'}</span>
+                  <span className="font-semibold capitalize">{analysisResult.CustomerSentiment || analysisResult.sentiment || 'Neutral'}</span>
                 </div>
                 <div className="p-2.5 rounded-lg bg-muted/40 border border-border">
-                  <span className="text-[10px] text-muted-foreground block">Quality Score</span>
-                  <span className="font-semibold">{analysisResult.qualityScore ?? 85}/100</span>
+                  <span className="text-[10px] text-muted-foreground block">Agent Score</span>
+                  <span className="font-semibold">{analysisResult.AgentPerformance?.Score ?? analysisResult.qualityScore ?? 7.0}/10</span>
                 </div>
                 <div className="p-2.5 rounded-lg bg-muted/40 border border-border">
-                  <span className="text-[10px] text-muted-foreground block">Talk Ratio</span>
-                  <span className="font-semibold">{analysisResult.talkRatio || 'Balanced'}</span>
+                  <span className="text-[10px] text-muted-foreground block">Call Nature</span>
+                  <span className="font-semibold">{analysisResult.CallNature || analysisResult.CallPurpose || 'General'}</span>
                 </div>
               </div>
-              <div className="p-3 rounded-lg border border-border bg-muted/20">
-                <p className="font-semibold mb-1">Summary & Next Action</p>
-                <p className="text-muted-foreground">{analysisResult.summary || 'Telemetry evaluated cleanly.'}</p>
+              <div className="p-3 rounded-lg border border-border bg-muted/20 space-y-1.5">
+                <p className="font-semibold">{analysisResult.Title || 'Summary & Feedback'}</p>
+                <p className="text-muted-foreground">{analysisResult.CallSummary || analysisResult.summary || 'Telemetry evaluated cleanly.'}</p>
+                {analysisResult.AgentPerformance?.Comments && (
+                  <p className="text-[11px] text-muted-foreground italic">{analysisResult.AgentPerformance.Comments}</p>
+                )}
               </div>
             </div>
           ) : null}
@@ -625,30 +700,34 @@ export function CallLogsHub({ initialTab = 'inbound' }: CallLogsHubProps) {
               <Clock className="h-4 w-4 text-indigo-600" /> Caller Journey — {timelineData?.phone}
             </DialogTitle>
             <DialogDescription className="text-xs">
-              {timelineData?.contact ? `${timelineData.contact.name} (${timelineData.contact.email || 'No email'})` : 'Unlinked Caller'}
+              {timelineData?.contact ? `${timelineData.contact.name || timelineData.contact.first_name || ''} (${timelineData.contact.email || 'No email'})` : 'Unlinked Caller'}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2.5 py-2 text-xs">
-            {(timelineData?.calls || []).map((tc: any) => (
-              <div key={tc.id} className="p-3 rounded-lg border border-border flex items-start justify-between gap-3">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <Badge variant="outline" className="text-[10px] capitalize">{tc.direction}</Badge>
-                    <Badge variant="secondary" className="text-[10px] capitalize">{tc.status}</Badge>
-                    <span className="text-muted-foreground">{new Date(tc.created_at).toLocaleString()}</span>
+            {(timelineData?.calls || []).map((tc: any) => {
+              const tcDate = tc.initiated_at || tc.created_at;
+              const tcDur = tc.duration ?? tc.duration_seconds ?? 0;
+              return (
+                <div key={tc.id} className="p-3 rounded-lg border border-border flex items-start justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <Badge variant="outline" className="text-[10px] capitalize">{tc.direction}</Badge>
+                      <Badge variant="secondary" className="text-[10px] capitalize">{tc.status}</Badge>
+                      <span className="text-muted-foreground">{tcDate ? new Date(tcDate).toLocaleString() : '-'}</span>
+                    </div>
+                    <p className="text-muted-foreground mt-1">
+                      Agent: <strong>{tc.agent_name || tc.attended_by || tc.agent_extension || '-'}</strong> • Duration: {formatDur(tcDur)}
+                    </p>
+                    {tc.notes && <p className="mt-1 text-foreground">{tc.notes}</p>}
                   </div>
-                  <p className="text-muted-foreground mt-1">
-                    Agent: <strong>{tc.agent_name || tc.attended_by || tc.agent_extension || '-'}</strong> • Duration: {formatDur(tc.duration_seconds)}
-                  </p>
-                  {tc.notes && <p className="mt-1 text-foreground">{tc.notes}</p>}
+                  {tc.recording_url && (
+                    <audio controls preload="none" className="h-7 w-36 shrink-0">
+                      <source src={tc.recording_url} />
+                    </audio>
+                  )}
                 </div>
-                {tc.recording_url && (
-                  <audio controls preload="none" className="h-7 w-36 shrink-0">
-                    <source src={tc.recording_url} />
-                  </audio>
-                )}
-              </div>
-            ))}
+              );
+            })}
           </div>
           <DialogFooter>
             <Button size="sm" onClick={() => setTimelineModalOpen(false)}>Close</Button>

@@ -118,8 +118,8 @@ export function AgentLeadTrackingHub({ className }: AgentLeadTrackingHubProps) {
       if (res.data?.success && Array.isArray(res.data?.data)) {
         setBatches(res.data.data);
       }
-    } catch {
-      // Fallback: continue without batches
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to load lead batches');
     } finally {
       setIsLoadingBatches(false);
     }
@@ -248,7 +248,7 @@ export function AgentLeadTrackingHub({ className }: AgentLeadTrackingHubProps) {
     setCallingLeadId(lead.id);
     try {
       await api.post('/calls/click-to-call', {
-        destinationNumber: lead.phone,
+        customerPhone: lead.phone,
         leadId: lead.id,
       });
       toast.success(`Dialing ${lead.first_name} (${lead.phone}). Connecting to IVR...`);

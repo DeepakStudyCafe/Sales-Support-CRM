@@ -91,7 +91,7 @@ function TicketsPageContent() {
   };
 
   useEffect(() => {
-    api.get('/users?limit=100').then((res) => {
+    api.get('/users/assignable').then((res) => {
       if (res.data?.success && res.data?.data) {
         setAgentsList(res.data.data);
       }

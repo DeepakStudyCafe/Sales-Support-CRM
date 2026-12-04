@@ -11,12 +11,12 @@ const rateLimitHandler = (req: Request, res: Response): void => {
  */
 export const globalRateLimit = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 100,
+  max: 1000,
   standardHeaders: true,
   legacyHeaders: false,
   handler: rateLimitHandler,
   keyGenerator: (req: Request) => req.ip || 'unknown',
-  skip: (req: Request) => req.path === '/health',
+  skip: (req: Request) => req.path === '/health' || req.method === 'OPTIONS',
 });
 
 /**

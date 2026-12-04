@@ -59,6 +59,7 @@ export default function OverviewDashboardPage() {
   const [dateRange, setDateRange] = useState('30');
   const [stats, setStats] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // Quick Action Modal states
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
@@ -68,15 +69,15 @@ export default function OverviewDashboardPage() {
   const [isCalling, setIsCalling] = useState(false);
 
   const handleInitiateQuickCall = async () => {
-    if (!callDestination) {
+    if (!callDestination.trim()) {
       toast.error('Please enter a destination phone number');
       return;
     }
     setIsCalling(true);
     try {
       await api.post('/calls/click-to-call', {
-        destinationNumber: callDestination,
-        didNumber: callDid || undefined,
+        customerPhone: callDestination.trim(),
+        did: callDid.trim() || undefined,
       });
       toast.success(`Call initiated to ${callDestination}. Your extension will ring first.`);
       setIsQuickCallOpen(false);
@@ -90,6 +91,7 @@ export default function OverviewDashboardPage() {
 
   const fetchDashboardData = useCallback(async () => {
     setIsLoading(true);
+    setLoadError(null);
     try {
       const now = new Date();
       const from = new Date(now.getTime() - Number(dateRange) * 24 * 60 * 60 * 1000);
@@ -102,8 +104,9 @@ export default function OverviewDashboardPage() {
       if (res.data.success) {
         setStats(res.data.data);
       }
-    } catch {
-      // Handled by global interceptor
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || 'Failed to load dashboard overview';
+      setLoadError(msg);
     } finally {
       setIsLoading(false);
     }
@@ -163,6 +166,13 @@ export default function OverviewDashboardPage() {
           </div>
         }
       />
+
+      {loadError && (
+        <div className="p-3 rounded-lg border border-destructive/40 bg-destructive/10 flex items-center justify-between text-xs text-destructive">
+          <span className="flex items-center gap-2"><AlertTriangle className="h-4 w-4" />{loadError}</span>
+          <Button variant="outline" size="sm" onClick={fetchDashboardData}>Retry</Button>
+        </div>
+      )}
 
       {/* Enterprise Quick Action Bar */}
       <div className="rounded-2xl border bg-gradient-to-r from-slate-50 via-white to-indigo-50/40 dark:from-slate-900 dark:via-slate-900 dark:to-indigo-950/20 p-4 shadow-sm">

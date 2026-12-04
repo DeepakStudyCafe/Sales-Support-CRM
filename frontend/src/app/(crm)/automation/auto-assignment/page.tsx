@@ -7,11 +7,13 @@ import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { UserCheck, Save, Shuffle, Users } from 'lucide-react';
+import { UserCheck, Save, Shuffle, Users, AlertTriangle } from 'lucide-react';
 import api from '@/services/api';
 import { toast } from 'sonner';
 
 export default function AutoAssignmentPage() {
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [settings, setSettings] = useState({
     lead_auto_assign_enabled: true,
@@ -21,27 +23,34 @@ export default function AutoAssignmentPage() {
     exclude_offline_agents: true,
   });
 
-  useEffect(() => {
-    async function loadSettings() {
-      try {
-        const res = await api.get('/settings', { params: { category: 'auto_assignment' } });
-        if (res.data.success && res.data.data) {
-          const map: Record<string, any> = {};
-          res.data.data.forEach((s: any) => {
-            if (s.value === 'true' || s.value === 'false') {
-              map[s.key] = s.value === 'true';
-            } else {
-              map[s.key] = s.value;
-            }
-          });
-          setSettings((prev) => ({ ...prev, ...map }));
-        }
-      } catch {
-        // use defaults
+  const loadSettings = React.useCallback(async () => {
+    setIsLoading(true);
+    setLoadError(null);
+    try {
+      const res = await api.get('/settings', { params: { category: 'auto_assignment' } });
+      if (res.data.success && Array.isArray(res.data.data)) {
+        const map: Record<string, any> = {};
+        res.data.data.forEach((s: any) => {
+          if (s.value === 'true' || s.value === 'false') {
+            map[s.key] = s.value === 'true';
+          } else {
+            map[s.key] = s.value;
+          }
+        });
+        setSettings((prev) => ({ ...prev, ...map }));
       }
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || 'Failed to load auto-assignment configuration';
+      setLoadError(msg);
+      toast.error(msg);
+    } finally {
+      setIsLoading(false);
     }
-    loadSettings();
   }, []);
+
+  useEffect(() => {
+    loadSettings();
+  }, [loadSettings]);
 
   const handleSave = async () => {
     setIsSaving(true);
@@ -55,8 +64,8 @@ export default function AutoAssignmentPage() {
       if (res.data.success) {
         toast.success('Auto-assignment rules saved');
       }
-    } catch {
-      toast.error('Failed to save auto-assignment rules');
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to save auto-assignment rules');
     } finally {
       setIsSaving(false);
     }
@@ -72,12 +81,19 @@ export default function AutoAssignmentPage() {
           { label: 'Auto Assignment' },
         ]}
         actions={
-          <Button onClick={handleSave} disabled={isSaving} className="gap-2">
+          <Button onClick={handleSave} disabled={isSaving || isLoading} className="gap-2">
             <Save className="h-4 w-4" />
             {isSaving ? 'Saving...' : 'Save Configuration'}
           </Button>
         }
       />
+
+      {loadError && (
+        <div className="p-3 rounded-lg border border-destructive/40 bg-destructive/10 flex items-center justify-between text-xs text-destructive">
+          <span className="flex items-center gap-2"><AlertTriangle className="h-4 w-4" />{loadError}</span>
+          <Button variant="outline" size="sm" onClick={loadSettings}>Retry</Button>
+        </div>
+      )}
 
       <Card>
         <CardHeader className="pb-3 border-b">

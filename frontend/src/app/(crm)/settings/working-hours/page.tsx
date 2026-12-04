@@ -8,41 +8,50 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Clock, Save, Calendar } from 'lucide-react';
+import { Clock, Save, Calendar, AlertTriangle } from 'lucide-react';
 import api from '@/services/api';
 import { toast } from 'sonner';
 
 export default function WorkingHoursSettingsPage() {
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [formData, setFormData] = useState({
     business_start_time: '09:30',
     business_end_time: '18:30',
     work_days: 'Mon-Sat',
-    after_hours_ivr_message: 'Our offices are currently closed. Please leave a voicemail or call back during business hours (9:30 AM - 6:30 PM IST).',
+    after_hours_ivr_message: '',
     sla_count_business_hours_only: true,
   });
 
-  useEffect(() => {
-    async function loadSettings() {
-      try {
-        const res = await api.get('/settings', { params: { category: 'working_hours' } });
-        if (res.data.success && res.data.data) {
-          const map: Record<string, any> = {};
-          res.data.data.forEach((s: any) => {
-            if (s.value === 'true' || s.value === 'false') {
-              map[s.key] = s.value === 'true';
-            } else {
-              map[s.key] = s.value;
-            }
-          });
-          setFormData((prev) => ({ ...prev, ...map }));
-        }
-      } catch {
-        // use defaults
+  const loadSettings = React.useCallback(async () => {
+    setIsLoading(true);
+    setLoadError(null);
+    try {
+      const res = await api.get('/settings', { params: { category: 'working_hours' } });
+      if (res.data.success && Array.isArray(res.data.data)) {
+        const map: Record<string, any> = {};
+        res.data.data.forEach((s: any) => {
+          if (s.value === 'true' || s.value === 'false') {
+            map[s.key] = s.value === 'true';
+          } else {
+            map[s.key] = s.value ?? '';
+          }
+        });
+        setFormData((prev) => ({ ...prev, ...map }));
       }
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || 'Failed to load working hours settings';
+      setLoadError(msg);
+      toast.error(msg);
+    } finally {
+      setIsLoading(false);
     }
-    loadSettings();
   }, []);
+
+  useEffect(() => {
+    loadSettings();
+  }, [loadSettings]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -57,8 +66,8 @@ export default function WorkingHoursSettingsPage() {
       if (res.data.success) {
         toast.success('Working hours configuration saved');
       }
-    } catch {
-      toast.error('Failed to save working hours');
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to save working hours');
     } finally {
       setIsSaving(false);
     }
@@ -74,6 +83,13 @@ export default function WorkingHoursSettingsPage() {
           { label: 'Working Hours' },
         ]}
       />
+
+      {loadError && (
+        <div className="p-3 rounded-lg border border-destructive/40 bg-destructive/10 flex items-center justify-between text-xs text-destructive">
+          <span className="flex items-center gap-2"><AlertTriangle className="h-4 w-4" />{loadError}</span>
+          <Button variant="outline" size="sm" onClick={loadSettings}>Retry</Button>
+        </div>
+      )}
 
       <Card>
         <CardHeader className="pb-3 border-b">

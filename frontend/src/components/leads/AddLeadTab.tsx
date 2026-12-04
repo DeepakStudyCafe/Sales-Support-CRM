@@ -46,7 +46,7 @@ export function AddLeadTab({ onSuccess, onCancel }: AddLeadTabProps) {
       try {
         const [srcRes, userRes] = await Promise.all([
           leadService.getSources(),
-          api.get('/users?limit=100'),
+          api.get('/users/assignable'),
         ]);
         if (srcRes.data?.success && srcRes.data.data) {
           setSources(srcRes.data.data);

@@ -188,13 +188,13 @@ export default function IVRStudioPage() {
     setIsLoading(true);
     try {
       const [dRes, rRes, fRes, depRes, qRes, aRes, agRes] = await Promise.all([
-        api.get('/ivr/dids').catch(() => ({ data: { data: [] } })),
-        api.get('/ivr/call-routers').catch(() => ({ data: { data: [] } })),
-        api.get('/ivr/call-flows').catch(() => ({ data: { data: [] } })),
-        api.get('/ivr/departments').catch(() => ({ data: { data: [] } })),
-        api.get('/ivr/queues').catch(() => ({ data: { data: [] } })),
-        api.get('/ivr/audios').catch(() => ({ data: { data: [] } })),
-        api.get('/ivr/agents').catch(() => ({ data: { data: [] } })),
+        api.get('/ivr/dids'),
+        api.get('/ivr/call-routers'),
+        api.get('/ivr/call-flows'),
+        api.get('/ivr/departments'),
+        api.get('/ivr/queues'),
+        api.get('/ivr/audios'),
+        api.get('/ivr/agents'),
       ]);
       setDids(dRes.data?.data || []);
       setRouters(rRes.data?.data || []);
@@ -203,6 +203,8 @@ export default function IVRStudioPage() {
       setQueues(qRes.data?.data || []);
       setAudios(aRes.data?.data || []);
       setAgents(agRes.data?.data || []);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to load IVR Studio configuration');
     } finally {
       setIsLoading(false);
     }

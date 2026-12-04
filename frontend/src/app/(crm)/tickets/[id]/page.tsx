@@ -68,7 +68,7 @@ export default function TicketDetailPage() {
 
   const fetchUsers = async () => {
     try {
-      const res = await api.get('/users', { params: { limit: 100 } });
+      const res = await api.get('/users/assignable');
       if (res.data.success && res.data.data) {
         setUsers(res.data.data);
       }

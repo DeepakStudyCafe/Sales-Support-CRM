@@ -19,6 +19,9 @@ router.get('/', async (req: Request, res: Response) => {
   return fetchSettings(req, res);
 });
 
+const SENSITIVE_KEYS = new Set(['ivr_token', 'smtp_pass', 'api_token', 'webhook_secret']);
+const MASKED_PLACEHOLDER = '••••••••';
+
 async function fetchSettings(req: Request, res: Response) {
   try {
     const pool = getPool();
@@ -31,9 +34,15 @@ async function fetchSettings(req: Request, res: Response) {
     }
 
     const result = await request.query(query);
-    sendSuccess(res, result.recordset);
+    const sanitized = result.recordset.map((row: any) => {
+      if (SENSITIVE_KEYS.has(row.key) && row.value) {
+        return { ...row, value: MASKED_PLACEHOLDER, has_value: true };
+      }
+      return row;
+    });
+    sendSuccess(res, sanitized);
   } catch (err: any) {
-    sendSuccess(res, []);
+    sendError(res, 'Failed to load settings: ' + err.message, 500);
   }
 }
 
@@ -60,6 +69,11 @@ async function saveSettings(req: Request, res: Response) {
 
   try {
     for (const [key, value] of Object.entries(parsed.data)) {
+      const strVal = String(value);
+      // Never overwrite stored secret with the masked UI placeholder
+      if (SENSITIVE_KEYS.has(key) && (!strVal || strVal === MASKED_PLACEHOLDER || /^[•*]+$/.test(strVal))) {
+        continue;
+      }
       await pool.request()
         .input('category', sql.NVarChar, category)
         .input('key', sql.NVarChar, key)

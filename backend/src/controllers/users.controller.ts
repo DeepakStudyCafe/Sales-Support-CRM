@@ -11,7 +11,7 @@ const createUserSchema = z.object({
   phone: z.string().optional(),
   first_name: z.string().min(1, 'First name required').max(100),
   last_name: z.string().min(1, 'Last name required').max(100),
-  roleName: z.enum(['Admin', 'Sales', 'Support']),
+  roleName: z.enum(['Super Admin', 'Admin', 'Sales', 'Support']),
   team_id: z.string().uuid().optional(),
   department_id: z.string().uuid().optional(),
   ivr_agent_id: z.string().optional(),
@@ -66,6 +66,10 @@ export class UsersController {
     const parsed = createUserSchema.safeParse(req.body);
     if (!parsed.success) {
       sendError(res, 'Validation failed', 400, parsed.error.flatten().fieldErrors as Record<string, string[]>);
+      return;
+    }
+    if (parsed.data.roleName === 'Super Admin' && req.user.roleName !== 'Super Admin') {
+      sendError(res, 'Only Super Admin can assign the Super Admin role', 403);
       return;
     }
     try {

@@ -33,12 +33,12 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
     const token = Cookies.get('accessToken');
     let socketUrl = '';
     if (typeof window !== 'undefined') {
-      // If loaded on HTTPS or domain name, ALWAYS use same-origin to prevent mixed content
-      if (window.location.protocol === 'https:' || !/^(\d{1,3}\.){3}\d{1,3}$/.test(window.location.hostname)) {
-        socketUrl = window.location.origin;
+      const host = window.location.hostname;
+      const isLocalIpOrHost = host === 'localhost' || host === '127.0.0.1' || /^(\d{1,3}\.){3}\d{1,3}$/.test(host);
+      if (window.location.protocol !== 'https:' && isLocalIpOrHost && window.location.port !== '5010') {
+        socketUrl = `${window.location.protocol}//${host}:5010`;
       } else {
-        const hostname = window.location.hostname;
-        socketUrl = `${window.location.protocol}//${hostname}:5010`;
+        socketUrl = window.location.origin;
       }
     }
     if (!socketUrl) {

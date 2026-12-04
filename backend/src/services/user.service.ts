@@ -12,7 +12,7 @@ export interface CreateUserDTO {
   phone?: string;
   first_name: string;
   last_name: string;
-  roleName: 'Admin' | 'Sales' | 'Support';
+  roleName: 'Super Admin' | 'Admin' | 'Sales' | 'Support';
   team_id?: string;
   department_id?: string;
   ivr_agent_id?: string;
@@ -28,6 +28,36 @@ export class UserService {
     const existing = await userRepository.findByEmail(input.email);
     if (existing) {
       throw new Error(`A user with email ${input.email} already exists`);
+    }
+
+    // Check phone and IVR mapping uniqueness to avoid duplicate accounts/mappings
+    if (input.phone || input.ivr_agent_id || input.ivr_extension) {
+      const { getPool, sql } = await import('../config/database');
+      const pool = getPool();
+      if (input.phone) {
+        const dupPhone = await pool.request()
+          .input('phone', sql.NVarChar, input.phone.trim())
+          .query('SELECT TOP 1 id FROM users WHERE phone = @phone AND deleted_at IS NULL');
+        if (dupPhone.recordset[0]) {
+          throw new Error(`A user with phone ${input.phone} already exists`);
+        }
+      }
+      if (input.ivr_agent_id) {
+        const dupAgent = await pool.request()
+          .input('aid', sql.NVarChar, input.ivr_agent_id.trim())
+          .query('SELECT TOP 1 id FROM users WHERE ivr_agent_id = @aid AND deleted_at IS NULL');
+        if (dupAgent.recordset[0]) {
+          throw new Error(`IVR Agent ID ${input.ivr_agent_id} is already mapped to another user`);
+        }
+      }
+      if (input.ivr_extension) {
+        const dupExt = await pool.request()
+          .input('ext', sql.NVarChar, input.ivr_extension.trim())
+          .query('SELECT TOP 1 id FROM users WHERE ivr_extension = @ext AND deleted_at IS NULL');
+        if (dupExt.recordset[0]) {
+          throw new Error(`IVR Extension ${input.ivr_extension} is already mapped to another user`);
+        }
+      }
     }
 
     // Find role
@@ -54,31 +84,25 @@ export class UserService {
 
     const user = await userRepository.createUser(userInput);
 
-    // Apply strict module permissions
-    try {
-      const allowedModules = input.modules && input.modules.length > 0
-        ? input.modules
-        : input.roleName === 'Sales'
-          ? ['leads', 'opportunities', 'quotations', 'customers', 'calling', 'followups', 'tickets', 'reports', 'dashboard', 'notifications']
-          : input.roleName === 'Support'
-            ? ['tickets', 'customers', 'leads', 'opportunities', 'calling', 'followups', 'reports', 'dashboard', 'notifications']
-            : ['leads', 'opportunities', 'quotations', 'customers', 'calling', 'followups', 'tickets', 'reports', 'dashboard', 'users', 'notifications'];
-
-      const allPerms = await roleRepository.getAllPermissions();
-      for (const p of allPerms) {
-        // STRICT RULE: Non-superadmin users can NEVER delete data
-        const isGranted = allowedModules.includes(p.module) && p.action !== 'delete';
-        await roleRepository.setUserPermissionOverride(
-          user.id,
-          p.id,
-          isGranted,
-          input.createdBy,
-          `Configured for ${input.roleName} role`
-        );
+    // Apply explicit module overrides only when requested (otherwise use exact role_permissions from CRM RBAC)
+    if (input.modules && input.modules.length > 0 && input.roleName !== 'Super Admin') {
+      try {
+        const allPerms = await roleRepository.getAllPermissions();
+        for (const p of allPerms) {
+          // STRICT RULE: Non-superadmin users can NEVER delete data
+          const isGranted = input.modules.includes(p.module) && p.action !== 'delete';
+          await roleRepository.setUserPermissionOverride(
+            user.id,
+            p.id,
+            isGranted,
+            input.createdBy,
+            `Configured for ${input.roleName} role`
+          );
+        }
+        await authService.clearPermissionCache(user.id);
+      } catch (permErr: any) {
+        logger.warn('Failed to set initial user module permissions', { userId: user.id, error: permErr.message });
       }
-      await authService.clearPermissionCache(user.id);
-    } catch (permErr: any) {
-      logger.warn('Failed to set initial user module permissions', { userId: user.id, error: permErr.message });
     }
 
     await auditService.log({

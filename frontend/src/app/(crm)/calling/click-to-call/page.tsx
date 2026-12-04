@@ -37,8 +37,16 @@ export default function ClickToCallPage() {
   const [clickConnectLogs, setClickConnectLogs] = useState<any[]>([]);
   const [blockedNumbers, setBlockedNumbers] = useState<any[]>([]);
 
-  // Dial Pad State
-  const [agentExtension, setAgentExtension] = useState((user as any)?.agent_extension || (user as any)?.agentExtension || '101');
+  // Dial Pad State (bound to authenticated user's mapped IVR extension, never silently defaulting to 101)
+  const [agentExtension, setAgentExtension] = useState<string>(
+    user?.ivrExtension || (user as any)?.ivr_extension || ''
+  );
+  useEffect(() => {
+    const ext = user?.ivrExtension || (user as any)?.ivr_extension;
+    if (ext) {
+      setAgentExtension((prev: string) => prev || ext);
+    }
+  }, [user]);
   const [customerPhone, setCustomerPhone] = useState('');
   const [selectedDid, setSelectedDid] = useState('');
   const [isCalling, setIsCalling] = useState(false);
@@ -72,22 +80,33 @@ export default function ClickToCallPage() {
 
   const loadIvrResources = useCallback(async () => {
     try {
-      const [dRes, dlRes, ccRes, blkRes] = await Promise.all([
-        api.get('/ivr/dids').catch(() => ({ data: { data: [] } })),
-        api.get('/ivr/dial-lists').catch(() => ({ data: { data: [] } })),
-        api.get('/ivr/click-connect').catch(() => ({ data: { data: [] } })),
-        api.get('/ivr/blocked-numbers').catch(() => ({ data: { data: [] } })),
+      const [dRes, dlRes, ccRes, blkRes, myCfgRes] = await Promise.all([
+        api.get('/ivr/dids'),
+        api.get('/ivr/dial-lists'),
+        api.get('/ivr/click-connect'),
+        api.get('/ivr/blocked-numbers'),
+        api.get('/calls/my-agent-config').catch(() => ({ data: { success: false, data: null } })),
       ]);
-      const fetchedDids = dRes.data?.data || [];
+      const myCfg = myCfgRes.data?.data;
+      if (myCfg?.ivrExtension) {
+        setAgentExtension((prev: string) => prev || myCfg.ivrExtension);
+      }
+      let fetchedDids = dRes.data?.data || [];
+      if (fetchedDids.length === 0 && myCfg?.didNumber) {
+        fetchedDids = [{ id: 'mapped-did', did_number: myCfg.didNumber, label: 'Assigned Agent DID' }];
+      }
       setDids(fetchedDids);
-      if (fetchedDids.length > 0) {
-        setSelectedDid((prev) => prev || fetchedDids[0].did_number);
-        setCcForm((prev) => ({ ...prev, did: prev.did || fetchedDids[0].did_number }));
+      const preferredDid = myCfg?.didNumber || fetchedDids[0]?.did_number || '';
+      if (preferredDid) {
+        setSelectedDid((prev) => prev || preferredDid);
+        setCcForm((prev) => ({ ...prev, did: prev.did || preferredDid }));
       }
       setDialLists(dlRes.data?.data || []);
       setClickConnectLogs(ccRes.data?.data || []);
       setBlockedNumbers(blkRes.data?.data || []);
-    } catch {}
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to load IVR calling resources');
+    }
   }, []);
 
   useEffect(() => {
@@ -137,10 +156,10 @@ export default function ClickToCallPage() {
     setIsSavingDisposition(true);
     try {
       const res = await api.post(`/calls/${activeCallId}/disposition`, {
-        outcome: disposition,
+        disposition,
         notes: dispositionNotes,
         followUpRequired,
-        followUpDate: followUpRequired && followUpDate ? followUpDate : undefined,
+        followUpDatetime: followUpRequired && followUpDate ? followUpDate : undefined,
       });
 
       if (res.data?.success) {

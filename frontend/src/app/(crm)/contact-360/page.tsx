@@ -969,7 +969,7 @@ export default function Contact360Page() {
                             Omnichannel 360° Customer Engagement Journey
                           </CardTitle>
                           <CardDescription className="text-xs text-slate-500">
-                            Complete chronological lifecycle feed combining sales discovery calls, client requirements, scheduled tasks, and support tickets
+                            Complete timeline of sales calls, client requirements, scheduled tasks, and support tickets
                           </CardDescription>
                         </div>
 

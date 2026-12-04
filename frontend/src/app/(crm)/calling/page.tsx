@@ -72,9 +72,36 @@ export default function CallingHubPage() {
   }, [fetchCalls]);
 
   useEffect(() => {
-    api.get('/dashboard/calling').then((res) => {
-      if (res.data?.success) setStats(res.data.data);
-    }).catch(() => {});
+    Promise.all([
+      api.get('/ivr/reports/dashboard'),
+      api.get('/campaigns', { params: { page: 1, limit: 1 } }).catch(() => ({ data: { pagination: { total: 0 } } })),
+      api.get('/calls/my-agent-config').catch(() => ({ data: { data: null } })),
+    ])
+      .then(([dashRes, campRes, myCfgRes]) => {
+        if (myCfgRes.data?.data?.didNumber) {
+          setDidNumber((prev) => prev || myCfgRes.data.data.didNumber);
+        }
+        const d = dashRes.data?.data;
+        if (d) {
+          const inc = d.categories?.incoming || {};
+          const out = d.categories?.outgoing || {};
+          const c2c = d.categories?.click2call || {};
+          const dialer = d.categories?.dialer || {};
+          const total = (inc.total || 0) + (out.total || 0) + (c2c.total || 0) + (dialer.total || 0);
+          const inTotal = inc.total || 0;
+          const inAns = inc.answered || 0;
+          setStats({
+            total,
+            inboundAnswered: inAns,
+            inboundMissed: inc.missed || 0,
+            answerRate: inTotal > 0 ? Math.round((inAns / inTotal) * 100) : 0,
+            activeCampaigns: campRes.data?.pagination?.total ?? 0,
+          });
+        }
+      })
+      .catch(() => {
+        toast.error('Failed to load calling dashboard metrics');
+      });
   }, []);
 
   const handleDialNumber = async (numToDial?: string) => {
@@ -88,7 +115,7 @@ export default function CallingHubPage() {
     try {
       const res = await api.post('/calls/click-to-call', {
         customerPhone: target,
-        did: didNumber || 'DEFAULT_DID',
+        did: didNumber || undefined,
       });
       if (res.data?.success) {
         toast.success(`Click-to-Call initiated to ${target}`, {
@@ -226,10 +253,10 @@ export default function CallingHubPage() {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
         <div className="p-4 rounded-xl border bg-card shadow-sm">
           <div className="flex items-center justify-between">
-            <span className="text-xs text-muted-foreground font-medium">Total Calls Logged</span>
+            <span className="text-xs text-muted-foreground font-medium">Total Calls Logged (30d)</span>
             <PhoneCall className="h-4 w-4 text-blue-500" />
           </div>
-          <p className="text-2xl font-bold mt-2">{calls.length > 0 ? calls.length : 8}</p>
+          <p className="text-2xl font-bold mt-2">{stats?.total ?? pagination.total ?? 0}</p>
           <span className="text-[11px] text-muted-foreground">Across all agent lines</span>
         </div>
 
@@ -238,8 +265,8 @@ export default function CallingHubPage() {
             <span className="text-xs text-muted-foreground font-medium">Inbound Answered</span>
             <PhoneIncoming className="h-4 w-4 text-emerald-500" />
           </div>
-          <p className="text-2xl font-bold mt-2">6</p>
-          <span className="text-[11px] text-emerald-600 font-medium">85% Answer Rate</span>
+          <p className="text-2xl font-bold mt-2">{stats?.inboundAnswered ?? 0}</p>
+          <span className="text-[11px] text-emerald-600 font-medium">{stats?.answerRate ?? 0}% Answer Rate</span>
         </div>
 
         <div className="p-4 rounded-xl border bg-card shadow-sm">
@@ -247,17 +274,17 @@ export default function CallingHubPage() {
             <span className="text-xs text-muted-foreground font-medium">Missed Inbound</span>
             <PhoneMissed className="h-4 w-4 text-rose-500" />
           </div>
-          <p className="text-2xl font-bold mt-2">2</p>
-          <span className="text-[11px] text-rose-600 font-medium">Auto-followup triggered</span>
+          <p className="text-2xl font-bold mt-2">{stats?.inboundMissed ?? 0}</p>
+          <span className="text-[11px] text-rose-600 font-medium">Tracked in Call Tracker</span>
         </div>
 
         <div className="p-4 rounded-xl border bg-card shadow-sm">
           <div className="flex items-center justify-between">
-            <span className="text-xs text-muted-foreground font-medium">Active Campaigns</span>
+            <span className="text-xs text-muted-foreground font-medium">Calling Campaigns</span>
             <Radio className="h-4 w-4 text-purple-500" />
           </div>
-          <p className="text-2xl font-bold mt-2">5</p>
-          <span className="text-[11px] text-purple-600 font-medium">Progressive dialer live</span>
+          <p className="text-2xl font-bold mt-2">{stats?.activeCampaigns ?? 0}</p>
+          <span className="text-[11px] text-purple-600 font-medium">Dialer & Campaign Hub</span>
         </div>
       </div>
 
