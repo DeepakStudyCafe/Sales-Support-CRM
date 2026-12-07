@@ -1032,7 +1032,8 @@ router.post('/sync-logs', requirePermission('calling', 'history', 'view'), async
 // Register Webhook URL with IVR Solutions
 router.post('/register-webhook', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
   const webhookUrl = req.body.webhookUrl || 'https://crm.automationcafe.in/api/v1/calls/webhook';
-  const result = await ivrService.registerWebhook(webhookUrl, req.body.secretKey);
+  const secretKey = req.body.secretKey || process.env.IVR_WEBHOOK_SECRET || env.IVR_WEBHOOK_SECRET || undefined;
+  const result = await ivrService.registerWebhook(webhookUrl, secretKey);
   if (result.success) {
     sendSuccess(res, result, result.message);
   } else {
