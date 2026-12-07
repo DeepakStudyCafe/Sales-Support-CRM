@@ -58,7 +58,7 @@ router.get('/leads', requirePermission('reports', 'leads', 'view'), async (req: 
     `);
 
     const userReport = await bindDateUser(pool, dateFrom, dateTo, isAdmin, req.user.userId).query(`
-      SELECT ISNULL(CONCAT(u.first_name, ' ', u.last_name), 'Unassigned') as agent,
+      SELECT ISNULL(NULLIF(LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))), ''), 'Unassigned') as agent,
         COUNT(l.id) as total,
         ISNULL(SUM(CASE WHEN l.status = 'Converted' THEN 1 ELSE 0 END), 0) as converted,
         ISNULL(SUM(CASE WHEN l.status = 'Lost' THEN 1 ELSE 0 END), 0) as lost
@@ -131,8 +131,8 @@ router.get('/sales', requirePermission('reports', 'sales', 'view'), async (req: 
 
     const agentReport = await bindDateUser(pool, dateFrom, dateTo, isAdmin, req.user.userId).query(`
       SELECT
-        ISNULL(CONCAT(u.first_name, ' ', u.last_name), 'Unassigned') as agent,
-        ISNULL(CONCAT(u.first_name, ' ', u.last_name), 'Unassigned') as agent_name,
+        ISNULL(NULLIF(LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))), ''), 'Unassigned') as agent,
+        ISNULL(NULLIF(LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))), ''), 'Unassigned') as agent_name,
         COUNT(o.id) as opportunities,
         COUNT(o.id) as total_opportunities,
         ISNULL(SUM(CASE WHEN o.stage = 'Closed Won' THEN 1 ELSE 0 END), 0) as won,
@@ -192,7 +192,7 @@ router.get('/calling', requirePermission('reports', 'calling', 'view'), async (r
     `);
 
     const agentReport = await bindDateUser(pool, dateFrom, dateTo, isAdmin, req.user.userId).query(`
-      SELECT ISNULL(CONCAT(u.first_name, ' ', u.last_name), 'Unassigned') as agent,
+      SELECT ISNULL(NULLIF(LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))), ''), 'Unassigned') as agent,
         COUNT(c.id) as total_calls,
         ISNULL(SUM(CASE WHEN c.status IN ('answered','completed') THEN 1 ELSE 0 END), 0) as answered,
         ISNULL(SUM(CASE WHEN c.status = 'missed' THEN 1 ELSE 0 END), 0) as missed,
@@ -262,7 +262,7 @@ router.get('/support', requirePermission('reports', 'support', 'view'), async (r
     `);
 
     const agentReport = await bindDateUser(pool, dateFrom, dateTo, isAdmin, req.user.userId).query(`
-      SELECT ISNULL(CONCAT(u.first_name, ' ', u.last_name), 'Unassigned') as agent,
+      SELECT ISNULL(NULLIF(LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))), ''), 'Unassigned') as agent,
         COUNT(t.id) as assigned,
         ISNULL(SUM(CASE WHEN t.status = 'Resolved' THEN 1 ELSE 0 END), 0) as resolved,
         ISNULL(AVG(CASE WHEN t.resolved_at IS NOT NULL THEN DATEDIFF(HOUR, t.created_at, t.resolved_at) ELSE NULL END), 0) as avg_resolution_hours
@@ -328,7 +328,7 @@ router.get('/follow-ups', requirePermission('followups', 'all', 'view'), async (
 
     const byAgentRes = await bindDateUser(pool, dateFrom, dateTo, isAdmin, req.user.userId).query(`
       SELECT
-        ISNULL(CONCAT(u.first_name, ' ', u.last_name), 'Unassigned') as agent,
+        ISNULL(NULLIF(LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))), ''), 'Unassigned') as agent,
         COUNT(f.id) as total,
         ISNULL(SUM(CASE WHEN f.status = 'Completed' THEN 1 ELSE 0 END), 0) as completed,
         ISNULL(SUM(CASE WHEN f.scheduled_at < GETUTCDATE() AND f.status IN ('Pending', 'In Progress') THEN 1 ELSE 0 END), 0) as overdue

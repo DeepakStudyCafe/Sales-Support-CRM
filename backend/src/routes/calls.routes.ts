@@ -593,14 +593,14 @@ router.get('/live', requirePermission('calling', 'history', 'view'), async (req:
     // 1. Live / active calls in last 15 minutes
     const liveCallsRes = await pool.request().query(`
       SELECT TOP 50 c.*,
-        CONCAT(u.first_name, ' ', u.last_name) as agent_name,
+        NULLIF(LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))), '') as agent_name,
         u.ivr_extension as agent_extension,
         COALESCE(LTRIM(RTRIM(CONCAT(cu.first_name, ' ', ISNULL(cu.last_name, '')))), LTRIM(RTRIM(CONCAT(l.first_name, ' ', ISNULL(l.last_name, ''))))) as contact_name
       FROM calls c
       LEFT JOIN users u ON c.assigned_to = u.id
       LEFT JOIN customers cu ON c.customer_id = cu.id
       LEFT JOIN leads l ON c.lead_id = l.id
-      WHERE c.status IN ('initiated', 'ringing', 'in-progress', 'active')
+      WHERE c.status IN ('initiated', 'ringing', 'in-progress', 'active', 'live')
         AND c.initiated_at >= DATEADD(minute, -15, GETUTCDATE())
       ORDER BY c.initiated_at DESC
     `);
@@ -608,7 +608,7 @@ router.get('/live', requirePermission('calling', 'history', 'view'), async (req:
     // 2. Recent calls in last 30 mins for live monitor context
     const recentCallsRes = await pool.request().query(`
       SELECT TOP 15 c.*,
-        CONCAT(u.first_name, ' ', u.last_name) as agent_name,
+        NULLIF(LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))), '') as agent_name,
         u.ivr_extension as agent_extension,
         COALESCE(LTRIM(RTRIM(CONCAT(cu.first_name, ' ', ISNULL(cu.last_name, '')))), LTRIM(RTRIM(CONCAT(l.first_name, ' ', ISNULL(l.last_name, ''))))) as contact_name
       FROM calls c
@@ -784,7 +784,7 @@ router.get('/callers/:phone/timeline', requirePermission('calling', 'history', '
       .input('last10', sql.NVarChar, `%${last10 || rawPhone}`)
       .query(`
         SELECT c.*,
-          CONCAT(u.first_name, ' ', u.last_name) as agent_name
+          NULLIF(LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))), '') as agent_name
         FROM calls c
         LEFT JOIN users u ON c.assigned_to = u.id
         WHERE c.caller_number LIKE @last10 OR c.customer_number LIKE @last10
@@ -931,7 +931,7 @@ const handleGetCallHistory = async (req: Request, res: Response) => {
 
   const dataResult = await request.query(`
     SELECT c.*,
-      CONCAT(u.first_name, ' ', u.last_name) as agent_name,
+      NULLIF(LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))), '') as agent_name,
       u.ivr_extension as agent_extension,
       LTRIM(RTRIM(CONCAT(l.first_name, ' ', ISNULL(l.last_name, '')))) as lead_name,
       l.email as lead_email,

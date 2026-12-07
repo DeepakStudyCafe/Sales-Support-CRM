@@ -142,11 +142,15 @@ export default function CallHistoryPage() {
       ),
     },
     { key: 'customer_number', header: 'Customer Number' },
-    { key: 'caller_number', header: 'Agent / Caller' },
+    {
+      key: 'caller_number',
+      header: 'Agent / Ext',
+      render: (c) => (c.agent_extension ? `Ext ${c.agent_extension}` : c.direction === 'outbound' ? c.caller_number || '-' : c.did_number || '-'),
+    },
     {
       key: 'agent_name',
       header: 'Assigned Agent',
-      render: (c) => c.agent_name || 'System',
+      render: (c) => c.agent_name || 'Unassigned / IVR',
     },
     {
       key: 'status',

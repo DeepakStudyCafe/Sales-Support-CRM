@@ -109,8 +109,14 @@ export default function CallRecordingsPage() {
       header: 'Agent / Extension',
       render: (c) => (
         <div className="flex flex-col text-xs">
-          <span className="font-medium text-foreground">{c.agent_name || 'System Agent'}</span>
-          <span className="text-[11px] text-muted-foreground font-mono">{c.caller_number || '-'}</span>
+          <span className="font-medium text-foreground">{c.agent_name || 'Unassigned / IVR'}</span>
+          <span className="text-[11px] text-muted-foreground font-mono">
+            {c.agent_extension
+              ? `Ext ${c.agent_extension}`
+              : c.direction === 'outbound' && c.caller_number
+                ? c.caller_number
+                : c.did_number || '-'}
+          </span>
         </div>
       ),
     },
