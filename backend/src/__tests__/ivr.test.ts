@@ -10,6 +10,7 @@ import crypto from 'crypto';
 import { IVRService } from '../integrations/ivr.service';
 import { matchProviderAgentToCrmUsers } from '../routes/ivr.routes';
 import { isDestinationAllowedByConfig, verifyWebhookSignatureOrSecret } from '../routes/calls.routes';
+import { resolveCallAgentUserId } from '../jobs/ivrSync.job';
 import {
   isWithinCallingWindow,
   enqueueCampaignDialJob,
@@ -460,5 +461,59 @@ describe('IVR Solutions Telephony Service', () => {
     await closeCampaignWorker();
     expect(closeSpy).toHaveBeenCalledTimes(1);
     expect(getCampaignWorkerStatus()).toEqual({ initialized: false, running: false });
+  });
+
+  it('should resolve synced calls to exact agent by ext, 3-digit suffix, attendedBy phone/name, or return null when missed/unmatched', () => {
+    const users = [
+      { id: 'u-super', first_name: 'Deepak', last_name: 'studycafe', phone: '8860779306', ivr_agent_id: '7029', ivr_extension: '1989101' },
+      { id: 'u-rahul', first_name: 'Rahul', last_name: 'patel', phone: '9958890577', ivr_agent_id: '7030', ivr_extension: '1989102' },
+      { id: 'u-priya', first_name: 'Priya', last_name: 'studycafe', phone: '9773844877', ivr_agent_id: '7031', ivr_extension: '1989103' },
+      { id: 'u-isha', first_name: 'Isha', last_name: 'studycafe', phone: '9218192466', ivr_agent_id: '7032', ivr_extension: '1989104' },
+    ];
+
+    expect(resolveCallAgentUserId({ agentExtension: '102', agentNumber: '', attendedBy: '' }, users)).toBe('u-rahul');
+    expect(resolveCallAgentUserId({ agentExtension: '', agentNumber: '', attendedBy: '09773844877' }, users)).toBe('u-priya');
+    expect(resolveCallAgentUserId({ agentExtension: '', agentNumber: '', attendedBy: 'Isha' }, users)).toBe('u-isha');
+    expect(resolveCallAgentUserId({ agentExtension: '', agentNumber: '9958890577', attendedBy: '' }, users)).toBe('u-rahul');
+    expect(resolveCallAgentUserId({ agentExtension: '', agentNumber: '', attendedBy: '' }, users)).toBeNull();
+  });
+
+  it('should filter out disposition status dictionaries from getLiveCallStatus and clean bare /monitor/ URLs in getCallLogs', async () => {
+    const service = new IVRService();
+    jest.spyOn(service, 'getCredentials').mockResolvedValue({
+      token: 'valid_looking_token_123456',
+      baseUrl: 'https://api.ivrsolutions.in',
+      did: '+918048799844',
+    });
+
+    jest.spyOn(axios, 'get').mockResolvedValue({
+      status: 200,
+      data: [
+        { id: '158', name: 'Demo' },
+        { id: '159', name: 'Intetrested' },
+      ],
+    });
+    const live = await service.getLiveCallStatus();
+    expect(live).toEqual([]);
+
+    jest.spyOn(axios, 'post').mockResolvedValue({
+      status: 200,
+      data: [
+        {
+          recordid: '20229989',
+          client_no: '+916309631666',
+          did_no: '+918048799844',
+          outgoing_ext: '102',
+          recording_url: 'https://calls2.ivrsolutions.in/monitor/',
+          call_type: 'incoming',
+          call_status: 'missed',
+          call_duration: '0',
+        },
+      ],
+    });
+    const logs = await service.getCallLogs({ fromDate: '2026-12-01', toDate: '2026-12-07' });
+    expect(logs).toHaveLength(1);
+    expect(logs[0].agentExtension).toBe('102');
+    expect(logs[0].recordingUrl).toBe('');
   });
 });

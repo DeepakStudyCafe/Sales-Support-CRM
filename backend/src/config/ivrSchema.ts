@@ -13,6 +13,8 @@ export async function ensureIvrSchema(): Promise<void> {
     const pool = getPool();
 
     const ddlStatements = [
+      // Lead batch column compatibility
+      `IF COL_LENGTH('leads', 'batch_name') IS NULL ALTER TABLE leads ADD batch_name NVARCHAR(255) NULL;`,
       // Additive columns on calls table
       `IF COL_LENGTH('calls', 'did_number') IS NULL ALTER TABLE calls ADD did_number NVARCHAR(30);`,
       `IF COL_LENGTH('calls', 'call_type') IS NULL ALTER TABLE calls ADD call_type NVARCHAR(50);`,

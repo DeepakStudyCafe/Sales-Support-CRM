@@ -181,20 +181,22 @@ export class IVRService {
     const rawType = String(log.call_type || log.type || log.direction || fallbackDirection).toLowerCase();
     const direction: 'inbound' | 'outbound' = rawType.includes('in') ? 'inbound' : 'outbound';
     const rawDur = log.call_duration ?? log.duration ?? log.answer_duration ?? log.total_duration ?? 0;
+    const rawRec = String(log.recording_url || log.recording || log.record_file || '').trim();
+    const recordingUrl = rawRec && !/\/$/i.test(rawRec) ? rawRec : '';
 
     return {
       callId: String(log.recordid || log.call_id || log.logid || log.unique_id || log.id || ''),
       callerNumber: String(log.caller_no || log.client_no || log.from || log.caller || log.agent_no || ''),
       customerNumber: String(log.client_no || log.customer_no || log.phone || log.to || ''),
-      agentExtension: String(log.ext_no || log.agent_ext || ''),
-      agentNumber: String(log.agent_no || ''),
-      attendedBy: String(log.attended_by || log.agent_name || ''),
+      agentExtension: String(log.ext_no || log.agent_ext || log.outgoing_ext || '').trim(),
+      agentNumber: String(log.agent_no || log.agent_phone || '').trim(),
+      attendedBy: String(log.attended_by || log.agent_name || '').trim(),
       did: String(log.did_no || log.did || ''),
       duration: typeof rawDur === 'number' ? rawDur : parseInt(String(rawDur || '0'), 10) || 0,
       status: String(log.call_status || log.status || 'completed'),
       startTime: String(log.call_time || log.start_time || log.created_at || ''),
       endTime: String(log.end_time || ''),
-      recordingUrl: String(log.recording_url || log.recording || log.record_file || ''),
+      recordingUrl,
       direction,
       callType: String(log.call_type || ''),
       dtmfInput: log.dtmf_input ? String(log.dtmf_input) : undefined,
@@ -610,7 +612,24 @@ export class IVRService {
         headers: this.getHeaders(creds.token),
         timeout: 10000,
       });
-      return this.extractArray(response.data);
+      return this.extractArray(response.data).filter((item) => {
+        if (!item || typeof item !== 'object') return false;
+        // IVR Solutions /api/get_call_status may return disposition status options ({ id, name }) instead of live calls
+        return Boolean(
+          item.client_no ||
+          item.caller_number ||
+          item.from ||
+          item.customer_number ||
+          item.to ||
+          item.did_no ||
+          item.ext_no ||
+          item.agent_ext ||
+          item.call_status ||
+          item.call_type ||
+          item.call_time ||
+          item.start_time
+        );
+      });
     } catch {
       return [];
     }

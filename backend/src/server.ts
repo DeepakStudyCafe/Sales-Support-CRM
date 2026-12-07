@@ -8,6 +8,7 @@ import { initializeSocketServer } from './events/socket.server';
 import { initializeQueues, closeQueues } from './jobs/queue.setup';
 import { initializeCampaignWorker, closeCampaignWorker } from './jobs/campaign.worker';
 import { reminderEngine } from './jobs/reminder.job';
+import { ivrSyncEngine } from './jobs/ivrSync.job';
 import { logger } from './utils/logger';
 
 async function startServer(): Promise<void> {
@@ -37,8 +38,9 @@ async function startServer(): Promise<void> {
     // 4. Initialize Socket.IO
     await initializeSocketServer(server);
 
-    // 5. Start background reminder engine
+    // 5. Start background reminder & IVR auto-sync engines
     reminderEngine.start(60000); // Check every minute
+    ivrSyncEngine.start(3 * 60 * 1000); // Auto-sync IVR logs every 3 minutes
 
     // 6. Listen on configured port on all network interfaces (0.0.0.0)
     const port = env.PORT;
@@ -52,6 +54,7 @@ async function startServer(): Promise<void> {
     const handleShutdown = async (signal: string) => {
       logger.info(`Received ${signal}. Starting graceful shutdown...`);
       reminderEngine.stop();
+      ivrSyncEngine.stop();
       await Promise.allSettled([closeCampaignWorker(), closeQueues(), closeRedis()]);
       server.close(async () => {
         logger.info('HTTP server closed');

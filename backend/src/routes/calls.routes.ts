@@ -10,6 +10,7 @@ import { emitToRole, emitToUser } from '../events/socket.server';
 import { parseDateFrom, parseDateTo } from '../utils/date';
 import { logger } from '../utils/logger';
 import { env } from '../config/environment';
+import { syncIvrCallLogs } from '../jobs/ivrSync.job';
 import { z } from 'zod';
 
 const router = Router();
@@ -608,6 +609,7 @@ router.get('/live', requirePermission('calling', 'history', 'view'), async (req:
     const recentCallsRes = await pool.request().query(`
       SELECT TOP 15 c.*,
         CONCAT(u.first_name, ' ', u.last_name) as agent_name,
+        u.ivr_extension as agent_extension,
         COALESCE(LTRIM(RTRIM(CONCAT(cu.first_name, ' ', ISNULL(cu.last_name, '')))), LTRIM(RTRIM(CONCAT(l.first_name, ' ', ISNULL(l.last_name, ''))))) as contact_name
       FROM calls c
       LEFT JOIN users u ON c.assigned_to = u.id
@@ -930,6 +932,7 @@ const handleGetCallHistory = async (req: Request, res: Response) => {
   const dataResult = await request.query(`
     SELECT c.*,
       CONCAT(u.first_name, ' ', u.last_name) as agent_name,
+      u.ivr_extension as agent_extension,
       LTRIM(RTRIM(CONCAT(l.first_name, ' ', ISNULL(l.last_name, '')))) as lead_name,
       l.email as lead_email,
       LTRIM(RTRIM(CONCAT(cu.first_name, ' ', ISNULL(cu.last_name, '')))) as customer_name,
@@ -1009,110 +1012,17 @@ router.get('/history', requirePermission('calling', 'history', 'view'), handleGe
 // Synchronize Call Detail Records (CDR), Click2Call Logs, Dialer Logs & Recordings from https://api.ivrsolutions.in
 router.post('/sync-logs', requirePermission('calling', 'history', 'view'), async (req: Request, res: Response) => {
   if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
-  const pool = getPool();
 
   try {
-    const todayStr = new Date().toISOString().split('T')[0];
-    const pastWeekStr = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-
-    const fromDate = (req.body.fromDate || pastWeekStr).toString().trim();
-    const toDate = (req.body.toDate || todayStr).toString().trim();
-
-    const [callLogs, ctcLogs, dialerLogs] = await Promise.all([
-      ivrService.getCallLogs({ fromDate, toDate }),
-      ivrService.getCTCLogs({ fromDate, toDate }),
-      ivrService.getDialerLogs({ fromDate, toDate }),
-    ]);
-
-    const combinedLogs = [...callLogs, ...ctcLogs, ...dialerLogs];
-    let syncedCount = 0;
-
-    for (const log of combinedLogs) {
-      if (!log.customerNumber && !log.callerNumber) continue;
-
-      const customerPhone = (log.customerNumber || log.callerNumber || '').replace(/\D/g, '');
-      const callStatus = (log.status || 'completed').toLowerCase();
-      const ivrCallId = log.callId || `IVR-${customerPhone}-${log.startTime || Date.now()}`;
-
-      const existing = await pool
-        .request()
-        .input('ivr_call_id', sql.NVarChar, ivrCallId)
-        .query<{ id: string }>('SELECT id FROM calls WHERE ivr_call_id = @ivr_call_id');
-
-      if (existing.recordset.length > 0) {
-        await pool
-          .request()
-          .input('id', sql.UniqueIdentifier, existing.recordset[0].id)
-          .input('duration', sql.Int, log.duration || 0)
-          .input('status', sql.NVarChar, callStatus)
-          .input('recording_url', sql.NVarChar, log.recordingUrl || null)
-          .input('did_number', sql.NVarChar, log.did || null)
-          .input('dtmf_input', sql.NVarChar, log.dtmfInput || null)
-          .query(`
-            UPDATE calls
-            SET duration = CASE WHEN @duration > 0 THEN @duration ELSE duration END,
-                status = @status,
-                recording_url = ISNULL(@recording_url, recording_url),
-                did_number = ISNULL(@did_number, did_number),
-                dtmf_input = ISNULL(@dtmf_input, dtmf_input)
-            WHERE id = @id
-          `);
-        syncedCount++;
-      } else {
-        const searchDigits = getLast10(customerPhone);
-        let match: { type: string; id: string } | undefined;
-        if (searchDigits.length >= 7) {
-          const matchRes = await pool
-            .request()
-            .input('phone', sql.NVarChar, searchDigits)
-            .query<{ type: string; id: string }>(`
-              SELECT TOP 1 'customer' as type, id FROM customers WHERE phone LIKE '%' + @phone AND deleted_at IS NULL
-              UNION ALL
-              SELECT TOP 1 'lead' as type, id FROM leads WHERE phone LIKE '%' + @phone AND deleted_at IS NULL
-            `);
-          match = matchRes.recordset[0];
-        }
-
-        // Resolve assigned agent by extension if available
-        let assignedUserId: string = req.user.userId;
-        if (log.agentExtension) {
-          const extMatch = await pool
-            .request()
-            .input('ext', sql.NVarChar, log.agentExtension)
-            .query<{ id: string }>('SELECT TOP 1 id FROM users WHERE ivr_extension = @ext AND deleted_at IS NULL');
-          if (extMatch.recordset[0]?.id) assignedUserId = extMatch.recordset[0].id;
-        }
-
-        const initiatedAt = log.startTime && !isNaN(new Date(log.startTime).getTime()) ? new Date(log.startTime) : new Date();
-
-        await pool
-          .request()
-          .input('ivr_call_id', sql.NVarChar, ivrCallId)
-          .input('caller_number', sql.NVarChar, log.callerNumber || log.agentExtension || 'Agent')
-          .input('customer_number', sql.NVarChar, log.customerNumber || customerPhone)
-          .input('did_number', sql.NVarChar, log.did || null)
-          .input('direction', sql.NVarChar, log.direction || 'outbound')
-          .input('call_type', sql.NVarChar, log.callType || (log.direction === 'inbound' ? 'Incoming' : 'Outgoing'))
-          .input('status', sql.NVarChar, callStatus)
-          .input('duration', sql.Int, log.duration || 0)
-          .input('recording_url', sql.NVarChar, log.recordingUrl || null)
-          .input('dtmf_input', sql.NVarChar, log.dtmfInput || null)
-          .input('lead_id', sql.UniqueIdentifier, match?.type === 'lead' ? match.id : null)
-          .input('customer_id', sql.UniqueIdentifier, match?.type === 'customer' ? match.id : null)
-          .input('assigned_to', sql.UniqueIdentifier, assignedUserId)
-          .input('initiated_at', sql.DateTime2, initiatedAt)
-          .query(`
-            INSERT INTO calls (ivr_call_id, caller_number, customer_number, did_number, direction, call_type, status, duration, recording_url, dtmf_input, lead_id, customer_id, assigned_to, initiated_at)
-            VALUES (@ivr_call_id, @caller_number, @customer_number, @did_number, @direction, @call_type, @status, @duration, @recording_url, @dtmf_input, @lead_id, @customer_id, @assigned_to, @initiated_at)
-          `);
-        syncedCount++;
-      }
-    }
+    const result = await syncIvrCallLogs({
+      fromDate: req.body?.fromDate,
+      toDate: req.body?.toDate,
+    });
 
     sendSuccess(
       res,
-      { syncedCount, totalFetched: combinedLogs.length },
-      `Successfully synced ${syncedCount} call records & recordings (${callLogs.length} CDR, ${ctcLogs.length} C2C, ${dialerLogs.length} Dialer)`
+      { syncedCount: result.syncedCount, insertedCount: result.insertedCount, updatedCount: result.updatedCount, totalFetched: result.totalFetched },
+      `Successfully synced ${result.syncedCount} call records & recordings (${result.counts.cdr} CDR, ${result.counts.ctc} C2C, ${result.counts.dialer} Dialer)`
     );
   } catch (err: any) {
     sendError(res, 'Failed to sync call logs: ' + err.message, 500);

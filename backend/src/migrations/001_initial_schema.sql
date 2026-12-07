@@ -128,6 +128,7 @@ CREATE TABLE leads (
   priority NVARCHAR(20) DEFAULT 'Medium',
   pipeline_stage NVARCHAR(50) DEFAULT 'New',
   assigned_to UNIQUEIDENTIFIER REFERENCES users(id),
+  batch_name NVARCHAR(255),
   notes NVARCHAR(MAX),
   duplicate_of UNIQUEIDENTIFIER REFERENCES leads(id),
   converted_at DATETIME2,
