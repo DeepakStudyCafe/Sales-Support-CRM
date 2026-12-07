@@ -9,7 +9,7 @@ import axios from 'axios';
 import crypto from 'crypto';
 import { IVRService } from '../integrations/ivr.service';
 import { matchProviderAgentToCrmUsers } from '../routes/ivr.routes';
-import { isDestinationAllowedByConfig, verifyWebhookSignatureOrSecret } from '../routes/calls.routes';
+import { isDestinationAllowedByConfig, verifyWebhookSignatureOrSecret, inferWebhookCallStatus } from '../routes/calls.routes';
 import { resolveCallAgentUserId } from '../jobs/ivrSync.job';
 import {
   isWithinCallingWindow,
@@ -515,5 +515,17 @@ describe('IVR Solutions Telephony Service', () => {
     expect(logs).toHaveLength(1);
     expect(logs[0].agentExtension).toBe('102');
     expect(logs[0].recordingUrl).toBe('');
+  });
+
+  it('should infer missed/completed/ringing webhook call status accurately when call_status is omitted', () => {
+    expect(inferWebhookCallStatus({ call_status: 'Ringing' }, 0)).toBe('ringing');
+    expect(inferWebhookCallStatus({ call_duration: '360', attended_by: '09773844877' }, 360)).toBe('completed');
+    expect(
+      inferWebhookCallStatus(
+        { call_duration: '0', attended_by: '', recording_url: 'https://calls2.ivrsolutions.in/monitor/x.wav', call_time: '2026-12-07T17:06:35+05:30' },
+        0
+      )
+    ).toBe('missed');
+    expect(inferWebhookCallStatus({ recordid: '123', client_no: '+919876543210' }, 0)).toBe('ringing');
   });
 });

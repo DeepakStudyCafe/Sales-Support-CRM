@@ -10,7 +10,7 @@ import { emitToRole, emitToUser } from '../events/socket.server';
 import { parseDateFrom, parseDateTo } from '../utils/date';
 import { logger } from '../utils/logger';
 import { env } from '../config/environment';
-import { syncIvrCallLogs } from '../jobs/ivrSync.job';
+import { syncIvrCallLogs, resolveCallAgentUserId, SyncAgentCandidate } from '../jobs/ivrSync.job';
 import { z } from 'zod';
 
 const router = Router();
@@ -600,7 +600,10 @@ router.get('/live', requirePermission('calling', 'history', 'view'), async (req:
       LEFT JOIN users u ON c.assigned_to = u.id
       LEFT JOIN customers cu ON c.customer_id = cu.id
       LEFT JOIN leads l ON c.lead_id = l.id
-      WHERE c.status IN ('initiated', 'ringing', 'in-progress', 'active', 'live')
+      WHERE (
+        c.status IN ('initiated', 'ringing', 'in-progress', 'active', 'live')
+        OR (c.status = 'answered' AND c.ended_at IS NULL)
+      )
         AND c.initiated_at >= DATEADD(minute, -15, GETUTCDATE())
       ORDER BY c.initiated_at DESC
     `);
@@ -1169,6 +1172,21 @@ const webhookPayloadSchema = z
     { message: 'Malformed webhook payload: missing event status or telemetry fields' }
   );
 
+export function inferWebhookCallStatus(
+  p: Record<string, any>,
+  duration: number
+): string {
+  const explicit = p.call_status || p.status || p.event || p.disposition;
+  if (explicit !== undefined && explicit !== null && String(explicit).trim() !== '') {
+    return String(explicit).trim().toLowerCase();
+  }
+  if (duration > 0) return 'completed';
+  const attended = String(p.attended_by || p.agent_name || '').trim();
+  const hasCdrStamp = Boolean(p.recording_url || p.recording || p.record_file || p.call_time || p.sip_call_id);
+  if (!attended && hasCdrStamp) return 'missed';
+  return 'ringing';
+}
+
 // IVR Solutions Real-Time Webhook (Handles Inbound calls, Hangup events, DTMF, Recordings, and CDR updates)
 export const handleWebhook = async (req: Request, res: Response) => {
   const pool = getPool();
@@ -1227,10 +1245,12 @@ export const handleWebhook = async (req: Request, res: Response) => {
     return;
   }
 
-  const p = parsedPayload.data;
+  const p = parsedPayload.data as Record<string, any>;
   const did = (p.did || p.did_no || p.did_number || '').toString().trim();
   const rawClient = (p.client_no || p.customer_no || p.phone || p.caller_no || p.from || p.caller || '').toString().trim();
-  const extNo = (p.ext_no ?? p.agent_ext ?? '').toString().trim();
+  const extNo = (p.ext_no ?? p.agent_ext ?? p.outgoing_ext ?? '').toString().trim();
+  const attendedBy = (p.attended_by ?? p.agent_name ?? '').toString().trim();
+  const agentPhone = (p.agent_no ?? p.agent_phone ?? '').toString().trim();
   const directionRaw = (p.direction || (String(p.call_type || '').toLowerCase().includes('out') ? 'outbound' : 'inbound')).toString().toLowerCase();
   const direction = directionRaw.includes('out') ? 'outbound' : 'inbound';
   const callerNumber = direction === 'outbound' ? (extNo || did || p.caller_no || '').toString().trim() : rawClient;
@@ -1243,12 +1263,16 @@ export const handleWebhook = async (req: Request, res: Response) => {
     : parseInt(String(p.duration ?? p.call_duration ?? '0'), 10) || 0;
   const ivrDuration = parseInt(String(p.ivr_duration ?? '0'), 10) || 0;
   const ringDuration = parseInt(String(p.ring_duration ?? '0'), 10) || 0;
-  const recordingUrl = p.recording_url || p.recording || p.record_file || null;
-  const status = (p.call_status || p.status || p.event || p.disposition || 'answered').toString().toLowerCase();
+  const rawRec = String(p.recording_url || p.recording || p.record_file || '').trim();
+  const recordingUrl = rawRec && !/\/$/i.test(rawRec) ? rawRec : null;
+  const status = inferWebhookCallStatus(p, duration);
   const callType = (p.call_type || (direction === 'inbound' ? 'Incoming' : 'Outgoing')).toString();
   const dtmfInput = p.dtmf_input || p.dtmf || null;
   const disconnectedBy = p.disconnected_by || null;
   const callFlowName = p.call_flow || p.last_flow || null;
+  const diversionNumber = p.diversion_number ? String(p.diversion_number).trim() : null;
+  const rawCallTime = p.call_time || p.start_time;
+  const initiatedAt = rawCallTime && !isNaN(new Date(String(rawCallTime)).getTime()) ? new Date(String(rawCallTime)) : new Date();
 
   // 4. Idempotent duplicate event protection (same event_id or exact call event fingerprint)
   const nowTs = Date.now();
@@ -1273,31 +1297,21 @@ export const handleWebhook = async (req: Request, res: Response) => {
   }
 
   try {
-    // Match assigned agent strictly by exact extension first (unique 3-digit suffix fallback only)
+    // Match assigned agent across extension, 3-digit suffix, attended_by (phone/name/ext), and agent phone
     let matchedAgentId: string | null = null;
     let matchedAgentName: string | null = null;
-    if (extNo) {
-      const exactAgent = await pool
-        .request()
-        .input('ext', sql.NVarChar, extNo)
-        .query<{ id: string; name: string }>(`
-          SELECT TOP 2 id, CONCAT(first_name, ' ', last_name) as name
-          FROM users WHERE ivr_extension = @ext AND deleted_at IS NULL
-        `);
-      if (exactAgent.recordset.length === 1) {
-        matchedAgentId = exactAgent.recordset[0].id;
-        matchedAgentName = exactAgent.recordset[0].name;
-      } else if (exactAgent.recordset.length === 0 && extNo.length >= 3) {
-        const suffixAgent = await pool
-          .request()
-          .input('ext', sql.NVarChar, extNo)
-          .query<{ id: string; name: string }>(`
-            SELECT TOP 2 id, CONCAT(first_name, ' ', last_name) as name
-            FROM users WHERE RIGHT(ivr_extension, 3) = RIGHT(@ext, 3) AND deleted_at IS NULL
-          `);
-        if (suffixAgent.recordset.length === 1) {
-          matchedAgentId = suffixAgent.recordset[0].id;
-          matchedAgentName = suffixAgent.recordset[0].name;
+    let matchedAgentExt: string | null = extNo || null;
+    if (extNo || attendedBy || agentPhone) {
+      const usersRes = await pool.request().query<SyncAgentCandidate>(
+        'SELECT id, first_name, last_name, phone, ivr_agent_id, ivr_extension FROM users WHERE deleted_at IS NULL AND is_active = 1'
+      );
+      const users = usersRes.recordset || [];
+      matchedAgentId = resolveCallAgentUserId({ agentExtension: extNo, agentNumber: agentPhone, attendedBy }, users);
+      if (matchedAgentId) {
+        const matchedUser = users.find((u) => u.id === matchedAgentId);
+        if (matchedUser) {
+          matchedAgentName = `${matchedUser.first_name || ''} ${matchedUser.last_name || ''}`.trim() || null;
+          matchedAgentExt = matchedUser.ivr_extension || matchedAgentExt;
         }
       }
     }
@@ -1329,9 +1343,12 @@ export const handleWebhook = async (req: Request, res: Response) => {
     if (existingRow) {
       const callRecordId = existingRow.id;
       const currStatus = (existingRow.status || '').toLowerCase();
-      const isTerminalCurrent = ['completed', 'answered', 'missed', 'failed', 'hangup'].includes(currStatus);
-      const isNonTerminalIncoming = ['initiated', 'ringing', 'in-progress', 'active'].includes(status);
+      const isTerminalStatus = (s: string, dur: number) =>
+        ['completed', 'ended', 'missed', 'failed', 'hangup'].includes(s) || (s === 'answered' && dur > 0);
+      const isTerminalCurrent = ['completed', 'ended', 'missed', 'failed', 'hangup'].includes(currStatus);
+      const isNonTerminalIncoming = ['initiated', 'ringing', 'in-progress', 'active', 'live'].includes(status);
       const effectiveStatus = isTerminalCurrent && isNonTerminalIncoming ? currStatus : status;
+      const endedAt = isTerminalStatus(effectiveStatus, duration) ? new Date() : null;
 
       await pool
         .request()
@@ -1345,7 +1362,9 @@ export const handleWebhook = async (req: Request, res: Response) => {
         .input('dtmf_input', sql.NVarChar, dtmfInput)
         .input('disconnected_by', sql.NVarChar, disconnectedBy)
         .input('call_flow_name', sql.NVarChar, callFlowName)
-        .input('ended_at', sql.DateTime2, ['completed', 'answered', 'missed', 'failed', 'hangup'].includes(effectiveStatus) ? new Date() : null)
+        .input('diversion_number', sql.NVarChar, diversionNumber)
+        .input('assigned_to', sql.UniqueIdentifier, matchedAgentId || existingRow.assigned_to || null)
+        .input('ended_at', sql.DateTime2, endedAt)
         .query(`
           UPDATE calls
           SET ivr_call_id = CASE
@@ -1362,6 +1381,8 @@ export const handleWebhook = async (req: Request, res: Response) => {
               dtmf_input = ISNULL(@dtmf_input, dtmf_input),
               disconnected_by = ISNULL(@disconnected_by, disconnected_by),
               call_flow_name = ISNULL(@call_flow_name, call_flow_name),
+              diversion_number = ISNULL(@diversion_number, diversion_number),
+              assigned_to = COALESCE(@assigned_to, assigned_to),
               ended_at = ISNULL(@ended_at, ended_at)
           WHERE id = @id
         `);
@@ -1392,11 +1413,12 @@ export const handleWebhook = async (req: Request, res: Response) => {
         caller_number: callerNumber,
         customer_number: customerNumber,
         agent_name: matchedAgentName,
+        agent_extension: matchedAgentExt,
         status: effectiveStatus,
         duration,
         recording_url: recordingUrl,
         dtmf_input: dtmfInput,
-        initiated_at: new Date().toISOString(),
+        initiated_at: initiatedAt.toISOString(),
       };
       broadcastCallEvent(eventPayload, matchedAgentId || existingRow.assigned_to);
       void ivrService.dispatchOutgoingWebhooks(`call.${effectiveStatus}`, eventPayload);
@@ -1437,6 +1459,7 @@ export const handleWebhook = async (req: Request, res: Response) => {
       isBlocked = Boolean(bRes.recordset[0]);
     }
 
+    const insertEndedAt = ['completed', 'ended', 'missed', 'failed', 'hangup'].includes(status) || (status === 'answered' && duration > 0) ? new Date() : null;
     const inserted = await pool
       .request()
       .input('ivr_call_id', sql.NVarChar, String(ivrCallId))
@@ -1453,15 +1476,17 @@ export const handleWebhook = async (req: Request, res: Response) => {
       .input('dtmf_input', sql.NVarChar, dtmfInput)
       .input('disconnected_by', sql.NVarChar, disconnectedBy)
       .input('call_flow_name', sql.NVarChar, callFlowName)
+      .input('diversion_number', sql.NVarChar, diversionNumber)
       .input('call_tag', sql.NVarChar, isBlocked ? 'Blocked' : null)
       .input('lead_id', sql.UniqueIdentifier, match?.type === 'lead' ? match.id : null)
       .input('customer_id', sql.UniqueIdentifier, match?.type === 'customer' ? match.id : null)
       .input('assigned_to', sql.UniqueIdentifier, matchedAgentId)
-      .input('initiated_at', sql.DateTime2, new Date())
+      .input('initiated_at', sql.DateTime2, initiatedAt)
+      .input('ended_at', sql.DateTime2, insertEndedAt)
       .query<{ id: string }>(`
-        INSERT INTO calls (ivr_call_id, caller_number, customer_number, did_number, direction, call_type, status, duration, ivr_duration, ring_duration, recording_url, dtmf_input, disconnected_by, call_flow_name, call_tag, lead_id, customer_id, assigned_to, initiated_at)
+        INSERT INTO calls (ivr_call_id, caller_number, customer_number, did_number, direction, call_type, status, duration, ivr_duration, ring_duration, recording_url, dtmf_input, disconnected_by, call_flow_name, diversion_number, call_tag, lead_id, customer_id, assigned_to, initiated_at, ended_at)
         OUTPUT INSERTED.id
-        VALUES (@ivr_call_id, @caller_number, @customer_number, @did_number, @direction, @call_type, @status, @duration, @ivr_duration, @ring_duration, @recording_url, @dtmf_input, @disconnected_by, @call_flow_name, @call_tag, @lead_id, @customer_id, @assigned_to, @initiated_at)
+        VALUES (@ivr_call_id, @caller_number, @customer_number, @did_number, @direction, @call_type, @status, @duration, @ivr_duration, @ring_duration, @recording_url, @dtmf_input, @disconnected_by, @call_flow_name, @diversion_number, @call_tag, @lead_id, @customer_id, @assigned_to, @initiated_at, @ended_at)
       `);
 
     processedWebhookEvents.set(dedupHash, nowTs + WEBHOOK_DEDUP_TTL_MS);
@@ -1491,10 +1516,11 @@ export const handleWebhook = async (req: Request, res: Response) => {
       customer_number: customerNumber,
       contact_name: match?.name || contactLookupPhone,
       agent_name: matchedAgentName,
+      agent_extension: matchedAgentExt,
       status,
       duration,
       recording_url: recordingUrl,
-      initiated_at: new Date().toISOString(),
+      initiated_at: initiatedAt.toISOString(),
     };
     broadcastCallEvent(eventPayload, matchedAgentId);
     void ivrService.dispatchOutgoingWebhooks(`call.${status}`, eventPayload);
