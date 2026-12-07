@@ -957,11 +957,16 @@ export class IVRService {
       return { success: false, message: 'IVR API Token is not configured.' };
     }
 
+    const resolvedSecret = (secretKey || process.env.IVR_WEBHOOK_SECRET || env.IVR_WEBHOOK_SECRET || '').trim();
+    if (!resolvedSecret) {
+      return { success: false, message: 'IVR_WEBHOOK_SECRET is required before registering a webhook.' };
+    }
+
     try {
       const payload = {
         token: creds.token,
         webhookurl: webhookUrl,
-        secret_key: secretKey || 'ivr_crm_secret',
+        secret_key: resolvedSecret,
       };
       const response = await axios.post(
         `${creds.baseUrl}/api/add_webhook_url`,

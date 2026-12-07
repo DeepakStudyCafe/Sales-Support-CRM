@@ -389,7 +389,7 @@ export default function LeadsPage() {
     try {
       const res = await api.post('/calls/click-to-call', {
         customerPhone: callingLead.phone,
-        did: didNumber || 'DEFAULT_DID',
+        did: didNumber || undefined,
         leadId: callingLead.id,
       });
       if (res.data.success) {

@@ -1853,11 +1853,12 @@ router.get('/webhooks', requirePermission('calling', 'ivr-settings', 'view'), as
 router.post('/webhooks', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
   const b = req.body || {};
   const url = b.url;
-  const secretKey = b.secretKey ?? b.secret_key;
+  const secretKey = String(b.secretKey ?? b.secret_key ?? process.env.IVR_WEBHOOK_SECRET ?? '').trim();
   const events = b.events ?? b.events_json;
   const variables = b.variables ?? b.variables_json;
 
   if (!url) { sendError(res, 'Webhook URL is required', 400); return; }
+  if (!secretKey) { sendError(res, 'Webhook secretKey (or IVR_WEBHOOK_SECRET) is required', 400); return; }
 
   try {
     const regResult = await ivrService.registerWebhook(url, secretKey);
@@ -1865,7 +1866,7 @@ router.post('/webhooks', requirePermission('calling', 'ivr-settings', 'edit'), a
     const result = await pool
       .request()
       .input('url', sql.NVarChar, String(url).trim())
-      .input('secret_key', sql.NVarChar, secretKey || 'ivr_crm_secret')
+      .input('secret_key', sql.NVarChar, secretKey)
       .input('events_json', sql.NVarChar, typeof events === 'string' ? events : JSON.stringify(events || ['call_logs', 'live_events']))
       .input('variables_json', sql.NVarChar, typeof variables === 'string' ? variables : JSON.stringify(variables || []))
       .input('created_by', sql.UniqueIdentifier, req.user?.userId || null)

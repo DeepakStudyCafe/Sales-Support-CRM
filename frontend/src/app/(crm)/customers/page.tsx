@@ -62,7 +62,7 @@ export default function CustomersPage() {
     try {
       const res = await api.post('/calls/click-to-call', {
         customerPhone: callingCustomer.phone,
-        did: didNumber || 'DEFAULT_DID',
+        did: didNumber || undefined,
         customerId: callingCustomer.id,
       });
       if (res.data.success) {

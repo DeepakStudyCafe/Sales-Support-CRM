@@ -6,11 +6,8 @@ import { PageHeader } from '@/components/layout/PageHeader';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Input } from '@/components/ui/input';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { useSocket } from '@/contexts/SocketContext';
-import { useAuth } from '@/contexts/AuthContext';
 import api from '@/services/api';
 import { toast } from 'sonner';
 import {
@@ -20,9 +17,6 @@ import {
   PhoneOutgoing,
   PhoneCall,
   Users,
-  Headphones,
-  Mic,
-  ShieldAlert,
   ExternalLink,
   Clock,
   Activity,
@@ -30,7 +24,6 @@ import {
 
 export default function LiveCallsPage() {
   const { socket } = useSocket();
-  const { user } = useAuth();
   const [liveCalls, setLiveCalls] = useState<any[]>([]);
   const [providerLiveCalls, setProviderLiveCalls] = useState<any[]>([]);
   const [recentCalls, setRecentCalls] = useState<any[]>([]);
@@ -38,15 +31,6 @@ export default function LiveCallsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [activeTab, setActiveTab] = useState('all');
-
-  // Supervisor Spy / Listen / Whisper / Barge modal
-  const [spyModalOpen, setSpyModalOpen] = useState(false);
-  const [spyMode, setSpyMode] = useState<'listen' | 'whisper' | 'barge'>('listen');
-  const [spyTarget, setSpyTarget] = useState<any>(null);
-  const [supervisorExt, setSupervisorExt] = useState(user?.ivrExtension || '');
-  useEffect(() => {
-    if (user?.ivrExtension) setSupervisorExt((prev) => prev || user.ivrExtension || '');
-  }, [user]);
 
   const fetchLive = useCallback(async (silent = false) => {
     if (!silent) setIsLoading(true);
@@ -92,8 +76,8 @@ export default function LiveCallsPage() {
       const key = String(c.ivr_call_id || c.id);
       map.set(key, { ...c, source: 'crm' });
     }
-    for (const p of providerLiveCalls) {
-      const key = String(p.call_id || p.recordid || p.id || Math.random());
+    for (const [idx, p] of providerLiveCalls.entries()) {
+      const key = String(p.call_id || p.recordid || p.id || `provider_${idx}`);
       if (!map.has(key)) {
         map.set(key, {
           id: key,
@@ -135,35 +119,6 @@ export default function LiveCallsPage() {
   const onlineAgentsCount = agents.filter(
     (a) => a.is_online || a.ivr_online_status === 'online' || a.availability_status === 'available'
   ).length;
-
-  const openSpyModal = (call: any, mode: 'listen' | 'whisper' | 'barge') => {
-    setSpyTarget(call);
-    setSpyMode(mode);
-    setSpyModalOpen(true);
-  };
-
-  const handleInitiateSpy = async () => {
-    if (!supervisorExt.trim()) {
-      toast.error('Please enter your supervisor SIP/WebRTC extension');
-      return;
-    }
-    try {
-      const targetPhone = spyTarget?.caller_phone || spyTarget?.callee_phone || '';
-      const targetDid = spyTarget?.did_number || '';
-      await api.post('/calls/click-to-call', {
-        agentExtension: supervisorExt.trim(),
-        customerPhone: targetPhone,
-        did: targetDid || undefined,
-      });
-      toast.success(`Bridge call triggered to extension ${supervisorExt.trim()} (${spyMode.toUpperCase()})`);
-      setSpyModalOpen(false);
-    } catch {
-      toast.info(
-        `Dial feature code from SIP phone (Ext ${supervisorExt.trim()}): Listen *55, Whisper *56, Barge *57 targeting Ext ${spyTarget?.agent_extension || 'N/A'}`
-      );
-      setSpyModalOpen(false);
-    }
-  };
 
   return (
     <div className="space-y-6 pb-8">
@@ -328,30 +283,11 @@ export default function LiveCallsPage() {
                         </div>
 
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-7 text-xs gap-1"
-                            onClick={() => openSpyModal(call, 'listen')}
-                          >
-                            <Headphones className="h-3 w-3" /> Listen
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-7 text-xs gap-1"
-                            onClick={() => openSpyModal(call, 'whisper')}
-                          >
-                            <Mic className="h-3 w-3" /> Whisper
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-7 text-xs gap-1"
-                            onClick={() => openSpyModal(call, 'barge')}
-                          >
-                            <ShieldAlert className="h-3 w-3" /> Barge
-                          </Button>
+                          <Link href={`/calling/callers?search=${encodeURIComponent(phone)}`}>
+                            <Button size="sm" variant="outline" className="h-7 text-xs gap-1">
+                              <ExternalLink className="h-3 w-3" /> Caller Timeline
+                            </Button>
+                          </Link>
                           {targetContactId && (
                             <Link href={`/contact-360?id=${targetContactId}`}>
                               <Button size="sm" variant="ghost" className="h-7 text-xs gap-1">
@@ -475,43 +411,6 @@ export default function LiveCallsPage() {
           </CardContent>
         </Card>
       </div>
-
-      {/* Supervisor Spy Modal */}
-      <Dialog open={spyModalOpen} onOpenChange={setSpyModalOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="capitalize">{spyMode} Live Call</DialogTitle>
-            <DialogDescription className="text-xs">
-              Supervise active call with <strong>{spyTarget?.caller_phone || 'Caller'}</strong> (Agent Ext{' '}
-              {spyTarget?.agent_extension || 'N/A'}).
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3 py-2 text-xs">
-            <div className="p-3 rounded-lg bg-muted/50 border border-border space-y-1 text-muted-foreground">
-              <p className="font-semibold text-foreground">Mode: {spyMode.toUpperCase()}</p>
-              {spyMode === 'listen' && <p>Silent monitor: hear both parties without being heard.</p>}
-              {spyMode === 'whisper' && <p>Coach mode: speak directly to the agent without the caller hearing.</p>}
-              {spyMode === 'barge' && <p>3-way conference: join both agent and caller on the line.</p>}
-            </div>
-            <div className="space-y-1.5">
-              <label className="font-medium text-foreground block">Your Supervisor Extension / Phone</label>
-              <Input
-                placeholder="e.g. 100 or 98XXXXXXXX"
-                value={supervisorExt}
-                onChange={(e) => setSupervisorExt(e.target.value)}
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" size="sm" onClick={() => setSpyModalOpen(false)}>
-              Cancel
-            </Button>
-            <Button size="sm" className="bg-indigo-600 hover:bg-indigo-700 text-white" onClick={handleInitiateSpy}>
-              Start {spyMode}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }
