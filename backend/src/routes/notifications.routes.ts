@@ -27,11 +27,14 @@ router.patch('/:id/read', async (req: Request, res: Response) => {
   sendSuccess(res, null, 'Notification marked as read');
 });
 
-router.patch('/mark-all-read', async (req: Request, res: Response) => {
+const handleMarkAllRead = async (req: Request, res: Response) => {
   if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
   await notificationService.markAllAsRead(req.user.userId);
   sendSuccess(res, null, 'All notifications marked as read');
-});
+};
+
+router.patch('/mark-all-read', handleMarkAllRead);
+router.patch('/read-all', handleMarkAllRead);
 
 export default router;
 

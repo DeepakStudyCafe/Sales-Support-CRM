@@ -60,7 +60,11 @@ function createRedisClient(): Redis {
   });
 
   client.on('close', () => {
-    logger.warn('Redis connection closed');
+    if (!hasLoggedOutage) {
+      logger.warn('Redis connection closed');
+    } else {
+      logger.debug('Redis connection closed while offline');
+    }
   });
 
   client.on('reconnecting', () => {

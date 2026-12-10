@@ -14,8 +14,8 @@ const createLeadSchema = z.object({
   alt_phone: z.string().optional(),
   company: z.string().max(200).optional(),
   source_id: z.string().uuid().optional(),
-  status: z.enum(['New', 'Assigned', 'Contacted', 'Interested', 'Follow-up', 'Qualified', 'Converted', 'Lost']).optional(),
-  priority: z.enum(['Low', 'Medium', 'High']).optional(),
+  status: z.enum(['New', 'Assigned', 'Contacted', 'Interested', 'Follow-up', 'Trial', 'Qualified', 'Proposal', 'Negotiation', 'Won', 'Converted', 'Lost']).optional(),
+  priority: z.enum(['Low', 'Medium', 'High', 'Urgent', 'Critical']).optional(),
   pipeline_stage: z.string().optional(),
   assigned_to: z.string().uuid().optional(),
   notes: z.string().optional(),
@@ -46,6 +46,24 @@ const convertLeadSchema = z.object({
 const lostLeadSchema = z.object({
   lostReason: z.string().min(1, 'Please provide a reason'),
 });
+
+export const normalizeLeadPayload = (rawBody: unknown): Record<string, unknown> => {
+  const body = rawBody && typeof rawBody === 'object' ? { ...(rawBody as Record<string, unknown>) } : {};
+  const aliases: Array<[string, string]> = [
+    ['assignedTo', 'assigned_to'],
+    ['firstName', 'first_name'],
+    ['lastName', 'last_name'],
+    ['altPhone', 'alt_phone'],
+    ['sourceId', 'source_id'],
+    ['pipelineStage', 'pipeline_stage'],
+  ];
+  for (const [camel, snake] of aliases) {
+    if (body[camel] !== undefined && body[snake] === undefined) {
+      body[snake] = body[camel];
+    }
+  }
+  return body;
+};
 
 export class LeadsController {
   async list(req: Request, res: Response): Promise<void> {
@@ -157,7 +175,7 @@ export class LeadsController {
 
   async update(req: Request, res: Response): Promise<void> {
     if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
-    const parsed = createLeadSchema.partial().safeParse(req.body);
+    const parsed = createLeadSchema.partial().safeParse(normalizeLeadPayload(req.body));
     if (!parsed.success) {
       sendError(res, 'Validation failed', 400, parsed.error.flatten().fieldErrors as Record<string, string[]>);
       return;
@@ -249,6 +267,35 @@ export class LeadsController {
   async getSources(req: Request, res: Response): Promise<void> {
     const sources = await leadService.getLeadSources();
     sendSuccess(res, sources);
+  }
+
+  async createSource(req: Request, res: Response): Promise<void> {
+    if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
+    const name = String(req.body?.name || '').trim();
+    const description = req.body?.description ? String(req.body.description).trim() : null;
+    if (!name || name.length > 100) {
+      sendError(res, 'Source name is required (max 100 chars)', 400);
+      return;
+    }
+
+    try {
+      const pool = getPool();
+      const dup = await pool.request()
+        .input('name', sql.NVarChar, name)
+        .query('SELECT TOP 1 id, name FROM lead_sources WHERE LOWER(LTRIM(RTRIM(name))) = LOWER(LTRIM(RTRIM(@name)))');
+      if (dup.recordset.length > 0) {
+        sendError(res, `Lead source "${dup.recordset[0].name}" already exists`, 409);
+        return;
+      }
+
+      const inserted = await pool.request()
+        .input('name', sql.NVarChar, name)
+        .input('description', sql.NVarChar, description)
+        .query('INSERT INTO lead_sources (name, description, is_active) OUTPUT INSERTED.* VALUES (@name, @description, 1)');
+      sendSuccess(res, inserted.recordset[0], 'Lead source created successfully', 201);
+    } catch (err: any) {
+      sendError(res, err.message || 'Failed to create lead source', 400);
+    }
   }
 
   async getDashboardStats(req: Request, res: Response): Promise<void> {

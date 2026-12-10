@@ -1,22 +1,20 @@
 "use client";
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { TrendingUp, ChevronLeft, CheckCircle2 } from 'lucide-react';
 import { ModulePermissionSelector } from '@/components/users/ModulePermissionSelector';
+import { OrgStructureSelects } from '@/components/users/OrgStructureSelects';
 import api from '@/services/api';
 import { toast } from 'sonner';
 
 export default function CreateSalesUserPage() {
   const router = useRouter();
-  const [departments, setDepartments] = useState<any[]>([]);
-  const [teams, setTeams] = useState<any[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [selectedModules, setSelectedModules] = useState<string[]>([
@@ -39,22 +37,6 @@ export default function CreateSalesUserPage() {
     ivr_extension: '',
     ivr_agent_id: '',
   });
-
-  useEffect(() => {
-    async function fetchOrgStructure() {
-      try {
-        const [deptRes, teamRes] = await Promise.all([
-          api.get('/teams/departments/all'),
-          api.get('/teams'),
-        ]);
-        if (deptRes.data.success) setDepartments(deptRes.data.data);
-        if (teamRes.data.success) setTeams(teamRes.data.data);
-      } catch {
-        // ignore
-      }
-    }
-    fetchOrgStructure();
-  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -176,45 +158,13 @@ export default function CreateSalesUserPage() {
               <p className="text-xs text-muted-foreground">The employee can change their password anytime after first login.</p>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t">
-              <div className="space-y-1.5">
-                <Label>Department</Label>
-                <Select
-                  value={formData.department_id}
-                  onValueChange={(val) => setFormData({ ...formData, department_id: val })}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select Department" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {departments.map((d) => (
-                      <SelectItem key={d.id} value={d.id}>
-                        {d.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label>Team</Label>
-                <Select
-                  value={formData.team_id}
-                  onValueChange={(val) => setFormData({ ...formData, team_id: val })}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select Team" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {teams.map((t) => (
-                      <SelectItem key={t.id} value={t.id}>
-                        {t.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
+            <OrgStructureSelects
+              departmentId={formData.department_id}
+              teamId={formData.team_id}
+              onChange={({ department_id, team_id }) =>
+                setFormData((prev) => ({ ...prev, department_id, team_id }))
+              }
+            />
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t">
               <div className="space-y-1.5">

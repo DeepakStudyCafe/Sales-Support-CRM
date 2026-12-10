@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { getPool, sql } from '../config/database';
+import { ensureDefaultOrgStructure } from '../config/ivrSchema';
 import { sendSuccess, sendError } from '../utils/response';
 import { requirePermission } from '../middleware/permission.middleware';
 import { z } from 'zod';
@@ -17,9 +18,10 @@ const departmentSchema = z.object({
   description: z.string().max(500).optional(),
 });
 
-// Teams
-router.get('/', requirePermission('users', 'teams', 'view'), async (req: Request, res: Response) => {
+// Teams (read accessible to authenticated users for user/assignment dropdowns)
+router.get('/', async (_req: Request, res: Response) => {
   const pool = getPool();
+  await ensureDefaultOrgStructure(pool).catch(() => {});
   const result = await pool.request().query(`
     SELECT t.*, d.name as department_name,
       (SELECT COUNT(1) FROM users WHERE team_id = t.id AND deleted_at IS NULL) as member_count
@@ -76,9 +78,10 @@ router.put('/:id', requirePermission('users', 'teams', 'edit'), async (req: Requ
   sendSuccess(res, null, 'Team updated');
 });
 
-// Departments
-router.get('/departments/all', requirePermission('users', 'teams', 'view'), async (req: Request, res: Response) => {
+// Departments (read accessible to authenticated users for user/assignment dropdowns)
+router.get('/departments/all', async (_req: Request, res: Response) => {
   const pool = getPool();
+  await ensureDefaultOrgStructure(pool).catch(() => {});
   const result = await pool.request().query('SELECT * FROM departments ORDER BY name ASC');
   sendSuccess(res, result.recordset);
 });

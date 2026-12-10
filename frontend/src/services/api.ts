@@ -1,26 +1,46 @@
 import axios, { AxiosError, AxiosRequestConfig, InternalAxiosRequestConfig } from 'axios'
 import Cookies from 'js-cookie'
 
-const getInitialApiUrl = () => {
-  if (typeof window !== 'undefined') {
-    // 1. If loaded over HTTPS or running on a domain name, ALWAYS use same-origin HTTPS
-    // to strictly prevent browser "Mixed Content" security blocks.
-    if (window.location.protocol === 'https:' || !/^(\d{1,3}\.){3}\d{1,3}$/.test(window.location.hostname)) {
-      return `${window.location.origin}/api/v1`;
+interface BrowserLocationLike {
+  protocol: string;
+  hostname: string;
+  port: string;
+  origin: string;
+}
+
+export const resolveApiBaseUrl = (
+  loc?: BrowserLocationLike,
+  envApiUrl: string | undefined = process.env.NEXT_PUBLIC_API_URL
+): string => {
+  if (loc) {
+    const hostname = loc.hostname;
+    const isLocalHostOrIp =
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      hostname === '::1' ||
+      hostname === '[::1]' ||
+      /^(\d{1,3}\.){3}\d{1,3}$/.test(hostname);
+
+    // 1. If loaded over HTTPS or running on a non-local domain name, ALWAYS use same-origin
+    // to prevent browser Mixed Content security blocks behind Nginx.
+    if (loc.protocol === 'https:' || !isLocalHostOrIp) {
+      return `${loc.origin}/api/v1`;
     }
 
-    // 2. If accessed via raw IP in HTTP (e.g. during direct VPS IP testing http://159.65.154.5:3025)
-    const hostname = window.location.hostname;
-    if (window.location.port !== '5010') {
-      return `${window.location.protocol}//${hostname}:5010/api/v1`;
+    // 2. If accessed via localhost or raw IP over HTTP (e.g. http://localhost:3025 or http://159.65.154.5:3025)
+    if (loc.port !== '5010') {
+      return `${loc.protocol}//${hostname}:5010/api/v1`;
     }
 
-    return `${window.location.origin}/api/v1`;
+    return `${loc.origin}/api/v1`;
   }
 
   // Server-side fallback during SSR / build
-  return process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:5010/api/v1';
+  return envApiUrl || 'http://127.0.0.1:5010/api/v1';
 };
+
+const getInitialApiUrl = () =>
+  resolveApiBaseUrl(typeof window !== 'undefined' ? window.location : undefined);
 
 const API_BASE_URL = getInitialApiUrl();
 

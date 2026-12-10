@@ -154,28 +154,46 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
     parseExcel(selectedFile);
   };
 
+  const readField = (row: any, candidates: string[]): string => {
+    for (const key of candidates) {
+      const val = row?.[key];
+      if (val !== undefined && val !== null && String(val).trim() !== '') {
+        return String(val).trim();
+      }
+    }
+    const normalize = (k: string) => k.trim().toLowerCase().replace(/[\s_-]+/g, '');
+    const set = new Set(candidates.map(normalize));
+    for (const [k, val] of Object.entries(row || {})) {
+      if (val !== undefined && val !== null && set.has(normalize(k))) {
+        const s = String(val).trim();
+        if (s !== '') return s;
+      }
+    }
+    return '';
+  };
+
   const validateRow = (row: any, mod: string): string[] => {
     const errs: string[] = [];
     if (mod === 'leads') {
-      const fn = row['First Name'] || row.firstName || row.first_name;
-      const phone = row['Phone'] || row.phone;
-      const email = row['Email'] || row.email;
+      const fn = readField(row, ['First Name', 'firstName', 'first_name']);
+      const phone = readField(row, ['Phone', 'phone', 'Mobile', 'Phone Number', 'Mobile Number']);
+      const email = readField(row, ['Email', 'email', 'Email Address']);
       if (!fn) errs.push('First Name is required');
-      if (!phone || String(phone).replace(/\D/g, '').length < 8) {
+      if (!phone || phone.replace(/\D/g, '').length < 8) {
         errs.push('Valid Phone number required (min 8 digits)');
       }
-      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email))) {
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         errs.push('Invalid email format');
       }
     } else if (mod === 'customers') {
-      const email = row['Email'] || row.email;
-      const phone = row['Phone'] || row.phone;
-      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email))) {
+      const email = readField(row, ['Email', 'email', 'Email Address']);
+      const phone = readField(row, ['Phone', 'phone', 'Mobile', 'Phone Number']);
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         errs.push('Valid Email is required');
       }
       if (!phone) errs.push('Phone is required');
     } else if (mod === 'tickets') {
-      const t = row['Title'] || row.title;
+      const t = readField(row, ['Title', 'title']);
       if (!t) errs.push('Title is required');
     }
     return errs;
@@ -187,8 +205,21 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       try {
         const data = new Uint8Array(e.target?.result as ArrayBuffer);
         const workbook = XLSX.read(data, { type: 'array' });
-        const firstSheet = workbook.SheetNames[0];
-        const rawRows = XLSX.utils.sheet_to_json<Record<string, any>>(workbook.Sheets[firstSheet]);
+        const firstSheet =
+          workbook.SheetNames.find((s) => s.trim().toLowerCase() === 'data') || workbook.SheetNames[0];
+        const rawSheetRows = XLSX.utils.sheet_to_json<Record<string, any>>(workbook.Sheets[firstSheet], {
+          defval: '',
+        });
+        const rawRows = rawSheetRows.map((r) => {
+          const cleaned: Record<string, any> = {};
+          for (const [k, v] of Object.entries(r)) {
+            const trimmedKey = k.trim();
+            if (!(trimmedKey in cleaned) || (v !== undefined && v !== null && String(v).trim() !== '')) {
+              cleaned[trimmedKey] = v;
+            }
+          }
+          return cleaned;
+        });
 
         if (rawRows.length === 0) {
           toast.error('The selected file contains no records.');
@@ -501,8 +532,8 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                     <TableHead className="w-16 text-center">Row</TableHead>
                     <TableHead className="w-24">Status</TableHead>
                     <TableHead className="w-64">Validation Notes</TableHead>
-                    {columns.slice(0, 5).map(col => (
-                      <TableHead key={col}>{col}</TableHead>
+                    {columns.map(col => (
+                      <TableHead key={col} className="whitespace-nowrap">{col}</TableHead>
                     ))}
                   </TableRow>
                 </TableHeader>
@@ -544,9 +575,9 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                             </span>
                           )}
                         </TableCell>
-                        {columns.slice(0, 5).map(col => (
-                          <TableCell key={col} className="text-xs max-w-[160px] truncate">
-                            {String(row[col] || '-')}
+                        {columns.map(col => (
+                          <TableCell key={col} className="text-xs max-w-[180px] truncate">
+                            {row[col] !== undefined && row[col] !== null && String(row[col]) !== '' ? String(row[col]) : '-'}
                           </TableCell>
                         ))}
                       </TableRow>

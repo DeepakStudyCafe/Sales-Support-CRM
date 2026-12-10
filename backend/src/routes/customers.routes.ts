@@ -107,11 +107,21 @@ router.get('/:id', requirePermission('customers', 'all', 'view'), async (req: Re
   });
 });
 
-// Update customer
-router.put('/:id', requirePermission('customers', 'all', 'edit'), async (req: Request, res: Response) => {
+// Update customer (supports both PUT and PATCH, plus camelCase aliases)
+const handleUpdateCustomer = async (req: Request, res: Response) => {
   if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
   const pool = getPool();
-  const { first_name, last_name, email, phone, alt_phone, company, address, city, state, country, pincode, assigned_to, notes } = req.body;
+  const body = req.body || {};
+  const first_name = body.first_name ?? body.firstName;
+  const last_name = body.last_name !== undefined ? body.last_name : body.lastName;
+  const email = body.email;
+  const phone = body.phone;
+  const company = body.company;
+  const address = body.address;
+  const city = body.city;
+  const state = body.state;
+  const assigned_to = body.assigned_to ?? body.assignedTo;
+  const notes = body.notes;
 
   const setClauses = ['updated_at = GETUTCDATE()'];
   const request = pool.request().input('id', sql.UniqueIdentifier, req.params.id);
@@ -129,7 +139,10 @@ router.put('/:id', requirePermission('customers', 'all', 'edit'), async (req: Re
 
   await request.query(`UPDATE customers SET ${setClauses.join(', ')} WHERE id = @id AND deleted_at IS NULL`);
   sendSuccess(res, null, 'Customer updated');
-});
+};
+
+router.put('/:id', requirePermission('customers', 'all', 'edit'), handleUpdateCustomer);
+router.patch('/:id', requirePermission('customers', 'all', 'edit'), handleUpdateCustomer);
 
 // Customer stats for dashboard
 router.get('/stats/total', async (req: Request, res: Response) => {

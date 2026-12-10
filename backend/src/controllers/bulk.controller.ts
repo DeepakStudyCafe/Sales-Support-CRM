@@ -5,6 +5,80 @@ import { getPool } from '../config/database';
 import { sendSuccess, sendError } from '../utils/response';
 import logger from '../utils/logger';
 
+const normalizeRowKey = (key: string): string =>
+  key.trim().toLowerCase().replace(/[\s_-]+/g, '');
+
+export const getImportField = (row: Record<string, any>, candidates: string[]): string => {
+  if (!row || typeof row !== 'object') return '';
+
+  // Direct key match first
+  for (const key of candidates) {
+    const val = row[key];
+    if (val !== undefined && val !== null && String(val).trim() !== '') {
+      return String(val).trim();
+    }
+  }
+
+  // Fallback: trimmed, case-insensitive, space/underscore-insensitive match
+  const normalizedCandidates = new Set(candidates.map(normalizeRowKey));
+  for (const [rawKey, val] of Object.entries(row)) {
+    if (val === undefined || val === null) continue;
+    if (normalizedCandidates.has(normalizeRowKey(rawKey))) {
+      const strVal = String(val).trim();
+      if (strVal !== '') return strVal;
+    }
+  }
+
+  return '';
+};
+
+export const normalizeExcelSheetRows = (rawRows: Record<string, any>[]): Record<string, any>[] =>
+  rawRows.map((row) => {
+    const cleaned: Record<string, any> = {};
+    for (const [k, v] of Object.entries(row || {})) {
+      const trimmedKey = k.trim();
+      if (!(trimmedKey in cleaned) || (v !== undefined && v !== null && String(v).trim() !== '')) {
+        cleaned[trimmedKey] = v;
+      }
+    }
+    return cleaned;
+  });
+
+const resolveOrCreateLookupId = async (
+  pool: sql.ConnectionPool,
+  table: 'lead_sources' | 'ticket_categories',
+  map: Map<string, string>,
+  rawName: string,
+  description: string
+): Promise<string | null> => {
+  const cleanName = rawName.trim().slice(0, 100);
+  if (!cleanName) return null;
+
+  const existingId = map.get(cleanName.toLowerCase());
+  if (existingId) return existingId;
+
+  const res = await pool.request()
+    .input('name', sql.NVarChar, cleanName)
+    .input('desc', sql.NVarChar, description)
+    .query<{ id: string }>(`
+      IF NOT EXISTS (SELECT 1 FROM ${table} WHERE LOWER(LTRIM(RTRIM(name))) = LOWER(LTRIM(RTRIM(@name))))
+      BEGIN
+        INSERT INTO ${table} (name, description, is_active)
+        VALUES (@name, @desc, 1);
+      END
+      SELECT TOP 1 id FROM ${table} WHERE LOWER(LTRIM(RTRIM(name))) = LOWER(LTRIM(RTRIM(@name)));
+    `);
+
+  const createdId = res.recordset[0]?.id ?? null;
+  if (createdId) {
+    map.set(cleanName.toLowerCase(), createdId);
+  }
+  return createdId;
+};
+
+const extractClientIp = (req: Request): string =>
+  ((req.headers?.['x-forwarded-for'] as string | undefined)?.split(',')[0] || req.ip || 'unknown').trim();
+
 export class BulkController {
   /**
    * GET /api/v1/bulk/template/:module
@@ -141,10 +215,12 @@ export class BulkController {
       // Check if file was uploaded via multer or sent in body
       if (req.file) {
         const wb = XLSX.read(req.file.buffer, { type: 'buffer' });
-        const sheetName = wb.SheetNames[0];
-        rows = XLSX.utils.sheet_to_json(wb.Sheets[sheetName]);
+        const sheetName = wb.SheetNames.find((s) => s.trim().toLowerCase() === 'data') || wb.SheetNames[0];
+        rows = normalizeExcelSheetRows(
+          XLSX.utils.sheet_to_json<Record<string, any>>(wb.Sheets[sheetName], { defval: '' })
+        );
       } else if (req.body && Array.isArray(req.body.records)) {
-        rows = req.body.records;
+        rows = normalizeExcelSheetRows(req.body.records);
       } else {
         sendError(res, 'No Excel file or records array provided', 400);
         return;
@@ -163,28 +239,43 @@ export class BulkController {
       let importedCount = 0;
 
       if (module.toLowerCase() === 'leads') {
-        // Pre-fetch lead sources
+        // Pre-fetch lead sources & active users for exact name/email lookup
         const srcRes = await pool.request().query('SELECT id, name FROM lead_sources');
-        const srcMap = new Map(srcRes.recordset.map((r: any) => [r.name.toLowerCase(), r.id]));
-        const defaultSourceId = srcRes.recordset[0]?.id;
+        const srcMap = new Map(
+          srcRes.recordset
+            .filter((r: any) => r.name)
+            .map((r: any) => [String(r.name).trim().toLowerCase(), r.id])
+        );
+
+        const usersRes = await pool.request().query(
+          "SELECT id, email, LTRIM(RTRIM(CONCAT(first_name, ' ', ISNULL(last_name, '')))) AS full_name FROM users WHERE is_active = 1"
+        );
+        const userMap = new Map<string, string>();
+        for (const u of usersRes.recordset as any[]) {
+          if (u.email) userMap.set(String(u.email).trim().toLowerCase(), u.id);
+          if (u.full_name) userMap.set(String(u.full_name).trim().toLowerCase(), u.id);
+        }
 
         for (let i = 0; i < rows.length; i++) {
           const r = rows[i];
           const rowNum = Number(r._rowNumber) || (i + 2);
 
-          const firstName = (r['First Name'] || r.firstName || r.first_name || '').toString().trim();
-          const lastName = (r['Last Name'] || r.lastName || r.last_name || '').toString().trim();
-          const email = (r['Email'] || r.email || '').toString().trim();
-          const phone = (r['Phone'] || r.phone || '').toString().trim();
-          const company = (r['Company'] || r.company || '').toString().trim();
-          const sourceName = (r['Source'] || r.source || 'Website').toString().trim();
-          const status = (r['Status'] || r.status || 'New').toString().trim();
-          const priority = (r['Priority'] || r.priority || 'Medium').toString().trim();
-          const city = (r['City'] || r.city || '').toString().trim();
-          const state = (r['State'] || r.state || '').toString().trim();
-          const notes = (r['Notes'] || r.notes || '').toString().trim();
-          const leadBatch = batchName || r['Batch Name'] || r['Batch'] || r.batch_name || null;
-          const leadAssignedTo = targetAssignedTo || currentUserId;
+          const firstName = getImportField(r, ['First Name', 'firstName', 'first_name']);
+          const lastName = getImportField(r, ['Last Name', 'lastName', 'last_name']);
+          const email = getImportField(r, ['Email', 'email', 'Email Address']);
+          const phone = getImportField(r, ['Phone', 'phone', 'Mobile', 'Phone Number', 'Mobile Number']);
+          const company = getImportField(r, ['Company', 'company', 'Company Name', 'Organization']);
+          const sourceName = getImportField(r, ['Source', 'Lead Source', 'source', 'source_name']);
+          const status = getImportField(r, ['Status', 'Lead Status', 'status']) || 'New';
+          const priority = getImportField(r, ['Priority', 'priority', 'Priority Level']) || 'Medium';
+          const city = getImportField(r, ['City', 'city']);
+          const state = getImportField(r, ['State', 'state']);
+          const notes = getImportField(r, ['Notes', 'notes', 'Remarks', 'Description']);
+          const rowBatch = getImportField(r, ['Batch Name', 'Batch', 'batch_name', 'batchName']);
+          const leadBatch = batchName || rowBatch || null;
+          const rowAssignee = getImportField(r, ['Assigned To', 'Assigned Executive', 'Assigned Agent', 'assignedTo', 'assigned_to']);
+          const rowAssigneeId = rowAssignee ? userMap.get(rowAssignee.toLowerCase()) || null : null;
+          const leadAssignedTo = targetAssignedTo || rowAssigneeId || currentUserId;
 
           if (!firstName) {
             errors.push({ row: rowNum, field: 'First Name', message: 'First name is required' });
@@ -211,12 +302,21 @@ export class BulkController {
             }
           }
 
-          const sourceId = srcMap.get(sourceName.toLowerCase()) || defaultSourceId;
+          // Preserve exact Source value entered in Excel by creating missing lead_sources automatically; leave null if blank
+          const sourceId = sourceName
+            ? await resolveOrCreateLookupId(
+                pool,
+                'lead_sources',
+                srcMap,
+                sourceName,
+                'Auto-created from bulk Excel import'
+              )
+            : null;
 
           try {
             const leadInsertRes = await pool.request()
               .input('fn', sql.NVarChar, firstName)
-              .input('ln', sql.NVarChar, lastName)
+              .input('ln', sql.NVarChar, lastName || null)
               .input('email', sql.NVarChar, email || null)
               .input('phone', sql.NVarChar, phone)
               .input('comp', sql.NVarChar, company || null)
@@ -313,19 +413,22 @@ export class BulkController {
       } else if (module.toLowerCase() === 'tickets') {
         // Pre-fetch categories
         const catRes = await pool.request().query('SELECT id, name FROM ticket_categories');
-        const catMap = new Map(catRes.recordset.map((r: any) => [r.name.toLowerCase(), r.id]));
-        const defaultCatId = catRes.recordset[0]?.id;
+        const catMap = new Map(
+          catRes.recordset
+            .filter((r: any) => r.name)
+            .map((r: any) => [String(r.name).trim().toLowerCase(), r.id])
+        );
 
         for (let i = 0; i < rows.length; i++) {
           const r = rows[i];
           const rowNum = Number(r._rowNumber) || (i + 2);
 
-          const title = (r['Title'] || r.title || '').toString().trim();
-          const description = (r['Description'] || r.description || '').toString().trim();
-          const category = (r['Category'] || r.category || 'Technical Issue').toString().trim();
-          const priority = (r['Priority'] || r.priority || 'Medium').toString().trim();
-          const status = (r['Status'] || r.status || 'Open').toString().trim();
-          const customerEmail = (r['Customer Email'] || r.customerEmail || '').toString().trim();
+          const title = getImportField(r, ['Title', 'title']);
+          const description = getImportField(r, ['Description', 'description']);
+          const category = getImportField(r, ['Category', 'category']);
+          const priority = getImportField(r, ['Priority', 'priority']) || 'Medium';
+          const status = getImportField(r, ['Status', 'status']) || 'Open';
+          const customerEmail = getImportField(r, ['Customer Email', 'customerEmail', 'customer_email']);
 
           if (!title) {
             errors.push({ row: rowNum, field: 'Title', message: 'Ticket title is required' });
@@ -340,7 +443,15 @@ export class BulkController {
             customerId = custRes.recordset[0]?.id || null;
           }
 
-          const categoryId = catMap.get(category.toLowerCase()) || defaultCatId;
+          const categoryId = category
+            ? await resolveOrCreateLookupId(
+                pool,
+                'ticket_categories',
+                catMap,
+                category,
+                'Auto-created from bulk Excel import'
+              )
+            : null;
           const ticketNumber = `TICK-${Math.floor(1000 + Math.random() * 9000)}`;
 
           try {
@@ -369,14 +480,16 @@ export class BulkController {
 
       // Log to audit trail
       if (currentUserId) {
+        const clientIp = extractClientIp(req);
         await pool.request()
           .input('user', sql.UniqueIdentifier, currentUserId)
           .input('action', sql.NVarChar, `${module}.bulk_import`)
           .input('entity', sql.NVarChar, module)
           .input('val', sql.NVarChar, JSON.stringify({ total: rows.length, imported: importedCount, failed: errors.length }))
+          .input('ip', sql.NVarChar, clientIp)
           .query(`
             INSERT INTO audit_logs (id, user_id, action, entity_type, entity_id, new_values, ip_address, created_at)
-            VALUES (NEWID(), @user, @action, @entity, 'bulk', @val, '127.0.0.1', GETUTCDATE())
+            VALUES (NEWID(), @user, @action, @entity, 'bulk', @val, @ip, GETUTCDATE())
           `);
       }
 
@@ -427,7 +540,7 @@ export class BulkController {
             FROM leads l
             LEFT JOIN lead_sources ls ON l.source_id = ls.id
             LEFT JOIN users u ON l.assigned_to = u.id
-            WHERE 1=1
+            WHERE l.deleted_at IS NULL
           `;
           if (Array.isArray(ids) && ids.length > 0) {
             query += ` AND l.id IN ('${ids.map(id => id.replace(/'/g, "''")).join("','")}')`;
@@ -630,7 +743,7 @@ export class BulkController {
             affectedCount = r.rowsAffected[0];
           } else if (action === 'delete') {
             const r = await pool.request()
-              .query(`DELETE FROM leads WHERE id IN (${inClause})`);
+              .query(`UPDATE leads SET deleted_at = GETUTCDATE(), updated_at = GETUTCDATE() WHERE id IN (${inClause}) AND deleted_at IS NULL`);
             affectedCount = r.rowsAffected[0];
           }
           break;
@@ -743,14 +856,16 @@ export class BulkController {
 
       // Log bulk action audit
       if (currentUserId) {
+        const clientIp = extractClientIp(req);
         await pool.request()
           .input('user', sql.UniqueIdentifier, currentUserId)
           .input('action', sql.NVarChar, `${module}.bulk_${action}`)
           .input('entity', sql.NVarChar, module)
           .input('val', sql.NVarChar, JSON.stringify({ count: affectedCount, payload }))
+          .input('ip', sql.NVarChar, clientIp)
           .query(`
             INSERT INTO audit_logs (id, user_id, action, entity_type, entity_id, new_values, ip_address, created_at)
-            VALUES (NEWID(), @user, @action, @entity, 'bulk_action', @val, '127.0.0.1', GETUTCDATE())
+            VALUES (NEWID(), @user, @action, @entity, 'bulk_action', @val, @ip, GETUTCDATE())
           `);
       }
 

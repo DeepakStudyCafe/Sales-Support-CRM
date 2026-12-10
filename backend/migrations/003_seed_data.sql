@@ -179,3 +179,30 @@ INSERT INTO settings (category, [key], value, data_type, description) VALUES ('l
 IF NOT EXISTS (SELECT 1 FROM settings WHERE category = 'notifications' AND [key] = 'followup_reminder_minutes')
 INSERT INTO settings (category, [key], value, data_type, description) VALUES ('notifications', 'followup_reminder_minutes', '15', 'number', 'Minutes before follow-up to send reminder');
 
+-- ============================================================
+-- DEFAULT DEPARTMENTS & TEAMS
+-- ============================================================
+IF NOT EXISTS (SELECT 1 FROM departments)
+BEGIN
+  INSERT INTO departments (name, description) VALUES
+    ('Administration', 'Executive management, system administration, and operations'),
+    ('Sales', 'Inbound/outbound sales executives and pipeline specialists'),
+    ('Support', 'Customer support and technical resolution team'),
+    ('Operations', 'CRM operations, quality assurance, and onboarding');
+END
+
+IF NOT EXISTS (SELECT 1 FROM teams)
+BEGIN
+  DECLARE @adminDeptId UNIQUEIDENTIFIER = (SELECT TOP 1 id FROM departments WHERE name = 'Administration');
+  DECLARE @salesDeptId UNIQUEIDENTIFIER = (SELECT TOP 1 id FROM departments WHERE name = 'Sales');
+  DECLARE @supportDeptId UNIQUEIDENTIFIER = (SELECT TOP 1 id FROM departments WHERE name = 'Support');
+  DECLARE @opsDeptId UNIQUEIDENTIFIER = (SELECT TOP 1 id FROM departments WHERE name = 'Operations');
+
+  INSERT INTO teams (name, description, department_id) VALUES
+    ('Admin Operations', 'Core administration and compliance team', @adminDeptId),
+    ('Inbound Sales', 'Website, IVR, and direct inquiry sales executives', @salesDeptId),
+    ('Outbound Sales', 'Campaign and outbound prospecting executives', @salesDeptId),
+    ('Customer Support', 'Tier-1 and Tier-2 ticket resolution team', @supportDeptId),
+    ('Operations Desk', 'Quality monitoring and onboarding specialists', @opsDeptId);
+END
+

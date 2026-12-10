@@ -477,7 +477,7 @@ export default function LeadsPage() {
       header: 'Source',
       cell: (lead: Lead) => (
         <span className="text-xs font-medium text-muted-foreground">
-          {(lead as any).source_name || lead.source?.name || 'Website Direct'}
+          {(lead as any).source_name || lead.source?.name || '-'}
         </span>
       ),
     },

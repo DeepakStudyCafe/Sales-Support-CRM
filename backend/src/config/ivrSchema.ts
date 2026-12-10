@@ -250,9 +250,54 @@ export async function ensureIvrSchema(): Promise<void> {
       await pool.request().query(stmt);
     }
 
+    await ensureDefaultOrgStructure(pool);
+
     initialized = true;
     logger.info('✅ IVR schema enhancements verified/applied successfully');
   } catch (err: any) {
     logger.warn('⚠️ IVR schema initialization deferred/warning', { error: err.message });
   }
+}
+
+/**
+ * Ensures initial real organization Departments & Teams exist when both tables are empty.
+ */
+export async function ensureDefaultOrgStructure(existingPool?: ReturnType<typeof getPool>): Promise<void> {
+  const pool = existingPool || getPool();
+  const counts = await pool.request().query<{ dept_count: number; team_count: number }>(`
+    SELECT
+      (SELECT COUNT(1) FROM departments) AS dept_count,
+      (SELECT COUNT(1) FROM teams) AS team_count
+  `);
+
+  const deptCount = counts.recordset[0]?.dept_count ?? 0;
+  const teamCount = counts.recordset[0]?.team_count ?? 0;
+  if (deptCount > 0 || teamCount > 0) return;
+
+  await pool.request().query(`
+    IF NOT EXISTS (SELECT 1 FROM departments)
+    BEGIN
+      INSERT INTO departments (name, description) VALUES
+        ('Administration', 'Executive management, system administration, and operations'),
+        ('Sales', 'Inbound/outbound sales executives and pipeline specialists'),
+        ('Support', 'Customer support and technical resolution team'),
+        ('Operations', 'CRM operations, quality assurance, and onboarding');
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM teams)
+    BEGIN
+      DECLARE @adminDeptId UNIQUEIDENTIFIER = (SELECT TOP 1 id FROM departments WHERE name = 'Administration');
+      DECLARE @salesDeptId UNIQUEIDENTIFIER = (SELECT TOP 1 id FROM departments WHERE name = 'Sales');
+      DECLARE @supportDeptId UNIQUEIDENTIFIER = (SELECT TOP 1 id FROM departments WHERE name = 'Support');
+      DECLARE @opsDeptId UNIQUEIDENTIFIER = (SELECT TOP 1 id FROM departments WHERE name = 'Operations');
+
+      INSERT INTO teams (name, description, department_id) VALUES
+        ('Admin Operations', 'Core administration and compliance team', @adminDeptId),
+        ('Inbound Sales', 'Website, IVR, and direct inquiry sales executives', @salesDeptId),
+        ('Outbound Sales', 'Campaign and outbound prospecting executives', @salesDeptId),
+        ('Customer Support', 'Tier-1 and Tier-2 ticket resolution team', @supportDeptId),
+        ('Operations Desk', 'Quality monitoring and onboarding specialists', @opsDeptId);
+    END
+  `);
+  logger.info('✅ Initial CRM departments & teams initialized');
 }

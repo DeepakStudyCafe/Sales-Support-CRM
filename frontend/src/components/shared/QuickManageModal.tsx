@@ -39,6 +39,21 @@ import { leadService } from '@/services/lead.service';
 import { toast } from 'sonner';
 import Link from 'next/link';
 
+const LEAD_STATUS_OPTIONS = [
+  'New',
+  'Assigned',
+  'Contacted',
+  'Interested',
+  'Follow-up',
+  'Trial',
+  'Qualified',
+  'Proposal',
+  'Negotiation',
+  'Won',
+  'Converted',
+  'Lost',
+] as const;
+
 export interface QuickManageModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -294,12 +309,16 @@ export function QuickManageModal({
           });
         }
 
-        // 2. Update general details (priority, assignedTo, notes)
+        // 2. Reassign executive via dedicated assignment endpoint
+        if (assignedTo && assignedTo !== (entity.assigned_to || entity.assignedTo)) {
+          await api.patch(`/leads/${entity.id}/assign`, {
+            assignedTo,
+          });
+        }
+
+        // 3. Update general details (priority, notes)
         const updatePayload: any = {};
         if (priority !== entity.priority) updatePayload.priority = priority;
-        if (assignedTo && assignedTo !== (entity.assigned_to || entity.assignedTo)) {
-          updatePayload.assignedTo = assignedTo;
-        }
         if (notes !== (entity.notes || entity.description || '')) {
           updatePayload.notes = notes;
         }
@@ -601,13 +620,12 @@ export function QuickManageModal({
                     <SelectContent>
                       {entityType === 'lead' ? (
                         <>
-                          <SelectItem value="New">New</SelectItem>
-                          <SelectItem value="Contacted">Contacted</SelectItem>
-                          <SelectItem value="Qualified">Qualified</SelectItem>
-                          <SelectItem value="Proposal">Proposal</SelectItem>
-                          <SelectItem value="Negotiation">Negotiation</SelectItem>
-                          <SelectItem value="Won">Won</SelectItem>
-                          <SelectItem value="Lost">Lost</SelectItem>
+                          {LEAD_STATUS_OPTIONS.map((opt) => (
+                            <SelectItem key={opt} value={opt}>{opt}</SelectItem>
+                          ))}
+                          {status && !(LEAD_STATUS_OPTIONS as readonly string[]).includes(status) && (
+                            <SelectItem value={status}>{status}</SelectItem>
+                          )}
                         </>
                       ) : entityType === 'ticket' ? (
                         <>

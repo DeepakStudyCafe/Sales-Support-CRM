@@ -200,7 +200,7 @@ export function LeadAssignmentTab() {
     {
       key: 'source_name',
       header: 'Lead Source',
-      render: (l) => <span className="text-xs text-slate-500">{l.source_name || 'Direct / Web'}</span>,
+      render: (l) => <span className="text-xs text-slate-500">{l.source_name || '-'}</span>,
     },
   ];
 
