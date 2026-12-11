@@ -164,8 +164,51 @@ export class LeadRepository extends BaseRepository {
       OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY
     `);
 
+    const leads = dataResult.recordset as Array<LeadRecord & { remark_timeline?: any[] }>;
+
+    if (leads.length > 0) {
+      const actReq = pool.request();
+      const idPlaceholders = leads.map((l, idx) => {
+        actReq.input(`lid_${idx}`, sql.UniqueIdentifier, l.id);
+        return `@lid_${idx}`;
+      });
+
+      const actRes = await actReq.query<{
+        id: string;
+        lead_id: string;
+        description: string;
+        performed_by_name: string | null;
+        created_at: Date;
+      }>(`
+        SELECT la.id, la.lead_id, la.description,
+          NULLIF(LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))), '') as performed_by_name,
+          la.created_at
+        FROM lead_activities la
+        LEFT JOIN users u ON la.performed_by = u.id
+        WHERE la.activity_type = 'NOTE'
+          AND la.lead_id IN (${idPlaceholders.join(', ')})
+        ORDER BY la.created_at ASC
+      `);
+
+      const byLead = new Map<string, any[]>();
+      for (const row of actRes.recordset) {
+        const list = byLead.get(row.lead_id) || [];
+        list.push({
+          id: row.id,
+          description: row.description,
+          performed_by_name: row.performed_by_name || 'System',
+          created_at: row.created_at,
+        });
+        byLead.set(row.lead_id, list);
+      }
+
+      for (const lead of leads) {
+        lead.remark_timeline = byLead.get(lead.id) || [];
+      }
+    }
+
     return {
-      data: dataResult.recordset,
+      data: leads,
       total: countResult.recordset[0]?.total ?? 0,
     };
   }

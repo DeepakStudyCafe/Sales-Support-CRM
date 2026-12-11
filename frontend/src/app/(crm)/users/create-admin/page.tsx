@@ -71,7 +71,7 @@ export default function CreateAdminPage() {
   };
 
   return (
-    <div className="space-y-6 max-w-3xl mx-auto pb-16">
+    <div className="space-y-6 max-w-3xl pb-16">
       <PageHeader
         title="Create Admin Account"
         subtitle="Provision an administrative user with customized operational permissions and module access"

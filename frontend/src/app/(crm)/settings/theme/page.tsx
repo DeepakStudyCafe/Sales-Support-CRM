@@ -95,7 +95,7 @@ export default function ThemeSettingsPage() {
   ];
 
   return (
-    <div className="space-y-6 max-w-3xl mx-auto pb-12">
+    <div className="space-y-6 max-w-3xl pb-12">
       <PageHeader
         title="Interface Theme & Appearance"
         subtitle="Personalize light and dark appearance, color accents, and display typography"

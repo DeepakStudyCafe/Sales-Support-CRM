@@ -73,7 +73,7 @@ export default function GlobalNotificationSettingsPage() {
   };
 
   return (
-    <div className="space-y-6 max-w-3xl mx-auto">
+    <div className="space-y-6 max-w-3xl">
       <PageHeader
         title="Global Notification Settings"
         subtitle="Configure system-wide dispatch policies, alert retention, and administrative failure monitors"

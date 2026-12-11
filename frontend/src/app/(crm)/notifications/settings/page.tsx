@@ -64,7 +64,7 @@ export default function NotificationSettingsPage() {
   };
 
   return (
-    <div className="space-y-6 max-w-3xl mx-auto">
+    <div className="space-y-6 max-w-3xl">
       <PageHeader
         title="Notification Settings"
         subtitle="Configure event triggers, delivery channels, and alert preferences"

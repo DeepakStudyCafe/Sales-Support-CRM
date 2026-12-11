@@ -65,7 +65,7 @@ export default function GeneralSettingsPage() {
   };
 
   return (
-    <div className="space-y-6 max-w-3xl mx-auto">
+    <div className="space-y-6 max-w-3xl">
       <PageHeader
         title="General Settings"
         subtitle="Global application configuration, regional localization, and entity numbering defaults"

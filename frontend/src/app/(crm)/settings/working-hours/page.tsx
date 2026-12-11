@@ -74,7 +74,7 @@ export default function WorkingHoursSettingsPage() {
   };
 
   return (
-    <div className="space-y-6 max-w-3xl mx-auto">
+    <div className="space-y-6 max-w-3xl">
       <PageHeader
         title="Working Hours & SLA Calendar"
         subtitle="Operational shift hours (IST) used for telephony call routing, dialer availability, and SLA calculation"

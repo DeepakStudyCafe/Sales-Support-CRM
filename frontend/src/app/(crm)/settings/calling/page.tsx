@@ -110,7 +110,7 @@ export default function CallingSettingsPage() {
   };
 
   return (
-    <div className="space-y-6 max-w-3xl mx-auto">
+    <div className="space-y-6 max-w-3xl">
       <PageHeader
         title="Telephony & IVR Integration"
         subtitle="Configure IVR Solutions provider endpoints, virtual DIDs, Click-to-Call, and inbound webhooks"

@@ -66,7 +66,7 @@ export default function CompanySettingsPage() {
   };
 
   return (
-    <div className="space-y-6 max-w-3xl mx-auto">
+    <div className="space-y-6 max-w-3xl">
       <PageHeader
         title="Company Profile"
         subtitle="Manage corporate entity identity, GST compliance details, and customer contact information"

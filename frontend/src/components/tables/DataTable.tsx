@@ -233,7 +233,7 @@ export function DataTable<T extends Record<string, any>>({
           <TableHeader>
             <TableRow>
               {onSelectChange && (
-                <TableHead className="w-12 text-center">
+                <TableHead className="w-10 px-2 text-center">
                   <Checkbox
                     checked={isAllSelected}
                     onCheckedChange={(checked) => handleSelectAll(!!checked)}
@@ -244,7 +244,7 @@ export function DataTable<T extends Record<string, any>>({
               {columns.map((col) => (
                 <TableHead
                   key={col.key}
-                  className={col.sortable ? 'cursor-pointer select-none hover:text-foreground' : ''}
+                  className={`whitespace-nowrap px-3 ${col.sortable ? 'cursor-pointer select-none hover:text-foreground' : ''}`}
                   onClick={() => col.sortable && handleSort(col.key)}
                 >
                   <div className="flex items-center gap-1.5">

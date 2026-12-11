@@ -72,7 +72,7 @@ export default function EscalationRulesPage() {
   };
 
   return (
-    <div className="space-y-6 max-w-3xl mx-auto">
+    <div className="space-y-6 max-w-3xl">
       <PageHeader
         title="Escalation Rules & Protocols"
         subtitle="Manage automated supervisory escalation pathways for SLA violations and unhandled leads"

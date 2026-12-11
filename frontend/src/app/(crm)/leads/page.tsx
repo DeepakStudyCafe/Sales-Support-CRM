@@ -46,6 +46,7 @@ import {
   AlertCircle,
   Info,
   SlidersHorizontal,
+  Copy,
 } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams, useRouter } from 'next/navigation';
@@ -139,6 +140,52 @@ export default function LeadsPage() {
 
   // Quick Manage Modal
   const [quickManageLead, setQuickManageLead] = useState<Lead | null>(null);
+  const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [hoveredRemarks, setHoveredRemarks] = useState<{
+    remarks: Array<{
+      description: string;
+      performed_by_name?: string;
+      created_at?: string;
+    }>;
+    top: number;
+    left: number;
+    placeAbove: boolean;
+  } | null>(null);
+  const remarksCloseTimerRef = React.useRef<NodeJS.Timeout | null>(null);
+
+  const cancelCloseRemarks = () => {
+    if (remarksCloseTimerRef.current) {
+      clearTimeout(remarksCloseTimerRef.current);
+      remarksCloseTimerRef.current = null;
+    }
+  };
+
+  const scheduleCloseRemarks = () => {
+    cancelCloseRemarks();
+    remarksCloseTimerRef.current = setTimeout(() => {
+      setHoveredRemarks(null);
+    }, 150);
+  };
+
+  const handleCopyContact = async (e: React.MouseEvent, value: string, key: string, label: string) => {
+    e.stopPropagation();
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = value;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    setCopiedField(key);
+    toast.success(`${label} copied`);
+    setTimeout(() => {
+      setCopiedField((prev) => (prev === key ? null : prev));
+    }, 1500);
+  };
 
   // Fetch Users for Bulk Assignment
   useEffect(() => {
@@ -436,7 +483,8 @@ export default function LeadsPage() {
             <div className="flex items-center gap-1.5">
               <Link
                 href={`/contact-360?id=${lead.id}`}
-                className="font-medium text-foreground hover:text-primary hover:underline"
+                className="font-medium text-foreground hover:text-primary hover:underline whitespace-nowrap truncate max-w-[155px]"
+                title={fullName}
               >
                 {fullName}
               </Link>
@@ -457,7 +505,12 @@ export default function LeadsPage() {
                 </div>
               )}
             </div>
-            <span className="text-xs text-muted-foreground mt-0.5">{lead.company || anyLead.company || 'Individual Prospect'}</span>
+            <span
+              className="text-xs text-muted-foreground mt-0.5 whitespace-nowrap truncate max-w-[155px]"
+              title={lead.company || anyLead.company || undefined}
+            >
+              {lead.company || anyLead.company || 'Individual Prospect'}
+            </span>
           </div>
         );
       },
@@ -465,18 +518,64 @@ export default function LeadsPage() {
     {
       key: 'phone',
       header: 'Contact Info',
-      cell: (lead: Lead) => (
-        <div className="flex flex-col text-xs">
-          <span className="font-mono text-foreground">{lead.phone || (lead as any).phone}</span>
-          <span className="text-muted-foreground">{lead.email || (lead as any).email || '-'}</span>
-        </div>
-      ),
+      cell: (lead: Lead) => {
+        const phoneVal = lead.phone || (lead as any).phone || '';
+        const emailVal = lead.email || (lead as any).email || '';
+        const phoneKey = `phone-${lead.id}`;
+        const emailKey = `email-${lead.id}`;
+        return (
+          <div className="flex flex-col gap-1 text-xs">
+            <div className="flex items-center gap-1 whitespace-nowrap">
+              <span className="font-mono text-foreground">{phoneVal || '-'}</span>
+              {phoneVal && (
+                <button
+                  type="button"
+                  onClick={(e) => handleCopyContact(e, phoneVal, phoneKey, 'Phone')}
+                  title="Copy phone number"
+                  className="p-0.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
+                >
+                  {copiedField === phoneKey ? (
+                    <Check className="h-3 w-3 text-emerald-600" />
+                  ) : (
+                    <Copy className="h-3 w-3" />
+                  )}
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span
+                className="text-muted-foreground truncate max-w-[115px] inline-block"
+                title={emailVal || undefined}
+              >
+                {emailVal || '-'}
+              </span>
+              {emailVal && (
+                <button
+                  type="button"
+                  onClick={(e) => handleCopyContact(e, emailVal, emailKey, 'Email')}
+                  title="Copy email address"
+                  className="p-0.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-colors shrink-0"
+                >
+                  {copiedField === emailKey ? (
+                    <Check className="h-3 w-3 text-emerald-600" />
+                  ) : (
+                    <Copy className="h-3 w-3" />
+                  )}
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      },
     },
     {
       key: 'source',
       header: 'Source',
       cell: (lead: Lead) => (
-        <span className="text-xs font-medium text-muted-foreground">
+        <span
+          className="text-xs font-medium text-muted-foreground whitespace-nowrap truncate max-w-[90px] inline-block"
+          title={(lead as any).source_name || lead.source?.name || undefined}
+        >
           {(lead as any).source_name || lead.source?.name || '-'}
         </span>
       ),
@@ -499,9 +598,63 @@ export default function LeadsPage() {
       cell: (lead: Lead) => {
         const agentName = (lead as any).assigned_to_name || lead.assignedToUser?.fullName || (typeof lead.assignedTo === 'string' && lead.assignedTo.length < 25 ? lead.assignedTo : null);
         return (
-          <span className="text-xs text-muted-foreground">
+          <span
+            className="text-xs text-muted-foreground whitespace-nowrap truncate max-w-[95px] inline-block"
+            title={agentName || undefined}
+          >
             {agentName || 'Unassigned'}
           </span>
+        );
+      },
+    },
+    {
+      key: 'remarks',
+      header: 'Remarks',
+      cell: (lead: Lead) => {
+        const timeline: Array<{ description: string; performed_by_name?: string; created_at?: string }> =
+          Array.isArray((lead as any).remark_timeline) && (lead as any).remark_timeline.length > 0
+            ? (lead as any).remark_timeline
+            : String((lead as any).notes || '')
+                .split(/\r?\n/)
+                .map((s) => s.trim())
+                .filter(Boolean)
+                .map((text) => ({
+                  description: text,
+                  performed_by_name: (lead as any).created_by_name || (lead as any).assigned_to_name || 'System',
+                  created_at: (lead as any).updated_at || (lead as any).created_at,
+                }));
+
+        if (timeline.length === 0) {
+          return <span className="text-xs text-muted-foreground/60">-</span>;
+        }
+        const latestRemark = timeline[timeline.length - 1];
+        return (
+          <div
+            className="max-w-[130px] cursor-default"
+            onMouseEnter={(e) => {
+              cancelCloseRemarks();
+              const rect = e.currentTarget.getBoundingClientRect();
+              const spaceBelow = window.innerHeight - rect.bottom;
+              const placeAbove = spaceBelow < 280 && rect.top > 280;
+              const left = Math.min(Math.max(12, rect.left), window.innerWidth - 380);
+              setHoveredRemarks({
+                remarks: timeline,
+                top: placeAbove ? rect.top - 4 : rect.bottom + 4,
+                left,
+                placeAbove,
+              });
+            }}
+            onMouseLeave={scheduleCloseRemarks}
+          >
+            <div className="flex items-center gap-1.5 text-xs text-foreground">
+              <span className="truncate">{latestRemark.description}</span>
+              {timeline.length > 1 && (
+                <span className="shrink-0 px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60 text-[10px] font-semibold">
+                  +{timeline.length - 1}
+                </span>
+              )}
+            </div>
+          </div>
         );
       },
     },
@@ -1657,6 +1810,63 @@ export default function LeadsPage() {
             fetchLeads();
           }}
         />
+      )}
+      {hoveredRemarks && (
+        <div
+          style={{
+            top: hoveredRemarks.top,
+            left: hoveredRemarks.left,
+            transform: hoveredRemarks.placeAbove ? 'translateY(-100%)' : undefined,
+          }}
+          onMouseEnter={cancelCloseRemarks}
+          onMouseLeave={scheduleCloseRemarks}
+          className="fixed z-[100] w-[360px] rounded-xl border border-border/80 bg-popover text-popover-foreground shadow-2xl overflow-hidden"
+        >
+          <div className="flex items-center justify-between px-3.5 py-2.5 bg-muted/50 border-b border-border/60">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+              <MessageSquare className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+              <span>Remarks Timeline</span>
+            </div>
+            <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 text-[10px] font-semibold">
+              {hoveredRemarks.remarks.length} {hoveredRemarks.remarks.length === 1 ? 'Entry' : 'Entries'}
+            </span>
+          </div>
+          <div className="p-3.5 max-h-72 overflow-y-auto">
+            <div className="relative pl-4 space-y-3 border-l-2 border-indigo-200/80 dark:border-indigo-800/60">
+              {hoveredRemarks.remarks.map((item, i) => {
+                const isLatest = i === hoveredRemarks.remarks.length - 1;
+                return (
+                  <div key={i} className="relative">
+                    <span
+                      className={`absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full border-2 border-popover ${
+                        isLatest ? 'bg-indigo-600 dark:bg-indigo-400' : 'bg-muted-foreground/50'
+                      }`}
+                    />
+                    <div
+                      className={`rounded-lg p-2.5 text-xs border ${
+                        isLatest
+                          ? 'bg-indigo-50/60 border-indigo-200/80 dark:bg-indigo-950/30 dark:border-indigo-800/60'
+                          : 'bg-muted/30 border-border/50'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span className="font-semibold text-[11px] text-foreground truncate">
+                          {item.performed_by_name || 'System'}
+                        </span>
+                        <span className="text-[10px] text-muted-foreground shrink-0">
+                          {item.created_at ? formatDate(item.created_at) : '-'}
+                        </span>
+                      </div>
+                      <p className="text-foreground leading-relaxed whitespace-pre-wrap break-words">
+                        {item.description}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

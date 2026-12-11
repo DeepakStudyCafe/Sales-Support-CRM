@@ -78,7 +78,7 @@ export default function EmailSettingsPage() {
   };
 
   return (
-    <div className="space-y-6 max-w-3xl mx-auto">
+    <div className="space-y-6 max-w-3xl">
       <PageHeader
         title="Email & SMTP Settings"
         subtitle="Configure transactional mailer gateways, SMTP server authentication, and sender signatures"

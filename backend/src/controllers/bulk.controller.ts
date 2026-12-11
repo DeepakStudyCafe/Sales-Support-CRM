@@ -79,6 +79,20 @@ const resolveOrCreateLookupId = async (
 const extractClientIp = (req: Request): string =>
   ((req.headers?.['x-forwarded-for'] as string | undefined)?.split(',')[0] || req.ip || 'unknown').trim();
 
+export const extractRemarksList = (row: Record<string, any>): string[] => {
+  if (!row || typeof row !== 'object') return [];
+  const remarks: string[] = [];
+  for (const [rawKey, val] of Object.entries(row)) {
+    if (rawKey.startsWith('_') || val === undefined || val === null) continue;
+    const cleanKey = rawKey.trim().toLowerCase();
+    if (/^remarks?(\s*[_\-#]?\s*\d*)?$/i.test(cleanKey)) {
+      const text = String(val).trim();
+      if (text) remarks.push(text);
+    }
+  }
+  return remarks;
+};
+
 export class BulkController {
   /**
    * GET /api/v1/bulk/template/:module
@@ -95,12 +109,26 @@ export class BulkController {
 
       switch (module.toLowerCase()) {
         case 'leads':
-          headers = ['First Name', 'Last Name', 'Email', 'Phone', 'Company', 'Source', 'Status', 'Priority', 'City', 'State', 'Notes'];
+          headers = [
+            'Name',
+            'Email',
+            'Phone',
+            'Company',
+            'Source',
+            'Status',
+            'Priority',
+            'City',
+            'State',
+            'Remarks 1',
+            'Remarks 2',
+            'Remarks 3',
+            'Remarks 4',
+            'Remarks 5',
+          ];
           const suffix = `${Date.now().toString().slice(-4)}${Math.floor(10 + Math.random() * 90)}`;
           sampleData = [
             {
-              'First Name': 'Rohan',
-              'Last Name': 'Verma',
+              'Name': 'Rohan Verma',
               'Email': `rohan.prospect${suffix}@example.in`,
               'Phone': `+9198765${suffix}1`,
               'Company': 'Apex Global Ltd',
@@ -109,11 +137,14 @@ export class BulkController {
               'Priority': 'High',
               'City': 'Mumbai',
               'State': 'Maharashtra',
-              'Notes': 'Interested in CRM Enterprise tier'
+              'Remarks 1': 'Initial inquiry call completed',
+              'Remarks 2': '',
+              'Remarks 3': '',
+              'Remarks 4': '',
+              'Remarks 5': '',
             },
             {
-              'First Name': 'Pooja',
-              'Last Name': 'Rao',
+              'Name': 'Pooja Rao',
               'Email': `pooja.prospect${suffix}@innovate.co.in`,
               'Phone': `+9198123${suffix}2`,
               'Company': 'Innovate Solutions',
@@ -122,15 +153,20 @@ export class BulkController {
               'Priority': 'Medium',
               'City': 'Bengaluru',
               'State': 'Karnataka',
-              'Notes': 'Needs IVR call center integration'
+              'Remarks 1': 'Demo scheduled for Friday',
+              'Remarks 2': '',
+              'Remarks 3': '',
+              'Remarks 4': '',
+              'Remarks 5': '',
             }
           ];
           instructions = [
-            { Rule: 'First Name', Requirement: 'Required, max 100 characters' },
+            { Rule: 'Name', Requirement: 'Required, full name of the lead (max 100 characters)' },
             { Rule: 'Email', Requirement: 'Optional or valid email format' },
             { Rule: 'Phone', Requirement: 'Required, at least 10 digits with optional country code (+91)' },
             { Rule: 'Status Options', Requirement: 'New, Assigned, Contacted, Interested, Follow-up, Qualified, Converted, Lost' },
-            { Rule: 'Priority Options', Requirement: 'Low, Medium, High' }
+            { Rule: 'Priority Options', Requirement: 'Low, Medium, High' },
+            { Rule: 'Remarks 1 - Remarks 5', Requirement: 'Optional; each filled Remarks column creates a separate timeline entry for that lead' }
           ];
           break;
 
@@ -260,8 +296,10 @@ export class BulkController {
           const r = rows[i];
           const rowNum = Number(r._rowNumber) || (i + 2);
 
-          const firstName = getImportField(r, ['First Name', 'firstName', 'first_name']);
-          const lastName = getImportField(r, ['Last Name', 'lastName', 'last_name']);
+          const explicitFullName = getImportField(r, ['Name', 'Full Name', 'Lead Name', 'name', 'full_name', 'fullName']);
+          const legacyFirstName = getImportField(r, ['First Name', 'firstName', 'first_name']);
+          const legacyLastName = getImportField(r, ['Last Name', 'lastName', 'last_name']);
+          const fullName = explicitFullName || [legacyFirstName, legacyLastName].filter(Boolean).join(' ').trim();
           const email = getImportField(r, ['Email', 'email', 'Email Address']);
           const phone = getImportField(r, ['Phone', 'phone', 'Mobile', 'Phone Number', 'Mobile Number']);
           const company = getImportField(r, ['Company', 'company', 'Company Name', 'Organization']);
@@ -270,15 +308,17 @@ export class BulkController {
           const priority = getImportField(r, ['Priority', 'priority', 'Priority Level']) || 'Medium';
           const city = getImportField(r, ['City', 'city']);
           const state = getImportField(r, ['State', 'state']);
-          const notes = getImportField(r, ['Notes', 'notes', 'Remarks', 'Description']);
+          const rawNotes = getImportField(r, ['Notes', 'notes', 'Description']);
+          const remarksList = extractRemarksList(r);
+          const combinedNotes = [rawNotes, ...remarksList].filter(Boolean).join('\n');
           const rowBatch = getImportField(r, ['Batch Name', 'Batch', 'batch_name', 'batchName']);
           const leadBatch = batchName || rowBatch || null;
           const rowAssignee = getImportField(r, ['Assigned To', 'Assigned Executive', 'Assigned Agent', 'assignedTo', 'assigned_to']);
           const rowAssigneeId = rowAssignee ? userMap.get(rowAssignee.toLowerCase()) || null : null;
           const leadAssignedTo = targetAssignedTo || rowAssigneeId || currentUserId;
 
-          if (!firstName) {
-            errors.push({ row: rowNum, field: 'First Name', message: 'First name is required' });
+          if (!fullName) {
+            errors.push({ row: rowNum, field: 'Name', message: 'Name is required' });
             continue;
           }
           if (!phone || phone.length < 8) {
@@ -315,8 +355,8 @@ export class BulkController {
 
           try {
             const leadInsertRes = await pool.request()
-              .input('fn', sql.NVarChar, firstName)
-              .input('ln', sql.NVarChar, lastName || null)
+              .input('fn', sql.NVarChar, fullName)
+              .input('ln', sql.NVarChar, null)
               .input('email', sql.NVarChar, email || null)
               .input('phone', sql.NVarChar, phone)
               .input('comp', sql.NVarChar, company || null)
@@ -328,7 +368,7 @@ export class BulkController {
               .input('batch_name', sql.NVarChar, leadBatch)
               .input('city', sql.NVarChar, city || null)
               .input('state', sql.NVarChar, state || null)
-              .input('notes', sql.NVarChar, notes || null)
+              .input('notes', sql.NVarChar, combinedNotes || null)
               .input('created_by', sql.UniqueIdentifier, currentUserId)
               .query(`
                 INSERT INTO leads (id, first_name, last_name, email, phone, company, source_id, status, priority, pipeline_stage, assigned_to, batch_name, city, state, notes, created_by, created_at, updated_at)
@@ -349,6 +389,23 @@ export class BulkController {
                     VALUES (NEWID(), @lead_id, @assigned_to, @assigned_by, @reason, GETUTCDATE())
                   `);
               } catch {}
+            }
+
+            if (insertedLeadId && remarksList.length > 0 && currentUserId) {
+              for (let rIdx = 0; rIdx < remarksList.length; rIdx++) {
+                try {
+                  await pool.request()
+                    .input('lead_id', sql.UniqueIdentifier, insertedLeadId)
+                    .input('activity_type', sql.NVarChar, 'NOTE')
+                    .input('description', sql.NVarChar, remarksList[rIdx])
+                    .input('performed_by', sql.UniqueIdentifier, currentUserId)
+                    .input('metadata', sql.NVarChar, JSON.stringify({ source: 'bulk_excel_import', remarkIndex: rIdx + 1 }))
+                    .query(`
+                      INSERT INTO lead_activities (lead_id, activity_type, description, performed_by, metadata)
+                      VALUES (@lead_id, @activity_type, @description, @performed_by, @metadata)
+                    `);
+                } catch {}
+              }
             }
             importedCount++;
           } catch (insertErr: any) {

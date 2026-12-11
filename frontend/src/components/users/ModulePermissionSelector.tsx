@@ -138,7 +138,7 @@ export function ModulePermissionSelector({
             <Shield className="h-4 w-4 text-primary" /> Module Access Permissions ({selectedModules.length} selected)
           </Label>
           <p className="text-[11px] text-muted-foreground mt-0.5">
-            Only the modules checked below will appear on this user&apos;s dashboard and sidebar navigation.
+           Only checked modules appear on this user's dashboard and sidebar.
           </p>
         </div>
 

@@ -95,8 +95,8 @@ describe('BulkController Excel Lead Import', () => {
 
     expect(insertedLeadCalls).toHaveLength(1);
     expect(insertedLeadCalls[0]).toMatchObject({
-      fn: 'Neha',
-      ln: 'Sharma',
+      fn: 'Neha Sharma',
+      ln: null,
       phone: '+919811122233',
       comp: 'Apex Tax',
       src: customSourceId,
@@ -149,5 +149,62 @@ describe('BulkController Excel Lead Import', () => {
 
     expect(insertedLeadCalls).toHaveLength(1);
     expect(insertedLeadCalls[0].src).toBeNull();
+  });
+
+  it('stores single Name field and creates a timeline entry for every Remarks column', async () => {
+    const insertedLeadCalls: Array<Record<string, unknown>> = [];
+    const insertedActivities: Array<Record<string, unknown>> = [];
+
+    mockQuery.mockImplementation(async (sqlText: string, inputs: Record<string, unknown>) => {
+      if (sqlText.includes('FROM lead_sources')) {
+        return { recordset: [] };
+      }
+      if (sqlText.includes('FROM users WHERE is_active = 1')) {
+        return { recordset: [] };
+      }
+      if (sqlText.includes('INSERT INTO leads')) {
+        insertedLeadCalls.push({ ...inputs });
+        return { recordset: [{ id: 'lead-remarks-1' }] };
+      }
+      if (sqlText.includes('INSERT INTO lead_activities')) {
+        insertedActivities.push({ ...inputs });
+        return { recordset: [] };
+      }
+      return { recordset: [] };
+    });
+
+    const req: any = {
+      params: { module: 'leads' },
+      user: { userId: 'user-1' },
+      headers: {},
+      ip: '127.0.0.1',
+      body: {
+        records: [
+          {
+            Name: 'Suresh Kumar Sharma',
+            Phone: '9876543210',
+            Remarks: 'First call done',
+            'Remarks 1': 'Requested pricing sheet',
+            'Remarks 2': 'Follow up on Monday',
+          },
+        ],
+      },
+    };
+    const res: any = { status: jest.fn(() => res), json: jest.fn() };
+
+    await bulkController.importData(req, res);
+
+    expect(insertedLeadCalls).toHaveLength(1);
+    expect(insertedLeadCalls[0]).toMatchObject({
+      fn: 'Suresh Kumar Sharma',
+      ln: null,
+      notes: 'First call done\nRequested pricing sheet\nFollow up on Monday',
+    });
+    expect(insertedActivities).toHaveLength(3);
+    expect(insertedActivities.map((a) => a.description)).toEqual([
+      'First call done',
+      'Requested pricing sheet',
+      'Follow up on Monday',
+    ]);
   });
 });

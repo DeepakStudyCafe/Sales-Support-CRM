@@ -71,7 +71,7 @@ export default function ReminderRulesPage() {
   };
 
   return (
-    <div className="space-y-6 max-w-3xl mx-auto">
+    <div className="space-y-6 max-w-3xl">
       <PageHeader
         title="Reminder Rules"
         subtitle="Automated alerts and scheduled prompts for sales follow-ups and customer commitments"

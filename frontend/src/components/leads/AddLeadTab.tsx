@@ -121,7 +121,7 @@ export function AddLeadTab({ onSuccess, onCancel }: AddLeadTabProps) {
   };
 
   return (
-    <div className="space-y-6 max-w-4xl mx-auto py-2">
+    <div className="space-y-6 max-w-4xl py-2">
       {duplicateLead && (
         <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 space-y-3">
           <div className="flex items-start gap-2.5">

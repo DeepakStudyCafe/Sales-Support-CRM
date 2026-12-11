@@ -175,10 +175,10 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
   const validateRow = (row: any, mod: string): string[] => {
     const errs: string[] = [];
     if (mod === 'leads') {
-      const fn = readField(row, ['First Name', 'firstName', 'first_name']);
+      const fn = readField(row, ['Name', 'Full Name', 'Lead Name', 'name', 'full_name', 'First Name', 'firstName', 'first_name']);
       const phone = readField(row, ['Phone', 'phone', 'Mobile', 'Phone Number', 'Mobile Number']);
       const email = readField(row, ['Email', 'email', 'Email Address']);
-      if (!fn) errs.push('First Name is required');
+      if (!fn) errs.push('Name is required');
       if (!phone || phone.replace(/\D/g, '').length < 8) {
         errs.push('Valid Phone number required (min 8 digits)');
       }
