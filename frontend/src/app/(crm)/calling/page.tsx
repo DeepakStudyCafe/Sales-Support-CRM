@@ -232,7 +232,7 @@ export default function CallingHubPage() {
     <div className="space-y-6 pb-12">
       <PageHeader
         title="Calling & IVR Telephony Hub"
-        subtitle="Manage cloud telephony, inbound/outbound calls, call campaigns, recordings, and agent extensions"
+        subtitle="Cloud telephony, calls, and campaigns"
         breadcrumbs={[
           { label: 'Calling', href: '/calling' },
           { label: 'Telephony Hub' },

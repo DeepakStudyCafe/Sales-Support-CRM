@@ -107,7 +107,7 @@ export default function SystemAuditLogsPage() {
     <div className="space-y-6">
       <PageHeader
         title="System Audit Trail"
-        subtitle="Immutable audit trail of database operations, security mutations, and administrative overrides"
+        subtitle="System audit trail and security logs"
         breadcrumbs={[
           { label: 'Activity Logs', href: '/activity-logs/employees' },
           { label: 'System Audit Logs' },

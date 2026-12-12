@@ -105,7 +105,7 @@ export default function OverdueTasksPage() {
     <div className="space-y-6 pb-16">
       <PageHeader
         title="Overdue Tasks & Breaches"
-        subtitle="Uncompleted follow-ups that have breached scheduled commitments"
+        subtitle="Overdue follow-ups needing attention"
         breadcrumbs={[
           { label: 'Follow-ups', href: '/follow-ups' },
           { label: 'Overdue Tasks' },

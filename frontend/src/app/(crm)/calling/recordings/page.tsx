@@ -154,7 +154,7 @@ export default function CallRecordingsPage() {
     <div className="space-y-6 pb-16">
       <PageHeader
         title="Call Audio Recordings"
-        subtitle="Secure playback of telephony audio recordings synchronized from IVR Solutions"
+        subtitle="Play synchronized IVR call recordings"
         breadcrumbs={[
           { label: 'Calling & IVR', href: '/calling/history' },
           { label: 'Call Recordings' },

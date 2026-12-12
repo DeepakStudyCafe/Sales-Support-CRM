@@ -76,7 +76,7 @@ export default function GlobalNotificationSettingsPage() {
     <div className="space-y-6 max-w-3xl">
       <PageHeader
         title="Global Notification Settings"
-        subtitle="Configure system-wide dispatch policies, alert retention, and administrative failure monitors"
+        subtitle="System-wide alert and monitor settings"
         breadcrumbs={[
           { label: 'Settings', href: '/settings/general' },
           { label: 'Notifications' },

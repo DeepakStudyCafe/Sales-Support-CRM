@@ -42,7 +42,7 @@ export default function LeadReportsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Lead Analytics & Conversion Reports"
-        subtitle="Distribution of incoming leads by pipeline stage, channel source, and representative performance"
+        subtitle="Lead breakdown by stage and source"
         breadcrumbs={[
           { label: 'Reports', href: '/reports/leads' },
           { label: 'Lead Reports' },

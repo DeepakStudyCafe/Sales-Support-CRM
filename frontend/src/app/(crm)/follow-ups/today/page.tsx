@@ -102,7 +102,7 @@ export default function TodayFollowUpsPage() {
     <div className="space-y-6 pb-16">
       <PageHeader
         title="Today's Follow-up Queue"
-        subtitle="Critical calls and scheduled customer tasks due for completion today"
+        subtitle="Tasks and calls scheduled for today"
         breadcrumbs={[
           { label: 'Follow-ups', href: '/follow-ups' },
           { label: "Today's Follow-ups" },

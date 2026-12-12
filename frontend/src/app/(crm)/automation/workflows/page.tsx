@@ -117,7 +117,7 @@ export default function WorkflowsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Workflow Automation"
-        subtitle="Configure event-driven trigger rules, auto-routing, and instant notifications"
+        subtitle="Event-driven workflow and routing rules"
         breadcrumbs={[
           { label: 'Automation', href: '/automation/workflows' },
           { label: 'Workflows' },

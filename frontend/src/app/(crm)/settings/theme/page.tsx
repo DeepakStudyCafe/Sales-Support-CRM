@@ -98,7 +98,7 @@ export default function ThemeSettingsPage() {
     <div className="space-y-6 max-w-3xl pb-12">
       <PageHeader
         title="Interface Theme & Appearance"
-        subtitle="Personalize light and dark appearance, color accents, and display typography"
+        subtitle="Light/dark mode and accent colors"
         breadcrumbs={[
           { label: 'Settings', href: '/settings' },
           { label: 'Theme Settings' },

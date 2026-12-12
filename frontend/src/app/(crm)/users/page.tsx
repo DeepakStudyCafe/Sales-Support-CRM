@@ -316,7 +316,7 @@ export default function AllUsersPage() {
     <div className="space-y-6 pb-16">
       <PageHeader
         title="User Management Hub"
-        subtitle="Manage employee accounts, role-based access control, IVR extensions, and departments"
+        subtitle="Manage employees, roles, and IVR extensions"
         breadcrumbs={[
           { label: 'Admin', href: '/users' },
           { label: 'Users Hub' },

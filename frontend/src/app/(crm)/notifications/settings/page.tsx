@@ -67,7 +67,7 @@ export default function NotificationSettingsPage() {
     <div className="space-y-6 max-w-3xl">
       <PageHeader
         title="Notification Settings"
-        subtitle="Configure event triggers, delivery channels, and alert preferences"
+        subtitle="Configure alert triggers and channels"
         breadcrumbs={[
           { label: 'Notifications', href: '/notifications' },
           { label: 'Settings' },

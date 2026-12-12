@@ -20,17 +20,41 @@ import {
   Settings,
   ChevronRight,
   X,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Sparkles,
+  TrendingUp,
+  UserPlus,
+  Building2,
+  ShieldCheck,
+  Target,
+  FileText,
+  PhoneIncoming,
+  PhoneOutgoing,
+  Mic,
+  Radio,
+  Workflow,
+  Clock,
+  CheckCircle2,
+  AlertCircle,
+  Ticket,
+  PlusCircle,
+  SlidersHorizontal,
+  Mail,
+  Palette,
+  Activity,
 } from 'lucide-react';
 
-interface SubMenuItem {
+export interface SubMenuItem {
   title: string;
   href: string;
+  icon?: React.ElementType;
   module?: string;
   submodule?: string;
   action?: string;
 }
 
-interface MenuItem {
+export interface MenuItem {
   title: string;
   icon: React.ElementType;
   href?: string;
@@ -40,17 +64,17 @@ interface MenuItem {
   children?: SubMenuItem[];
 }
 
-const menuItems: MenuItem[] = [
+export const menuItems: MenuItem[] = [
   {
     title: 'Dashboard',
     icon: LayoutDashboard,
     module: 'dashboard',
     children: [
-      { title: 'Overview', href: '/dashboard', module: 'dashboard', submodule: 'overview' },
-      { title: 'Client 360 Explorer', href: '/contact-360', module: 'dashboard', submodule: 'overview' },
-      { title: 'Sales Dashboard', href: '/dashboard/sales', module: 'leads', submodule: 'sales' },
-      { title: 'Calling Dashboard', href: '/dashboard/calling', module: 'calling', submodule: 'calling' },
-      { title: 'Support Dashboard', href: '/dashboard/support', module: 'tickets', submodule: 'support' },
+      { title: 'Overview', href: '/dashboard', icon: Activity, module: 'dashboard', submodule: 'overview' },
+      { title: 'Client 360 Explorer', href: '/contact-360', icon: Sparkles, module: 'dashboard', submodule: 'overview' },
+      { title: 'Sales Dashboard', href: '/dashboard/sales', icon: TrendingUp, module: 'leads', submodule: 'sales' },
+      { title: 'Calling Dashboard', href: '/dashboard/calling', icon: PhoneCall, module: 'calling', submodule: 'calling' },
+      { title: 'Support Dashboard', href: '/dashboard/support', icon: Headphones, module: 'tickets', submodule: 'support' },
     ],
   },
   {
@@ -58,12 +82,12 @@ const menuItems: MenuItem[] = [
     icon: Users,
     module: 'users',
     children: [
-      { title: 'All Users', href: '/users', module: 'users', submodule: 'all' },
-      { title: 'Create Admin', href: '/users/create-admin', module: 'users', submodule: 'all', action: 'create' },
-      { title: 'Create Sales User', href: '/users/create-sales', module: 'users', submodule: 'all', action: 'create' },
-      { title: 'Create Support User', href: '/users/create-support', module: 'users', submodule: 'all', action: 'create' },
-      { title: 'Teams & Departments', href: '/users/teams', module: 'users', submodule: 'teams' },
-      { title: 'Roles & Permissions', href: '/users/roles-permissions', module: 'users', submodule: 'permissions' },
+      { title: 'All Users', href: '/users', icon: Users, module: 'users', submodule: 'all' },
+      { title: 'Create Admin', href: '/users/create-admin', icon: ShieldCheck, module: 'users', submodule: 'all', action: 'create' },
+      { title: 'Create Sales User', href: '/users/create-sales', icon: UserPlus, module: 'users', submodule: 'all', action: 'create' },
+      { title: 'Create Support User', href: '/users/create-support', icon: PlusCircle, module: 'users', submodule: 'all', action: 'create' },
+      { title: 'Teams & Departments', href: '/users/teams', icon: Building2, module: 'users', submodule: 'teams' },
+      { title: 'Roles & Permissions', href: '/users/roles-permissions', icon: SlidersHorizontal, module: 'users', submodule: 'permissions' },
     ],
   },
   {
@@ -71,11 +95,11 @@ const menuItems: MenuItem[] = [
     icon: Briefcase,
     module: 'leads',
     children: [
-      { title: 'Leads Hub', href: '/leads', module: 'leads', submodule: 'all' },
-      { title: 'Opportunities', href: '/opportunities', module: 'opportunities', submodule: 'all' },
-      { title: 'Quotations', href: '/quotations', module: 'quotations', submodule: 'all' },
-      { title: 'Customers', href: '/customers', module: 'customers', submodule: 'all' },
-      { title: 'Follow-ups', href: '/follow-ups', module: 'followups', submodule: 'all' },
+      { title: 'Leads Hub', href: '/leads', icon: Target, module: 'leads', submodule: 'all' },
+      { title: 'Opportunities', href: '/opportunities', icon: TrendingUp, module: 'opportunities', submodule: 'all' },
+      { title: 'Quotations', href: '/quotations', icon: FileText, module: 'quotations', submodule: 'all' },
+      { title: 'Customers', href: '/customers', icon: UserCheck, module: 'customers', submodule: 'all' },
+      { title: 'Follow-ups', href: '/follow-ups', icon: CalendarCheck, module: 'followups', submodule: 'all' },
     ],
   },
   {
@@ -83,17 +107,17 @@ const menuItems: MenuItem[] = [
     icon: PhoneCall,
     module: 'calling',
     children: [
-      { title: 'Live Calls & Monitor', href: '/calling/live', module: 'calling', submodule: 'history' },
-      { title: 'Call Logs Hub', href: '/calling/inbound', module: 'calling', submodule: 'history' },
-      { title: 'Incoming Call Tracker', href: '/calling/callers', module: 'calling', submodule: 'history' },
-      { title: 'All Call History', href: '/calling/history', module: 'calling', submodule: 'history' },
-      { title: 'Call Recordings', href: '/calling/recordings', module: 'calling', submodule: 'recordings' },
-      { title: 'Click-to-Call & Masking', href: '/calling/click-to-call', module: 'calling', submodule: 'click-to-call' },
-      { title: 'Automatic Dialer', href: '/calling/dialer', module: 'calling', submodule: 'campaigns' },
-      { title: 'Dialer & Campaigns', href: '/calling/campaigns', module: 'calling', submodule: 'campaigns' },
-      { title: 'IVR Studio & Routing', href: '/calling/ivr-studio', module: 'calling', submodule: 'ivr-settings' },
-      { title: 'Agents & Live Report', href: '/calling/agents', module: 'calling', submodule: 'agents' },
-      { title: 'IVR Webhooks & API', href: '/calling/ivr-settings', module: 'calling', submodule: 'ivr-settings' },
+      { title: 'Live Calls & Monitor', href: '/calling/live', icon: Radio, module: 'calling', submodule: 'history' },
+      { title: 'Call Logs Hub', href: '/calling/inbound', icon: PhoneIncoming, module: 'calling', submodule: 'history' },
+      { title: 'Incoming Call Tracker', href: '/calling/callers', icon: Activity, module: 'calling', submodule: 'history' },
+      { title: 'All Call History', href: '/calling/history', icon: History, module: 'calling', submodule: 'history' },
+      { title: 'Call Recordings', href: '/calling/recordings', icon: Mic, module: 'calling', submodule: 'recordings' },
+      { title: 'Click-to-Call & Masking', href: '/calling/click-to-call', icon: PhoneOutgoing, module: 'calling', submodule: 'click-to-call' },
+      { title: 'Automatic Dialer', href: '/calling/dialer', icon: PhoneCall, module: 'calling', submodule: 'campaigns' },
+      { title: 'Dialer & Campaigns', href: '/calling/campaigns', icon: Target, module: 'calling', submodule: 'campaigns' },
+      { title: 'IVR Studio & Routing', href: '/calling/ivr-studio', icon: Workflow, module: 'calling', submodule: 'ivr-settings' },
+      { title: 'Agents & Live Report', href: '/calling/agents', icon: Users, module: 'calling', submodule: 'agents' },
+      { title: 'IVR Webhooks & API', href: '/calling/ivr-settings', icon: SlidersHorizontal, module: 'calling', submodule: 'ivr-settings' },
     ],
   },
   {
@@ -101,11 +125,11 @@ const menuItems: MenuItem[] = [
     icon: CalendarCheck,
     module: 'followups',
     children: [
-      { title: 'My Tasks', href: '/follow-ups', module: 'followups', submodule: 'all' },
-      { title: "Today's Follow-ups", href: '/follow-ups/today', module: 'followups', submodule: 'all' },
-      { title: 'Upcoming Follow-ups', href: '/follow-ups/upcoming', module: 'followups', submodule: 'all' },
-      { title: 'Overdue Tasks', href: '/follow-ups/overdue', module: 'followups', submodule: 'all' },
-      { title: 'Completed Tasks', href: '/follow-ups/completed', module: 'followups', submodule: 'all' },
+      { title: 'My Tasks', href: '/follow-ups', icon: CalendarCheck, module: 'followups', submodule: 'all' },
+      { title: "Today's Follow-ups", href: '/follow-ups/today', icon: Clock, module: 'followups', submodule: 'all' },
+      { title: 'Upcoming Follow-ups', href: '/follow-ups/upcoming', icon: Activity, module: 'followups', submodule: 'all' },
+      { title: 'Overdue Tasks', href: '/follow-ups/overdue', icon: AlertCircle, module: 'followups', submodule: 'all' },
+      { title: 'Completed Tasks', href: '/follow-ups/completed', icon: CheckCircle2, module: 'followups', submodule: 'all' },
     ],
   },
   {
@@ -113,8 +137,8 @@ const menuItems: MenuItem[] = [
     icon: UserCheck,
     module: 'customers',
     children: [
-      { title: 'All Customers', href: '/customers', module: 'customers', submodule: 'all' },
-      { title: 'Client 360 View', href: '/contact-360', module: 'customers', submodule: 'all' },
+      { title: 'All Customers', href: '/customers', icon: Users, module: 'customers', submodule: 'all' },
+      { title: 'Client 360 View', href: '/contact-360', icon: Sparkles, module: 'customers', submodule: 'all' },
     ],
   },
   {
@@ -122,7 +146,7 @@ const menuItems: MenuItem[] = [
     icon: Headphones,
     module: 'tickets',
     children: [
-      { title: 'Tickets Hub', href: '/tickets', module: 'tickets', submodule: 'all' },
+      { title: 'Tickets Hub', href: '/tickets', icon: Ticket, module: 'tickets', submodule: 'all' },
     ],
   },
   {
@@ -130,9 +154,9 @@ const menuItems: MenuItem[] = [
     icon: Bell,
     module: 'notifications',
     children: [
-      { title: 'All Notifications', href: '/notifications', module: 'notifications' },
-      { title: 'Unread Notifications', href: '/notifications/unread', module: 'notifications' },
-      { title: 'Notification Settings', href: '/notifications/settings', module: 'notifications' },
+      { title: 'All Notifications', href: '/notifications', icon: Bell, module: 'notifications' },
+      { title: 'Unread Notifications', href: '/notifications/unread', icon: AlertCircle, module: 'notifications' },
+      { title: 'Notification Settings', href: '/notifications/settings', icon: SlidersHorizontal, module: 'notifications' },
     ],
   },
   {
@@ -140,10 +164,10 @@ const menuItems: MenuItem[] = [
     icon: Cpu,
     module: 'automation',
     children: [
-      { title: 'Workflow Rules', href: '/automation/workflows', module: 'automation', submodule: 'workflows' },
-      { title: 'Auto Assignment', href: '/automation/auto-assignment', module: 'automation', submodule: 'workflows' },
-      { title: 'Reminder Rules', href: '/automation/reminders', module: 'automation', submodule: 'workflows' },
-      { title: 'Escalation Rules', href: '/automation/escalations', module: 'automation', submodule: 'workflows' },
+      { title: 'Workflow Rules', href: '/automation/workflows', icon: Workflow, module: 'automation', submodule: 'workflows' },
+      { title: 'Auto Assignment', href: '/automation/auto-assignment', icon: UserPlus, module: 'automation', submodule: 'workflows' },
+      { title: 'Reminder Rules', href: '/automation/reminders', icon: Clock, module: 'automation', submodule: 'workflows' },
+      { title: 'Escalation Rules', href: '/automation/escalations', icon: AlertCircle, module: 'automation', submodule: 'workflows' },
     ],
   },
   {
@@ -151,13 +175,13 @@ const menuItems: MenuItem[] = [
     icon: BarChart3,
     module: 'reports',
     children: [
-      { title: 'Lead Reports', href: '/reports/leads', module: 'reports', submodule: 'leads' },
-      { title: 'Sales Reports', href: '/reports/sales', module: 'reports', submodule: 'sales' },
-      { title: 'Calling Reports', href: '/reports/calling', module: 'reports', submodule: 'calling' },
-      { title: 'Campaign Reports', href: '/reports/campaigns', module: 'reports', submodule: 'calling' },
-      { title: 'Follow-up Reports', href: '/reports/follow-ups', module: 'reports', submodule: 'calling' },
-      { title: 'Support Reports', href: '/reports/support', module: 'reports', submodule: 'support' },
-      { title: 'Employee Performance', href: '/reports/performance', module: 'reports', submodule: 'performance' },
+      { title: 'Lead Reports', href: '/reports/leads', icon: Target, module: 'reports', submodule: 'leads' },
+      { title: 'Sales Reports', href: '/reports/sales', icon: TrendingUp, module: 'reports', submodule: 'sales' },
+      { title: 'Calling Reports', href: '/reports/calling', icon: PhoneCall, module: 'reports', submodule: 'calling' },
+      { title: 'Campaign Reports', href: '/reports/campaigns', icon: Radio, module: 'reports', submodule: 'calling' },
+      { title: 'Follow-up Reports', href: '/reports/follow-ups', icon: CalendarCheck, module: 'reports', submodule: 'calling' },
+      { title: 'Support Reports', href: '/reports/support', icon: Headphones, module: 'reports', submodule: 'support' },
+      { title: 'Employee Performance', href: '/reports/performance', icon: Activity, module: 'reports', submodule: 'performance' },
     ],
   },
   {
@@ -165,9 +189,9 @@ const menuItems: MenuItem[] = [
     icon: History,
     module: 'audit',
     children: [
-      { title: 'Employee Activities', href: '/activity-logs/employees', module: 'audit', submodule: 'all' },
-      { title: 'Login History', href: '/activity-logs/login-history', module: 'users', submodule: 'activity' },
-      { title: 'System Audit Logs', href: '/activity-logs/audit', module: 'audit', submodule: 'all' },
+      { title: 'Employee Activities', href: '/activity-logs/employees', icon: Activity, module: 'audit', submodule: 'all' },
+      { title: 'Login History', href: '/activity-logs/login-history', icon: Clock, module: 'users', submodule: 'activity' },
+      { title: 'System Audit Logs', href: '/activity-logs/audit', icon: ShieldCheck, module: 'audit', submodule: 'all' },
     ],
   },
   {
@@ -175,13 +199,13 @@ const menuItems: MenuItem[] = [
     icon: Settings,
     module: 'settings',
     children: [
-      { title: 'General Settings', href: '/settings/general', module: 'settings', submodule: 'general' },
-      { title: 'Company Settings', href: '/settings/company', module: 'settings', submodule: 'company' },
-      { title: 'Working Hours', href: '/settings/working-hours', module: 'settings', submodule: 'general' },
-      { title: 'Notification Settings', href: '/settings/notifications', module: 'settings', submodule: 'general' },
-      { title: 'Calling Settings', href: '/settings/calling', module: 'settings', submodule: 'calling' },
-      { title: 'Email Settings', href: '/settings/email', module: 'settings', submodule: 'general' },
-      { title: 'Theme Settings', href: '/settings/theme', module: 'settings', submodule: 'general' },
+      { title: 'General Settings', href: '/settings/general', icon: SlidersHorizontal, module: 'settings', submodule: 'general' },
+      { title: 'Company Settings', href: '/settings/company', icon: Building2, module: 'settings', submodule: 'company' },
+      { title: 'Working Hours', href: '/settings/working-hours', icon: Clock, module: 'settings', submodule: 'general' },
+      { title: 'Notification Settings', href: '/settings/notifications', icon: Bell, module: 'settings', submodule: 'general' },
+      { title: 'Calling Settings', href: '/settings/calling', icon: PhoneCall, module: 'settings', submodule: 'calling' },
+      { title: 'Email Settings', href: '/settings/email', icon: Mail, module: 'settings', submodule: 'general' },
+      { title: 'Theme Settings', href: '/settings/theme', icon: Palette, module: 'settings', submodule: 'general' },
     ],
   },
 ];
@@ -191,54 +215,46 @@ interface SidebarProps {
   isCollapsed?: boolean;
   onClose: () => void;
   onExpand?: () => void;
+  onToggleCollapse?: () => void;
 }
 
-export function Sidebar({ isOpen, isCollapsed = false, onClose, onExpand }: SidebarProps) {
+export function Sidebar({
+  isOpen,
+  isCollapsed = false,
+  onClose,
+  onExpand,
+  onToggleCollapse,
+}: SidebarProps) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const currentTab = searchParams.get('tab');
   const { hasPermission, user } = useAuth();
-  const [expandedModules, setExpandedModules] = useState<Record<string, boolean>>({
-    Dashboard: true,
-    Sales: true,
-    'Calling & IVR': true,
-    Support: true,
-  });
+  const [expandedModule, setExpandedModule] = useState<string | null>('Dashboard');
 
-  // Auto-expand the active section based on current pathname
+  // Auto-expand only the active module based on current pathname
   useEffect(() => {
-    menuItems.forEach((item) => {
-      if (
-        item.children?.some((child) => {
-          const basePath = child.href.split('?')[0];
-          return (
-            pathname === child.href ||
-            pathname === basePath ||
-            (basePath !== '/dashboard' && pathname.startsWith(basePath))
-          );
-        })
-      ) {
-        setExpandedModules((prev) => ({
-          ...prev,
-          [item.title]: true,
-        }));
-      }
-    });
+    const matched = menuItems.find((item) =>
+      item.children?.some((child) => {
+        const basePath = child.href.split('?')[0];
+        return (
+          pathname === child.href ||
+          pathname === basePath ||
+          (basePath !== '/dashboard' && pathname.startsWith(basePath))
+        );
+      })
+    );
+    if (matched) {
+      setExpandedModule(matched.title);
+    }
   }, [pathname]);
 
   const toggleModule = (title: string) => {
     if (isCollapsed && onExpand) {
       onExpand();
-      setExpandedModules((prev) => ({
-        ...prev,
-        [title]: true,
-      }));
+      setExpandedModule(title);
       return;
     }
-    setExpandedModules((prev) => ({
-      ...prev,
-      [title]: !prev[title],
-    }));
+    setExpandedModule((prev) => (prev === title ? null : title));
   };
 
   // Filter modules based on permission
@@ -289,7 +305,7 @@ export function Sidebar({ isOpen, isCollapsed = false, onClose, onExpand }: Side
 
       <aside
         className={cn(
-          "fixed inset-y-0 left-0 z-40 flex flex-col border-r border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-300 shadow-sm transition-all duration-300 ease-in-out md:static md:translate-x-0 overflow-hidden",
+          "fixed inset-y-0 left-0 z-40 flex select-none flex-col border-r border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-300 transition-all duration-300 ease-in-out md:static md:translate-x-0 overflow-hidden",
           isOpen ? "translate-x-0" : "-translate-x-full",
           isCollapsed ? "md:w-[74px]" : "w-64"
         )}
@@ -301,25 +317,49 @@ export function Sidebar({ isOpen, isCollapsed = false, onClose, onExpand }: Side
             isCollapsed ? "justify-center px-2" : "justify-between px-4"
           )}
         >
-          <Link href="/dashboard" className="group flex items-center gap-2.5 min-w-0">
-            <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm font-bold text-sm transition-transform duration-200 group-hover:scale-105">
-              CR
-              <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-950" />
-            </div>
-            {!isCollapsed && (
+          {isCollapsed ? (
+            onToggleCollapse && (
+              <button
+                type="button"
+                onClick={onToggleCollapse}
+                className="hidden md:inline-flex h-10 w-10 items-center justify-center rounded-xl border border-indigo-200/70 dark:border-slate-800 bg-indigo-50/60 dark:bg-slate-900/70 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-100/80 dark:hover:bg-indigo-950/60 transition-all shadow-2xs"
+                aria-label="Expand Sidebar"
+                title="Expand Sidebar"
+              >
+                <PanelLeftOpen className="h-5 w-5" />
+              </button>
+            )
+          ) : (
+            <Link href="/dashboard" className="group flex items-center gap-2.5 min-w-0">
+              <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 via-indigo-600 to-cyan-500 text-white shadow-md shadow-indigo-500/25 transition-transform duration-200 group-hover:scale-105">
+                <Sparkles className="h-4.5 w-4.5" />
+              </div>
               <div className="flex flex-col min-w-0">
-                <span className="font-bold text-sm tracking-tight text-slate-900 dark:text-white leading-none flex items-center gap-1.5">
-                  SalesCRM
-                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200/80 dark:bg-indigo-950 dark:text-indigo-300 dark:border-indigo-800">
-                    PRO
+                <span className="font-extrabold text-[14px] tracking-tight text-slate-900 dark:text-white leading-none flex items-center gap-1.5">
+                  StudyCafe
+                  <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-gradient-to-r from-indigo-50 to-cyan-50 text-indigo-700 border border-indigo-200/80 dark:from-indigo-950/70 dark:to-cyan-950/70 dark:text-indigo-300 dark:border-indigo-800/70">
+                    CRM
                   </span>
                 </span>
-                <span className="text-[10px] text-slate-500 dark:text-slate-400 font-medium mt-1">
-                  Enterprise Suite
+                <span className="text-[10px] text-slate-500 dark:text-slate-400 font-medium mt-1 tracking-wide">
+                  Sales &amp; Support
                 </span>
               </div>
-            )}
-          </Link>
+            </Link>
+          )}
+
+          {/* Desktop Collapse Toggle inside Sidebar */}
+          {onToggleCollapse && !isCollapsed && (
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              className="hidden md:inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/70 text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 hover:border-indigo-200 dark:hover:border-indigo-800 transition-all shadow-2xs"
+              aria-label="Collapse Sidebar"
+              title="Collapse Sidebar"
+            >
+              <PanelLeftClose className="h-5 w-5" />
+            </button>
+          )}
 
           {/* Mobile Close */}
           <button
@@ -333,10 +373,10 @@ export function Sidebar({ isOpen, isCollapsed = false, onClose, onExpand }: Side
         </div>
 
         {/* Navigation List */}
-        <nav className="flex-1 overflow-y-auto px-2.5 py-3.5 space-y-1">
+        <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-1">
           {filteredMenuItems.map((item) => {
             const Icon = item.icon;
-            const isExpanded = !!expandedModules[item.title];
+            const isExpanded = expandedModule === item.title;
             const hasChildren = item.children && item.children.length > 0;
 
             const isChildActive =
@@ -360,8 +400,8 @@ export function Sidebar({ isOpen, isCollapsed = false, onClose, onExpand }: Side
                     className={cn(
                       "group flex w-full items-center rounded-xl py-2 text-xs font-semibold tracking-wide transition-all duration-200",
                       isCollapsed ? "justify-center px-2" : "justify-between px-2.5",
-                      isChildActive
-                        ? "bg-indigo-50/90 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300"
+                      isExpanded
+                        ? "bg-indigo-600 text-white shadow-xs"
                         : "text-slate-600 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-slate-900 hover:text-slate-900 dark:hover:text-slate-100"
                     )}
                   >
@@ -369,8 +409,8 @@ export function Sidebar({ isOpen, isCollapsed = false, onClose, onExpand }: Side
                       <span
                         className={cn(
                           "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-all duration-200",
-                          isChildActive
-                            ? "bg-indigo-600 text-white shadow-xs"
+                          isExpanded
+                            ? "bg-white/20 text-white"
                             : "bg-slate-100 dark:bg-slate-900 text-slate-500 dark:text-slate-400 group-hover:bg-indigo-50 group-hover:text-indigo-600 dark:group-hover:bg-indigo-950 dark:group-hover:text-indigo-400"
                         )}
                       >
@@ -422,8 +462,9 @@ export function Sidebar({ isOpen, isCollapsed = false, onClose, onExpand }: Side
                     )}
                   >
                     <div className="overflow-hidden">
-                      <div className="ml-5 pl-3 border-l border-slate-200 dark:border-slate-800 space-y-0.5 py-0.5">
+                      <div className="pl-3 pr-1 space-y-1 py-1.5">
                         {item.children?.map((child) => {
+                          const SubIcon = child.icon || Icon;
                           const childParts = child.href.split('?tab=');
                           const childBase = childParts[0];
                           const childTab = childParts[1];
@@ -449,18 +490,18 @@ export function Sidebar({ isOpen, isCollapsed = false, onClose, onExpand }: Side
                                 if (window.innerWidth < 768) onClose();
                               }}
                               className={cn(
-                                "group/sub relative flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-all duration-150",
+                                "group/sub relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-[12px] transition-all duration-150",
                                 isActive
-                                  ? "bg-indigo-600 text-white font-semibold shadow-xs"
-                                  : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-900 hover:text-slate-900 dark:hover:text-slate-100 hover:translate-x-0.5"
+                                  ? "bg-indigo-50 text-indigo-700 border-l-2 border-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300 font-semibold"
+                                  : "text-slate-600 dark:text-slate-400 font-medium hover:bg-slate-100/80 dark:hover:bg-slate-900 hover:text-slate-900 dark:hover:text-slate-100"
                               )}
                             >
-                              <span
+                              <SubIcon
                                 className={cn(
-                                  "h-1.5 w-1.5 rounded-full shrink-0 transition-all duration-150",
+                                  "h-3.5 w-3.5 shrink-0 transition-colors",
                                   isActive
-                                    ? "bg-white scale-110"
-                                    : "bg-slate-300 dark:bg-slate-700 group-hover/sub:bg-indigo-500 group-hover/sub:scale-110"
+                                    ? "text-indigo-600 dark:text-indigo-400"
+                                    : "text-slate-400 dark:text-slate-500 group-hover/sub:text-indigo-600 dark:group-hover/sub:text-indigo-400"
                                 )}
                               />
                               <span className="truncate">{child.title}</span>
@@ -475,33 +516,6 @@ export function Sidebar({ isOpen, isCollapsed = false, onClose, onExpand }: Side
             );
           })}
         </nav>
-
-        {/* Bottom User Profile Card */}
-        <div className="border-t border-slate-200/80 dark:border-slate-800/80 p-3 bg-slate-50/70 dark:bg-slate-900/40">
-          <Link
-            href="/settings/general"
-            className={cn(
-              "group flex items-center gap-2.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-100/80 dark:hover:bg-slate-800 border border-slate-200/80 dark:border-slate-800 p-2 transition-all duration-200 shadow-2xs",
-              isCollapsed && "justify-center p-1.5"
-            )}
-            title={`${user?.fullName || `${user?.firstName} ${user?.lastName}`} (${user?.roleName})`}
-          >
-            <div className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white font-bold text-xs">
-              {initials}
-              <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-900 animate-pulse" />
-            </div>
-            {!isCollapsed && (
-              <div className="flex flex-col min-w-0 flex-1">
-                <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
-                  {user?.fullName || `${user?.firstName} ${user?.lastName}`}
-                </span>
-                <span className="text-[10px] text-indigo-600 dark:text-indigo-400 font-medium capitalize truncate">
-                  {user?.roleName || 'Employee'}
-                </span>
-              </div>
-            )}
-          </Link>
-        </div>
       </aside>
     </>
   );

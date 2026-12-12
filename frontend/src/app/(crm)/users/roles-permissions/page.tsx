@@ -123,7 +123,7 @@ export default function RolesAndPermissionsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Roles & Permission Matrix"
-        subtitle="Manage access control, module visibility, and action privileges for each primary role"
+        subtitle="Configure role permissions and access"
         breadcrumbs={[
           { label: 'User Management', href: '/users' },
           { label: 'Roles & Permissions' },

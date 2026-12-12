@@ -40,7 +40,7 @@ export default function EmployeePerformanceReportsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Employee Performance Leaderboard"
-        subtitle="Cross-functional productivity metrics: sales conversions, call activity, ticket resolution, and task adherence"
+        subtitle="Team productivity across sales and support"
         breadcrumbs={[
           { label: 'Reports', href: '/reports/leads' },
           { label: 'Employee Performance' },

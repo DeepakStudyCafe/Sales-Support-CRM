@@ -75,7 +75,7 @@ export default function CreateSupportUserPage() {
     <div className="space-y-6 max-w-3xl pb-16">
       <PageHeader
         title="Create Support Executive Account"
-        subtitle="Provision an employee account with customer ticket queues, SLAs, and inbound call routing"
+        subtitle="Create a support executive account"
         breadcrumbs={[
           { label: 'User Management', href: '/users' },
           { label: 'Create Support User' },

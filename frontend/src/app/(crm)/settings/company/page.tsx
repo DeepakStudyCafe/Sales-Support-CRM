@@ -69,7 +69,7 @@ export default function CompanySettingsPage() {
     <div className="space-y-6 max-w-3xl">
       <PageHeader
         title="Company Profile"
-        subtitle="Manage corporate entity identity, GST compliance details, and customer contact information"
+        subtitle="Company profile, GST, and contact info"
         breadcrumbs={[
           { label: 'Settings', href: '/settings/general' },
           { label: 'Company' },

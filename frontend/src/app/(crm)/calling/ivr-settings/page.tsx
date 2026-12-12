@@ -152,7 +152,7 @@ export default function IVRSettingsPage() {
     <div className="space-y-6 max-w-5xl pb-16">
       <PageHeader
         title="IVR Solutions Integration"
-        subtitle="Official integration with https://api.ivrsolutions.in for Click-to-Call, CDR logs, audio recordings, and inbound webhooks"
+        subtitle="IVR Solutions API and webhook settings"
         breadcrumbs={[
           { label: 'Calling & IVR', href: '/calling/history' },
           { label: 'IVR Integration & Settings' },

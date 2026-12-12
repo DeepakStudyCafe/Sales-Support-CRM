@@ -74,7 +74,7 @@ export default function CompletedTasksPage() {
     <div className="space-y-6 pb-16">
       <PageHeader
         title="Completed Tasks History"
-        subtitle="Archived log of fulfilled customer follow-ups and completed callback activities"
+        subtitle="Log of completed customer follow-ups"
         breadcrumbs={[
           { label: 'Follow-ups', href: '/follow-ups' },
           { label: 'Completed Tasks' },

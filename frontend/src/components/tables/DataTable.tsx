@@ -22,6 +22,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { EmptyState } from '@/components/shared/EmptyState';
 import { LoadingSpinner } from '@/components/shared/LoadingSpinner';
 import { PaginationMeta } from '@/types/api';
+import { TablePagination } from './TablePagination';
 import {
   ChevronLeft,
   ChevronRight,
@@ -227,13 +228,13 @@ export function DataTable<T extends Record<string, any>>({
         </div>
       )}
 
-      {/* Table Container */}
+      {/* Table Container with Sticky Header, Scrollable Body, and Integrated Pagination */}
       <div className="rounded-xl border bg-card shadow-sm overflow-hidden">
-        <Table>
-          <TableHeader>
+        <Table wrapperClassName="max-h-[calc(100vh-300px)] overflow-auto">
+          <TableHeader className="sticky top-0 z-20 bg-indigo-50/95 dark:bg-slate-900/95 backdrop-blur-xs shadow-[0_1px_0_0_hsl(var(--border))]">
             <TableRow>
               {onSelectChange && (
-                <TableHead className="w-10 px-2 text-center">
+                <TableHead className="w-10 px-2 text-center text-indigo-700 dark:text-indigo-300">
                   <Checkbox
                     checked={isAllSelected}
                     onCheckedChange={(checked) => handleSelectAll(!!checked)}
@@ -244,7 +245,7 @@ export function DataTable<T extends Record<string, any>>({
               {columns.map((col) => (
                 <TableHead
                   key={col.key}
-                  className={`whitespace-nowrap px-3 ${col.sortable ? 'cursor-pointer select-none hover:text-foreground' : ''}`}
+                  className={`whitespace-nowrap px-3 text-xs font-semibold text-indigo-700 dark:text-indigo-300 ${col.sortable ? 'cursor-pointer select-none hover:text-indigo-900 dark:hover:text-indigo-200' : ''}`}
                   onClick={() => col.sortable && handleSort(col.key)}
                 >
                   <div className="flex items-center gap-1.5">
@@ -267,7 +268,7 @@ export function DataTable<T extends Record<string, any>>({
               ))}
             </TableRow>
           </TableHeader>
-          <TableBody>
+          <TableBody className="[&_td]:text-xs [&_td]:font-sans [&_td]:py-2.5 [&_td]:px-3 [&_tr:nth-child(odd)]:bg-white [&_tr:nth-child(even)]:bg-slate-50/90 dark:[&_tr:nth-child(odd)]:bg-slate-950 dark:[&_tr:nth-child(even)]:bg-slate-900/40">
             {isLoading ? (
               <TableRow>
                 <TableCell
@@ -326,86 +327,18 @@ export function DataTable<T extends Record<string, any>>({
             )}
           </TableBody>
         </Table>
-      </div>
 
-      {/* Pagination Footer */}
-      <div className="flex flex-col sm:flex-row items-center justify-between gap-3 text-sm text-muted-foreground">
-        <div className="flex items-center gap-3">
-          <span>
-            Showing{' '}
-            <strong className="text-foreground">
-              {data.length === 0 ? 0 : (pagination.page - 1) * pagination.limit + 1}
-            </strong>{' '}
-            to{' '}
-            <strong className="text-foreground">
-              {Math.min(pagination.page * pagination.limit, pagination.total)}
-            </strong>{' '}
-            of <strong className="text-foreground">{pagination.total}</strong> results
-          </span>
-          {effectiveLimitChange && (
-            <div className="flex items-center gap-1.5 ml-2">
-              <span className="text-xs">Rows:</span>
-              <Select
-                value={String(pagination.limit)}
-                onValueChange={(val) => effectiveLimitChange(Number(val))}
-              >
-                <SelectTrigger className="h-8 w-[70px] text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="10">10</SelectItem>
-                  <SelectItem value="25">25</SelectItem>
-                  <SelectItem value="50">50</SelectItem>
-                  <SelectItem value="100">100</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-        </div>
-
-        <div className="flex items-center gap-1">
-          <Button
-            variant="outline"
-            size="icon"
-            className="h-8 w-8"
-            onClick={() => effectivePageChange(1)}
-            disabled={pagination.page <= 1 || isLoading}
-          >
-            <ChevronsLeft className="h-4 w-4" />
-          </Button>
-          <Button
-            variant="outline"
-            size="icon"
-            className="h-8 w-8"
-            onClick={() => effectivePageChange(pagination.page - 1)}
-            disabled={pagination.page <= 1 || isLoading}
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </Button>
-
-          <span className="px-3 text-xs font-medium text-foreground">
-            Page {pagination.page} of {Math.max(1, pagination.totalPages)}
-          </span>
-
-          <Button
-            variant="outline"
-            size="icon"
-            className="h-8 w-8"
-            onClick={() => effectivePageChange(pagination.page + 1)}
-            disabled={pagination.page >= pagination.totalPages || isLoading}
-          >
-            <ChevronRight className="h-4 w-4" />
-          </Button>
-          <Button
-            variant="outline"
-            size="icon"
-            className="h-8 w-8"
-            onClick={() => effectivePageChange(pagination.totalPages)}
-            disabled={pagination.page >= pagination.totalPages || isLoading}
-          >
-            <ChevronsRight className="h-4 w-4" />
-          </Button>
-        </div>
+        {/* Integrated Numbered Pagination Footer */}
+        <TablePagination
+          page={pagination.page}
+          limit={pagination.limit}
+          total={pagination.total}
+          totalPages={pagination.totalPages}
+          itemCount={data.length}
+          isLoading={isLoading}
+          onPageChange={effectivePageChange}
+          onLimitChange={effectiveLimitChange}
+        />
       </div>
 
       {/* Floating Bulk Action Toolbar */}

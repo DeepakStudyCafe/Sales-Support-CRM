@@ -50,7 +50,7 @@ export default function FollowupReportsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Follow-up & Task Adherence Reports"
-        subtitle="Real-time SQL aggregation across all scheduled follow-ups, team adherence, and closure efficiency"
+        subtitle="Follow-up adherence and closure metrics"
         breadcrumbs={[
           { label: 'Reports', href: '/reports' },
           { label: 'Follow-up Reports' },

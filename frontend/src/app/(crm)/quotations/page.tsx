@@ -258,7 +258,7 @@ export default function QuotationsPage() {
     <div className="space-y-6 pb-16">
       <PageHeader
         title="Quotations & Proposals"
-        subtitle="Manage formal business quotations, pricing estimates, discounts and proposal approvals"
+        subtitle="Manage business quotations and approvals"
         breadcrumbs={[
           { label: 'Sales', href: '/leads' },
           { label: 'Quotations' },

@@ -113,7 +113,7 @@ export default function CallingSettingsPage() {
     <div className="space-y-6 max-w-3xl">
       <PageHeader
         title="Telephony & IVR Integration"
-        subtitle="Configure IVR Solutions provider endpoints, virtual DIDs, Click-to-Call, and inbound webhooks"
+        subtitle="IVR provider, DIDs, and webhook setup"
         breadcrumbs={[
           { label: 'Settings', href: '/settings/general' },
           { label: 'Calling Settings' },

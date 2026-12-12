@@ -669,11 +669,11 @@ export default function LeadsPage() {
         const d = new Date(rawDate);
         if (isNaN(d.getTime())) return <span className="text-xs text-muted-foreground/60">-</span>;
 
-        const dateStr = new Intl.DateTimeFormat('en-IN', {
+        const dateStr = new Intl.DateTimeFormat('en-GB', {
           timeZone: 'Asia/Kolkata',
-          day: 'numeric',
-          month: 'short',
-          year: 'numeric',
+          day: '2-digit',
+          month: '2-digit',
+          year: '2-digit',
         }).format(d);
 
         const timeStr = new Intl.DateTimeFormat('en-IN', {
@@ -684,9 +684,9 @@ export default function LeadsPage() {
         }).format(d);
 
         return (
-          <div className="flex flex-col text-xs leading-tight">
-            <span className="text-muted-foreground/90 font-medium">{dateStr}</span>
-            <span className="text-[11px] text-muted-foreground/60 font-mono mt-0.5">{timeStr}</span>
+          <div className="flex flex-col text-xs leading-tight whitespace-nowrap">
+            <span className="text-sky-700 dark:text-sky-300 font-medium">{dateStr}</span>
+            <span className="text-[11px] text-violet-600 dark:text-violet-300 font-mono mt-0.5">{timeStr}</span>
           </div>
         );
       },
@@ -754,7 +754,7 @@ export default function LeadsPage() {
     <div className="space-y-6 pb-12">
       <PageHeader
         title="Leads Hub"
-        subtitle="Manage prospective clients, qualification pipeline, automated assignment, and conversion tracking"
+        subtitle="Manage leads, pipeline stages, and conversions"
         breadcrumbs={[
           { label: 'Sales', href: '/leads' },
           { label: 'Leads Hub' },

@@ -215,7 +215,7 @@ export default function CallHistoryPage() {
     <div className="space-y-6 pb-16">
       <PageHeader
         title="Telephony Call History"
-        subtitle="Complete synchronized interaction records, durations, audio recordings and dispositions"
+        subtitle="Call logs, recordings, and dispositions"
         breadcrumbs={[
           { label: 'Calling & IVR', href: '/calling/history' },
           { label: 'Call History' },

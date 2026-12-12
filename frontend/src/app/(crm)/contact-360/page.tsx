@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { StatusBadge } from '@/components/shared/StatusBadge';
+import { TablePagination } from '@/components/tables/TablePagination';
 import { PriorityBadge } from '@/components/shared/PriorityBadge';
 import { LoadingSpinner } from '@/components/shared/LoadingSpinner';
 import { formatDate } from '@/lib/utils';
@@ -42,6 +43,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Filter,
+  Eye,
 } from 'lucide-react';
 import api from '@/services/api';
 import { toast } from 'sonner';
@@ -65,6 +67,7 @@ export default function Contact360Page() {
   const [directorySearch, setDirectorySearch] = useState('');
   const [directoryType, setDirectoryType] = useState<'all' | 'Lead' | 'Customer'>('all');
   const [directoryPage, setDirectoryPage] = useState(1);
+  const [directoryLimit, setDirectoryLimit] = useState(10);
   const [directoryTotalPages, setDirectoryTotalPages] = useState(1);
   const [directoryTotal, setDirectoryTotal] = useState(0);
 
@@ -77,7 +80,7 @@ export default function Contact360Page() {
     try {
       const params: any = {
         page: directoryPage,
-        limit: 12,
+        limit: directoryLimit,
         type: directoryType,
       };
       if (directorySearch.trim()) {
@@ -97,7 +100,7 @@ export default function Contact360Page() {
     } finally {
       setIsLoadingDirectory(false);
     }
-  }, [directoryPage, directoryType, directorySearch]);
+  }, [directoryPage, directoryLimit, directoryType, directorySearch]);
 
   useEffect(() => {
     if (!isDetailView) {
@@ -217,7 +220,7 @@ export default function Contact360Page() {
         type: 'CALL',
         created_at: c.initiated_at,
         actor: c.agent_name || 'Agent (IVR Bridge)',
-        title: `${c.direction === 'Inbound' ? 'Inbound Customer Call' : 'Outbound Sales Call'} • ${formatSeconds(c.duration)}`,
+        title: `${c.direction === 'Inbound' ? 'Inbound Customer Call' : 'Outbound Sales Call'} â€¢ ${formatSeconds(c.duration)}`,
         status: c.status,
         direction: c.direction,
         duration: c.duration,
@@ -310,7 +313,7 @@ export default function Contact360Page() {
           {/* Directory Header */}
           <PageHeader
             title="Comprehensive Client & User 360° Directory"
-            subtitle="Browse and select any customer or lead in the CRM to inspect their unified 360° omnichannel communication records"
+            subtitle="Unified 360° customer and lead directory"
             breadcrumbs={[
               { label: 'Dashboard', href: '/dashboard' },
               { label: 'Client 360 Explorer' },
@@ -435,22 +438,22 @@ export default function Contact360Page() {
               </span>
             </div>
 
-            <div className="overflow-x-auto">
+            <div className="max-h-[calc(100vh-300px)] overflow-auto">
               <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
-                    <th className="py-3 px-4">Contact Name</th>
-                    <th className="py-3 px-3">Type</th>
-                    <th className="py-3 px-4">Phone Number</th>
-                    <th className="py-3 px-4">Company</th>
-                    <th className="py-3 px-4">Email</th>
-                    <th className="py-3 px-3">Status</th>
-                    <th className="py-3 px-4">Assigned Agent</th>
-                    <th className="py-3 px-4">Onboarding Date</th>
-                    <th className="py-3 px-4 text-right">Action</th>
+                <thead className="sticky top-0 z-20 bg-indigo-50/95 dark:bg-slate-900/95 backdrop-blur-xs shadow-[0_1px_0_0_hsl(var(--border))]">
+                  <tr className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+                    <th className="py-2.5 px-3 whitespace-nowrap">Contact Name</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Type</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Phone Number</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Company</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Email</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Status</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Assigned Agent</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Onboarding Date</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap text-right">Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs font-sans">
                   {isLoadingDirectory ? (
                     <tr>
                       <td colSpan={9} className="py-12 text-center">
@@ -474,9 +477,9 @@ export default function Contact360Page() {
                         <tr
                           key={c.id}
                           onClick={() => handleSelectContact(c)}
-                          className="hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer transition-colors"
+                          className="odd:bg-white even:bg-slate-50/90 dark:odd:bg-slate-950 dark:even:bg-slate-900/40 hover:bg-indigo-50/40 dark:hover:bg-slate-800/40 cursor-pointer transition-colors"
                         >
-                          <td className="py-3 px-4">
+                          <td className="py-2.5 px-3 whitespace-nowrap">
                             <div className="flex items-center gap-2.5">
                               <div
                                 className={`w-7 h-7 rounded-full flex items-center justify-center font-bold text-xs shrink-0 ${
@@ -534,10 +537,23 @@ export default function Contact360Page() {
                             )}
                           </td>
 
-                          <td className="py-3 px-4 text-slate-600 dark:text-slate-400">
+                          <td className="py-2.5 px-3 whitespace-nowrap text-slate-600 dark:text-slate-400">
                             {c.email ? (
-                              <div className="truncate max-w-[160px]" title={c.email}>
-                                {c.email}
+                              <div className="flex items-center gap-1">
+                                <span className="truncate max-w-[130px] inline-block" title={c.email}>
+                                  {c.email}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    copyPhone(c.email);
+                                  }}
+                                  className="text-slate-400 hover:text-slate-700 transition-colors p-0.5 shrink-0"
+                                  title="Copy Email"
+                                >
+                                  <Copy className="h-3 w-3" />
+                                </button>
                               </div>
                             ) : (
                               <span className="text-slate-400 italic">-</span>
@@ -562,14 +578,15 @@ export default function Contact360Page() {
                             {formatDate(c.created_at)}
                           </td>
 
-                          <td className="py-3 px-4 text-right" onClick={(e) => e.stopPropagation()}>
+                          <td className="py-2.5 px-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                             <Button
-                              size="sm"
-                              variant="outline"
+                              size="icon"
+                              variant="ghost"
                               onClick={() => handleSelectContact(c)}
-                              className="h-7 px-2.5 text-[11px] font-bold text-indigo-600 hover:text-indigo-700 hover:bg-indigo-50 border-indigo-200 dark:border-indigo-800 gap-1"
+                              title="Explore 360°"
+                              className="h-7 w-7 text-indigo-600 hover:text-indigo-700 hover:bg-indigo-50 dark:hover:bg-indigo-950/50"
                             >
-                              Explore 360° <ArrowRight className="h-3 w-3" />
+                              <Eye className="h-4 w-4" />
                             </Button>
                           </td>
                         </tr>
@@ -580,35 +597,20 @@ export default function Contact360Page() {
               </table>
             </div>
 
-            {/* Pagination Controls */}
-            {directoryTotalPages > 1 && (
-              <div className="p-3.5 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/40 flex items-center justify-between text-xs">
-                <span className="text-slate-500">
-                  Showing page <span className="font-bold text-slate-800 dark:text-slate-200">{directoryPage}</span> of{' '}
-                  <span className="font-bold text-slate-800 dark:text-slate-200">{directoryTotalPages}</span>
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={directoryPage <= 1}
-                    onClick={() => setDirectoryPage((p) => Math.max(1, p - 1))}
-                    className="h-8 px-2.5 text-xs font-semibold"
-                  >
-                    <ChevronLeft className="h-3.5 w-3.5 mr-1" /> Previous
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={directoryPage >= directoryTotalPages}
-                    onClick={() => setDirectoryPage((p) => Math.min(directoryTotalPages, p + 1))}
-                    className="h-8 px-2.5 text-xs font-semibold"
-                  >
-                    Next <ChevronRight className="h-3.5 w-3.5 ml-1" />
-                  </Button>
-                </div>
-              </div>
-            )}
+            {/* Unified Numbered Pagination Controls */}
+            <TablePagination
+              page={directoryPage}
+              limit={directoryLimit}
+              total={directoryTotal}
+              totalPages={directoryTotalPages}
+              itemCount={directoryContacts.length}
+              isLoading={isLoadingDirectory}
+              onPageChange={(p) => setDirectoryPage(p)}
+              onLimitChange={(newLimit) => {
+                setDirectoryLimit(newLimit);
+                setDirectoryPage(1);
+              }}
+            />
           </Card>
         </div>
       ) : (
@@ -762,7 +764,7 @@ export default function Contact360Page() {
 
                           {contact.source_name && (
                             <>
-                              <span>•</span>
+                              <span>â€¢</span>
                               <span>
                                 Source: <strong className="text-slate-800 dark:text-slate-200 font-medium">{contact.source_name}</strong>
                               </span>
@@ -771,7 +773,7 @@ export default function Contact360Page() {
 
                           {contact.assigned_to_name && (
                             <>
-                              <span>•</span>
+                              <span>â€¢</span>
                               <span className="flex items-center gap-1">
                                 <UserCheck className="h-3.5 w-3.5 text-indigo-600" />
                                 Assigned: <strong className="text-indigo-600 dark:text-indigo-400 font-medium">{contact.assigned_to_name}</strong>
@@ -799,7 +801,7 @@ export default function Contact360Page() {
                       </span>
                     </div>
                     <p className="text-[11px] text-slate-500">
-                      {metrics.inboundCalls ?? 0} Inbound • {metrics.outboundCalls ?? 0} Outbound • {metrics.missedCalls ?? 0} Missed
+                      {metrics.inboundCalls ?? 0} Inbound â€¢ {metrics.outboundCalls ?? 0} Outbound â€¢ {metrics.missedCalls ?? 0} Missed
                     </p>
                   </CardContent>
                 </Card>
@@ -890,7 +892,7 @@ export default function Contact360Page() {
                           <span className="flex items-center gap-1 font-medium text-slate-700 dark:text-slate-300">
                             <Clock className="h-3 w-3 text-slate-400" /> Date: {formatDate(firstInteraction.firstCallDate)}
                           </span>
-                          <span>• Duration: {formatSeconds(firstInteraction.firstCallDuration)}</span>
+                          <span>â€¢ Duration: {formatSeconds(firstInteraction.firstCallDuration)}</span>
                         </div>
 
                         {firstInteraction.firstCallNotes && (
@@ -1099,9 +1101,9 @@ export default function Contact360Page() {
                                         <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
                                           {item.category && <span>Category: <strong className="text-slate-700 dark:text-slate-300">{item.category}</strong></span>}
                                           {item.assignedTo && (
-                                            <span>• Assigned Executive: <strong className="text-indigo-600 dark:text-indigo-400">{item.assignedTo}</strong></span>
+                                            <span>â€¢ Assigned Executive: <strong className="text-indigo-600 dark:text-indigo-400">{item.assignedTo}</strong></span>
                                           )}
-                                          <span>• Logged by: {item.actor}</span>
+                                          <span>â€¢ Logged by: {item.actor}</span>
                                         </div>
 
                                         <Link href={`/tickets/${item.ticketId}`}>
@@ -1322,9 +1324,9 @@ export default function Contact360Page() {
                                       <span className="flex items-center gap-1 font-medium text-slate-700 dark:text-slate-300">
                                         <Calendar className="h-3 w-3 text-indigo-600" /> {formatDate(cl.initiated_at)}
                                       </span>
-                                      <span>• Duration: {formatSeconds(cl.duration)}</span>
-                                      {cl.caller_number && <span>• Caller: {cl.caller_number}</span>}
-                                      {cl.customer_number && <span>• Destination: {cl.customer_number}</span>}
+                                      <span>â€¢ Duration: {formatSeconds(cl.duration)}</span>
+                                      {cl.caller_number && <span>â€¢ Caller: {cl.caller_number}</span>}
+                                      {cl.customer_number && <span>â€¢ Destination: {cl.customer_number}</span>}
                                     </div>
 
                                     {cl.notes && (
@@ -1408,10 +1410,10 @@ export default function Contact360Page() {
                                   {t.category_name && <span>Category: {t.category_name}</span>}
                                   {t.assigned_to_name && (
                                     <span className="text-slate-700 dark:text-slate-300 font-medium">
-                                      • Assigned: {t.assigned_to_name}
+                                      â€¢ Assigned: {t.assigned_to_name}
                                     </span>
                                   )}
-                                  <span>• Created: {formatDate(t.created_at)}</span>
+                                  <span>â€¢ Created: {formatDate(t.created_at)}</span>
                                 </div>
 
                                 {t.description && (
@@ -1474,7 +1476,7 @@ export default function Contact360Page() {
                                   <span className="flex items-center gap-1 text-slate-700 dark:text-slate-300 font-medium">
                                     <Clock className="h-3 w-3 text-amber-600" /> Due: {formatDate(f.scheduled_at)}
                                   </span>
-                                  {f.assigned_to_name && <span>• Assigned: {f.assigned_to_name}</span>}
+                                  {f.assigned_to_name && <span>â€¢ Assigned: {f.assigned_to_name}</span>}
                                 </div>
                                 {f.notes && (
                                   <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
@@ -1521,7 +1523,7 @@ export default function Contact360Page() {
                                 </div>
                                 <div className="text-slate-600 dark:text-slate-400">{act.description}</div>
                                 <div className="text-[11px] text-slate-400">
-                                  By {act.performed_by_name || 'System'} • {formatDate(act.created_at)}
+                                  By {act.performed_by_name || 'System'} â€¢ {formatDate(act.created_at)}
                                 </div>
                               </div>
                             </div>

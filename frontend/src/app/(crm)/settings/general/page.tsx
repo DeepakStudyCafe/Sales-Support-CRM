@@ -68,7 +68,7 @@ export default function GeneralSettingsPage() {
     <div className="space-y-6 max-w-3xl">
       <PageHeader
         title="General Settings"
-        subtitle="Global application configuration, regional localization, and entity numbering defaults"
+        subtitle="Global app and localization settings"
         breadcrumbs={[
           { label: 'Settings', href: '/settings/general' },
           { label: 'General' },

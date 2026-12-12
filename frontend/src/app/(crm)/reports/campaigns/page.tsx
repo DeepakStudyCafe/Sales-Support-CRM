@@ -39,7 +39,7 @@ export default function CampaignReportsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Calling Campaign Reports"
-        subtitle="Outbound dialer campaign performance, contact reach rates, and agent conversion metrics"
+        subtitle="Dialer campaign reach and conversion"
         breadcrumbs={[
           { label: 'Reports', href: '/reports/leads' },
           { label: 'Campaign Reports' },

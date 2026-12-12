@@ -81,7 +81,7 @@ export default function EmailSettingsPage() {
     <div className="space-y-6 max-w-3xl">
       <PageHeader
         title="Email & SMTP Settings"
-        subtitle="Configure transactional mailer gateways, SMTP server authentication, and sender signatures"
+        subtitle="SMTP server and sender configuration"
         breadcrumbs={[
           { label: 'Settings', href: '/settings/general' },
           { label: 'Email' },

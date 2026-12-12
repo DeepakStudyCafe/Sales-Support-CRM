@@ -50,7 +50,7 @@ export default function SupportReportsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Customer Support & SLA Reports"
-        subtitle="Ticket intake volume, resolution velocity, SLA adherence, and support team capacity"
+        subtitle="Ticket volume, resolution, and SLA metrics"
         breadcrumbs={[
           { label: 'Reports', href: '/reports' },
           { label: 'Support Reports' },

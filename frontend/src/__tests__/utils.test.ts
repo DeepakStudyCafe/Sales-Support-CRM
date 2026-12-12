@@ -17,7 +17,7 @@ describe('Frontend UI & Localization Utilities', () => {
       const formatted = formatDate(utcDate);
       expect(formatted).toBeDefined();
       expect(formatted).not.toBe('-');
-      expect(formatted).toContain('2026');
+      expect(formatted).toContain('10/11/26');
     });
 
     it('should safely return fallback dash for invalid dates', () => {

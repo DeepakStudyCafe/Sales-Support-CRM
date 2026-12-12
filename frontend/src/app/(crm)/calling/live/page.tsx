@@ -124,7 +124,7 @@ export default function LiveCallsPage() {
     <div className="space-y-6 pb-8">
       <PageHeader
         title="Live Calls & Supervisor Monitor"
-        subtitle="Real-time telemetry of active IVR calls, channel breakdowns, agent availability, and live call supervision."
+        subtitle="Live IVR calls and agent availability"
         actions={
           <div className="flex items-center gap-2">
             <Badge
@@ -217,7 +217,7 @@ export default function LiveCallsPage() {
                 </CardDescription>
               </div>
               <Tabs value={activeTab} onValueChange={setActiveTab}>
-                <TabsList className="h-8">
+                <TabsList className="w-fit flex flex-wrap items-center justify-start h-auto gap-1 rounded-xl border border-border bg-card p-1 shadow-sm [&_[role=tab]]:rounded-lg [&_[role=tab]]:px-3 [&_[role=tab]]:py-1.5 [&_[role=tab]]:text-xs [&_[role=tab]]:font-semibold [&_[role=tab]]:text-muted-foreground [&_[role=tab]:hover]:bg-muted/70 [&_[role=tab]:hover]:text-foreground [&_[role=tab][data-state=active]]:bg-primary [&_[role=tab][data-state=active]]:text-primary-foreground [&_[role=tab][data-state=active]]:shadow-sm [&_[role=tab][data-state=active]_svg]:text-primary-foreground">
                   <TabsTrigger value="all" className="text-xs h-7 px-2.5">All ({combinedLive.length})</TabsTrigger>
                   <TabsTrigger value="incoming" className="text-xs h-7 px-2.5">Incoming</TabsTrigger>
                   <TabsTrigger value="outgoing" className="text-xs h-7 px-2.5">Outgoing</TabsTrigger>

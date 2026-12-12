@@ -74,7 +74,7 @@ export default function ReminderRulesPage() {
     <div className="space-y-6 max-w-3xl">
       <PageHeader
         title="Reminder Rules"
-        subtitle="Automated alerts and scheduled prompts for sales follow-ups and customer commitments"
+        subtitle="Automated follow-up reminder rules"
         breadcrumbs={[
           { label: 'Automation', href: '/automation/workflows' },
           { label: 'Reminder Rules' },

@@ -108,7 +108,7 @@ export default function TeamsAndDepartmentsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Teams & Departments"
-        subtitle="Manage organizational hierarchy, department groupings, and team assignments"
+        subtitle="Manage departments and team structure"
         breadcrumbs={[
           { label: 'User Management', href: '/users' },
           { label: 'Teams & Departments' },

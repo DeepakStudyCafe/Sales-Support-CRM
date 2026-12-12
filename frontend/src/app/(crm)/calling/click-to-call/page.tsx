@@ -283,11 +283,11 @@ export default function ClickToCallPage() {
     <div className="space-y-6 pb-8">
       <PageHeader
         title="Click-to-Call, Masking & Blocklist"
-        subtitle="Outbound WebRTC/SIP bridge dialer, team dial lists, dual-leg number masking (Click Connect), and caller blocklist."
+        subtitle="Outbound dialer, dial lists, and masking"
       />
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
-        <TabsList className="flex flex-wrap h-auto gap-1 bg-muted p-1">
+        <TabsList className="w-fit max-w-full flex flex-wrap items-center justify-start h-auto gap-1.5 rounded-xl border border-border bg-card p-1.5 shadow-sm [&_[role=tab]]:rounded-lg [&_[role=tab]]:px-3.5 [&_[role=tab]]:py-2 [&_[role=tab]]:text-xs [&_[role=tab]]:font-semibold [&_[role=tab]]:text-muted-foreground [&_[role=tab]:hover]:bg-muted/70 [&_[role=tab]:hover]:text-foreground [&_[role=tab][data-state=active]]:bg-primary [&_[role=tab][data-state=active]]:text-primary-foreground [&_[role=tab][data-state=active]]:shadow-sm [&_[role=tab][data-state=active]_svg]:text-primary-foreground">
           <TabsTrigger value="dialpad" className="text-xs gap-1.5">
             <PhoneCall className="h-3.5 w-3.5" /> Dial Pad & Disposition
           </TabsTrigger>

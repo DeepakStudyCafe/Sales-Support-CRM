@@ -130,7 +130,7 @@ export function IvrDialerAssets() {
       </CardHeader>
       <CardContent className="p-4">
         <Tabs defaultValue="customer-lists" className="space-y-4">
-          <TabsList className="bg-muted p-1 h-auto">
+          <TabsList className="w-fit max-w-full flex flex-wrap items-center justify-start h-auto gap-1.5 rounded-xl border border-border bg-card p-1.5 shadow-sm [&_[role=tab]]:rounded-lg [&_[role=tab]]:px-3.5 [&_[role=tab]]:py-2 [&_[role=tab]]:text-xs [&_[role=tab]]:font-semibold [&_[role=tab]]:text-muted-foreground [&_[role=tab]:hover]:bg-muted/70 [&_[role=tab]:hover]:text-foreground [&_[role=tab][data-state=active]]:bg-primary [&_[role=tab][data-state=active]]:text-primary-foreground [&_[role=tab][data-state=active]]:shadow-sm [&_[role=tab][data-state=active]_svg]:text-primary-foreground">
             <TabsTrigger value="customer-lists" className="text-xs gap-1.5">
               <Users className="h-3.5 w-3.5" /> Customer Lists ({customerLists.length})
             </TabsTrigger>

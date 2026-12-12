@@ -304,7 +304,7 @@ export function CallLogsHub({ initialTab = 'inbound' }: CallLogsHubProps) {
         }}
         className="space-y-4"
       >
-        <TabsList className="flex flex-wrap h-auto gap-1 bg-muted p-1">
+        <TabsList className="w-fit max-w-full flex flex-wrap items-center justify-start h-auto gap-1.5 rounded-xl border border-border bg-card p-1.5 shadow-sm [&_[role=tab]]:rounded-lg [&_[role=tab]]:px-3.5 [&_[role=tab]]:py-2 [&_[role=tab]]:text-xs [&_[role=tab]]:font-semibold [&_[role=tab]]:text-muted-foreground [&_[role=tab]:hover]:bg-muted/70 [&_[role=tab]:hover]:text-foreground [&_[role=tab][data-state=active]]:bg-primary [&_[role=tab][data-state=active]]:text-primary-foreground [&_[role=tab][data-state=active]]:shadow-sm [&_[role=tab][data-state=active]_svg]:text-primary-foreground">
           <TabsTrigger value="inbound" className="text-xs gap-1.5">
             <PhoneIncoming className="h-3.5 w-3.5 text-emerald-600" /> Inbound
           </TabsTrigger>
@@ -333,8 +333,8 @@ export function CallLogsHub({ initialTab = 'inbound' }: CallLogsHubProps) {
 
         <Card className="border-border shadow-xs">
           {/* Filter Bar */}
-          <div className="p-4 border-b border-border grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 items-center bg-muted/20">
-            <div className="relative lg:col-span-2">
+          <div className="p-4 border-b border-border flex flex-wrap gap-2 items-center bg-muted/20">
+            <div className="relative flex-1 min-w-[240px]">
               <Search className="h-3.5 w-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
               <Input
                 className="pl-8 h-8 text-xs"
@@ -349,14 +349,14 @@ export function CallLogsHub({ initialTab = 'inbound' }: CallLogsHubProps) {
             {activeTab !== 'tracker' && (
               <>
                 <Select value={didFilter} onValueChange={(v) => { setDidFilter(v); setPagination((p) => ({ ...p, page: 1 })); }}>
-                  <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="All DIDs" /></SelectTrigger>
+                  <SelectTrigger className="h-8 text-xs w-[138px]"><SelectValue placeholder="All DIDs" /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">All DID Numbers</SelectItem>
                     {dids.map((d) => <SelectItem key={d.id} value={d.did_number}>{d.did_number}</SelectItem>)}
                   </SelectContent>
                 </Select>
                 <Select value={statusFilter} onValueChange={(v) => { setStatusFilter(v); setPagination((p) => ({ ...p, page: 1 })); }}>
-                  <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="Call Status" /></SelectTrigger>
+                  <SelectTrigger className="h-8 text-xs w-[125px]"><SelectValue placeholder="Call Status" /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">All Statuses</SelectItem>
                     <SelectItem value="answered">Answered</SelectItem>
@@ -366,7 +366,7 @@ export function CallLogsHub({ initialTab = 'inbound' }: CallLogsHubProps) {
                   </SelectContent>
                 </Select>
                 <Select value={noteFilter} onValueChange={(v) => { setNoteFilter(v); setPagination((p) => ({ ...p, page: 1 })); }}>
-                  <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="Note Filter" /></SelectTrigger>
+                  <SelectTrigger className="h-8 text-xs w-[125px]"><SelectValue placeholder="Note Filter" /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">All Notes</SelectItem>
                     <SelectItem value="with_notes">With Notes</SelectItem>
@@ -375,12 +375,12 @@ export function CallLogsHub({ initialTab = 'inbound' }: CallLogsHubProps) {
                 </Select>
               </>
             )}
-            <div className="flex items-center gap-1.5">
-              <Input type="date" className="h-8 text-xs" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
-              <Input type="date" className="h-8 text-xs" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
+            <div className="flex items-center gap-1.5 flex-nowrap shrink-0">
+              <Input type="date" className="h-8 text-xs w-[126px]" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
+              <Input type="date" className="h-8 text-xs w-[126px]" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
             </div>
             {activeTab !== 'tracker' && (
-              <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer sm:col-span-2 lg:col-span-6 pt-1">
+              <label className="w-full flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer pt-0.5">
                 <input
                   type="checkbox"
                   checked={hasRecording}

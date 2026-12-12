@@ -81,7 +81,7 @@ export default function SettingsHubPage() {
     <div className="space-y-6 pb-16">
       <PageHeader
         title="System Settings Hub"
-        subtitle="Configure organization profile, working hours, notification rules, IVR gateway and enterprise branding"
+        subtitle="Organization, hours, notifications, and IVR"
         breadcrumbs={[
           { label: 'Settings', href: '/settings' },
           { label: 'System Settings Hub' },

@@ -362,7 +362,7 @@ export default function CallingCampaignsPage() {
     <div className="space-y-6 pb-16">
       <PageHeader
         title="Calling Campaigns & Progressive Dialing"
-        subtitle="Provision outbound dialing batches, assign specific Admin, Sales, or Support executives, and track live agent conversion rates"
+        subtitle="Outbound dialing campaigns and conversion"
         breadcrumbs={[
           { label: 'Calling & IVR', href: '/calling' },
           { label: 'Calling Campaigns' },

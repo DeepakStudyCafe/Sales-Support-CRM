@@ -100,7 +100,7 @@ export default function LoginHistoryPage() {
     <div className="space-y-6">
       <PageHeader
         title="Login History & Security Audit"
-        subtitle="Track authentication attempts, successful sign-ins, IP origins, and suspicious login activity"
+        subtitle="Sign-in history, IPs, and login attempts"
         breadcrumbs={[
           { label: 'Activity Logs', href: '/activity-logs/employees' },
           { label: 'Login History' },

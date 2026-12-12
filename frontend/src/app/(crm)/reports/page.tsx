@@ -85,7 +85,7 @@ export default function ReportsHubPage() {
     <div className="space-y-6 pb-16">
       <PageHeader
         title="Reports & Analytics Hub"
-        subtitle="Live business intelligence, revenue pipeline, lead funnel, and SLA adherence computed from SQL Server"
+        subtitle="Live revenue, lead funnel, and SLA analytics"
         breadcrumbs={[
           { label: 'Reports', href: '/reports' },
           { label: 'Analytics Hub' },

@@ -157,7 +157,7 @@ export default function CustomersPage() {
     <div className="space-y-6 pb-16">
       <PageHeader
         title="All Customers"
-        subtitle="Customer database, Customer 360 profiles, converted leads and account management"
+        subtitle="Manage customer accounts and profiles"
         breadcrumbs={[
           { label: 'Customers', href: '/customers' },
           { label: 'All Customers' },

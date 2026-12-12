@@ -96,7 +96,7 @@ export default function EmployeeActivityPage() {
     <div className="space-y-6">
       <PageHeader
         title="Employee Activities Log"
-        subtitle="Chronological audit stream of actions performed across CRM leads, calls, deals, and tickets"
+        subtitle="Employee actions across leads and tickets"
         breadcrumbs={[
           { label: 'Activity Logs', href: '/activity-logs/employees' },
           { label: 'Employee Activities' },

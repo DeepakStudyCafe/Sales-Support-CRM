@@ -47,7 +47,7 @@ export default function CallingReportsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Telephony & Call Analytics"
-        subtitle="Call logs, connection ratios, IVR talk-time metrics, and agent calling activity"
+        subtitle="Call volume, talk-time, and agent metrics"
         breadcrumbs={[
           { label: 'Reports', href: '/reports/calling' },
           { label: 'Calling Reports' },

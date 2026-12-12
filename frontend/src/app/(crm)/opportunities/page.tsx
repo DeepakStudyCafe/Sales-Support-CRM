@@ -132,7 +132,7 @@ export default function OpportunitiesPage() {
     <div className="space-y-6 pb-16">
       <PageHeader
         title="Sales Opportunities"
-        subtitle="Pipeline deals, negotiation values, forecasted revenue and closing targets"
+        subtitle="Track deals, values, and closing targets"
         breadcrumbs={[
           { label: 'Sales', href: '/leads' },
           { label: 'Opportunities' },

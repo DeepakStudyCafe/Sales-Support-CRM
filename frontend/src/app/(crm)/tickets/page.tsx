@@ -374,7 +374,7 @@ function TicketsPageContent() {
     <div className="space-y-6 pb-16">
       <PageHeader
         title="Support Tickets Hub"
-        subtitle="Manage customer support inquiries, SLA targets, team assignments and customer resolution"
+        subtitle="Manage support tickets and SLA resolution"
         breadcrumbs={[
           { label: 'Support', href: '/tickets' },
           { label: 'Tickets Hub' },

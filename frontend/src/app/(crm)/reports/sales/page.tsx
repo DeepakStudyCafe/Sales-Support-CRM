@@ -44,7 +44,7 @@ export default function SalesReportsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Sales & Revenue Reports"
-        subtitle="Opportunity pipeline velocity, deal values, and revenue breakdown by sales representative"
+        subtitle="Pipeline velocity and revenue by agent"
         breadcrumbs={[
           { label: 'Reports', href: '/reports/sales' },
           { label: 'Sales Reports' },

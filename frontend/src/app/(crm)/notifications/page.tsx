@@ -113,7 +113,7 @@ export default function NotificationsPage() {
     <div className="space-y-6 max-w-4xl mx-auto">
       <PageHeader
         title="Notification Center"
-        subtitle="Real-time alerts, assignment notices, reminders, and escalation warnings"
+        subtitle="Alerts, assignments, and SLA warnings"
         breadcrumbs={[{ label: 'Notifications' }]}
         actions={
           <div className="flex items-center gap-2">

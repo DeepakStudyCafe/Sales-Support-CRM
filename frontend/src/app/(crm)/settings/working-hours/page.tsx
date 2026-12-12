@@ -77,7 +77,7 @@ export default function WorkingHoursSettingsPage() {
     <div className="space-y-6 max-w-3xl">
       <PageHeader
         title="Working Hours & SLA Calendar"
-        subtitle="Operational shift hours (IST) used for telephony call routing, dialer availability, and SLA calculation"
+        subtitle="Operational shift hours (IST) for routing"
         breadcrumbs={[
           { label: 'Settings', href: '/settings/general' },
           { label: 'Working Hours' },

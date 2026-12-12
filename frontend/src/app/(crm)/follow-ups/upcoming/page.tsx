@@ -74,7 +74,7 @@ export default function UpcomingFollowUpsPage() {
     <div className="space-y-6 pb-16">
       <PageHeader
         title="Upcoming Follow-ups"
-        subtitle="Forward-scheduled calls, proposals, and pipeline tasks"
+        subtitle="Upcoming scheduled calls and tasks"
         breadcrumbs={[
           { label: 'Follow-ups', href: '/follow-ups' },
           { label: 'Upcoming Follow-ups' },

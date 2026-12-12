@@ -302,7 +302,7 @@ export default function FollowUpsPage() {
     <div className="space-y-6 pb-16">
       <PageHeader
         title="Tasks & Follow-ups Hub"
-        subtitle="Manage client callbacks, sales meetings, product demos, and SLA reminders"
+        subtitle="Manage callbacks, meetings, and reminders"
         breadcrumbs={[
           { label: 'Sales', href: '/follow-ups' },
           { label: 'Follow-ups Hub' },

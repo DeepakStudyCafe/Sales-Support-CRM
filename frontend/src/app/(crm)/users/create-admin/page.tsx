@@ -74,7 +74,7 @@ export default function CreateAdminPage() {
     <div className="space-y-6 max-w-3xl pb-16">
       <PageHeader
         title="Create Admin Account"
-        subtitle="Provision an administrative user with customized operational permissions and module access"
+        subtitle="Create an admin account with module access"
         breadcrumbs={[
           { label: 'User Management', href: '/users' },
           { label: 'Create Admin' },

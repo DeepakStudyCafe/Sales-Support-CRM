@@ -75,7 +75,7 @@ export default function AutoAssignmentPage() {
     <div className="space-y-6 max-w-3xl">
       <PageHeader
         title="Auto-Assignment Rules"
-        subtitle="Configure intelligent routing for incoming leads and support inquiries"
+        subtitle="Auto-routing rules for leads and tickets"
         breadcrumbs={[
           { label: 'Automation', href: '/automation/workflows' },
           { label: 'Auto Assignment' },
