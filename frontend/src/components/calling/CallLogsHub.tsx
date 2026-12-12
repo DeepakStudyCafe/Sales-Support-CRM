@@ -501,20 +501,20 @@ export function CallLogsHub({ initialTab = 'inbound' }: CallLogsHubProps) {
                 </tbody>
               </table>
             ) : (
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b bg-muted/40 text-muted-foreground">
-                    <th className="p-3 font-semibold">Timestamp</th>
-                    <th className="p-3 font-semibold">Client / Number</th>
-                    <th className="p-3 font-semibold">DID / Flow / DTMF</th>
-                    <th className="p-3 font-semibold">Agent / Ext</th>
-                    <th className="p-3 font-semibold">Duration Metrics</th>
-                    <th className="p-3 font-semibold">Status & Note</th>
-                    <th className="p-3 font-semibold">Recording</th>
-                    <th className="p-3 font-semibold text-right">Actions</th>
+              <table className="w-full text-left text-xs font-sans">
+                <thead className="sticky top-0 z-20 bg-indigo-50/95 dark:bg-slate-900/95 backdrop-blur-xs shadow-[0_1px_0_0_hsl(var(--border))]">
+                  <tr className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+                    <th className="py-2.5 px-3 whitespace-nowrap">Timestamp</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Client / Number</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">DID / Flow / DTMF</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Agent / Ext</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Duration Metrics</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Status & Note</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Recording</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-border">
+                <tbody className="divide-y divide-border [&_tr:nth-child(odd)]:bg-white [&_tr:nth-child(even)]:bg-slate-50/90 dark:[&_tr:nth-child(odd)]:bg-slate-950 dark:[&_tr:nth-child(even)]:bg-slate-900/40">
                   {isLoading ? (
                     <tr><td colSpan={8} className="p-8 text-center text-muted-foreground">Loading call records...</td></tr>
                   ) : calls.length === 0 ? (
