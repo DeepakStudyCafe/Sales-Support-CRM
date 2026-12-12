@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { PageHeader } from '@/components/layout/PageHeader';
+import { TablePagination } from '@/components/tables/TablePagination';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -395,20 +396,20 @@ export function CallLogsHub({ initialTab = 'inbound' }: CallLogsHubProps) {
           </div>
 
           {/* Data Table */}
-          <div className="overflow-x-auto">
+          <div className="max-h-[calc(100vh-300px)] overflow-auto">
             {activeTab === 'tracker' ? (
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b bg-muted/40 text-muted-foreground">
-                    <th className="p-3 font-semibold">Caller / Client</th>
-                    <th className="p-3 font-semibold">Call Count</th>
-                    <th className="p-3 font-semibold">Total Duration</th>
-                    <th className="p-3 font-semibold">Last Flow / Attended By</th>
-                    <th className="p-3 font-semibold">Callback Status</th>
-                    <th className="p-3 font-semibold text-right">Actions</th>
+              <table className="w-full text-left text-xs font-sans">
+                <thead className="sticky top-0 z-20 bg-indigo-50/95 dark:bg-slate-900/95 backdrop-blur-xs shadow-[0_1px_0_0_hsl(var(--border))]">
+                  <tr className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+                    <th className="py-2.5 px-3 whitespace-nowrap">Caller / Client</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Call Count</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Total Duration</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Last Flow / Attended By</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Callback Status</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-border">
+                <tbody className="divide-y divide-border [&_tr:nth-child(odd)]:bg-white [&_tr:nth-child(even)]:bg-slate-50/90 dark:[&_tr:nth-child(odd)]:bg-slate-950 dark:[&_tr:nth-child(even)]:bg-slate-900/40">
                   {isLoading ? (
                     <tr><td colSpan={6} className="p-8 text-center text-muted-foreground">Loading caller tracker...</td></tr>
                   ) : callers.length === 0 ? (
@@ -457,19 +458,19 @@ export function CallLogsHub({ initialTab = 'inbound' }: CallLogsHubProps) {
                 </tbody>
               </table>
             ) : activeTab === 'masking' ? (
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b bg-muted/40 text-muted-foreground">
-                    <th className="p-3 font-semibold">Timestamp</th>
-                    <th className="p-3 font-semibold">Party A &lt;-&gt; Party B</th>
-                    <th className="p-3 font-semibold">Virtual DID</th>
-                    <th className="p-3 font-semibold">Mode</th>
-                    <th className="p-3 font-semibold">Duration</th>
-                    <th className="p-3 font-semibold">Status</th>
-                    <th className="p-3 font-semibold">Recording</th>
+              <table className="w-full text-left text-xs font-sans">
+                <thead className="sticky top-0 z-20 bg-indigo-50/95 dark:bg-slate-900/95 backdrop-blur-xs shadow-[0_1px_0_0_hsl(var(--border))]">
+                  <tr className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+                    <th className="py-2.5 px-3 whitespace-nowrap">Timestamp</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Party A &lt;-&gt; Party B</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Virtual DID</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Mode</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Duration</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Status</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Recording</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-border">
+                <tbody className="divide-y divide-border [&_tr:nth-child(odd)]:bg-white [&_tr:nth-child(even)]:bg-slate-50/90 dark:[&_tr:nth-child(odd)]:bg-slate-950 dark:[&_tr:nth-child(even)]:bg-slate-900/40">
                   {isLoading ? (
                     <tr><td colSpan={7} className="p-8 text-center text-muted-foreground">Loading number masking sessions...</td></tr>
                   ) : maskingLogs.length === 0 ? (
@@ -607,21 +608,16 @@ export function CallLogsHub({ initialTab = 'inbound' }: CallLogsHubProps) {
             )}
           </div>
 
-          {pagination.totalPages > 1 && (
-            <div className="p-3.5 border-t border-border bg-muted/20 flex items-center justify-between text-xs">
-              <span className="text-muted-foreground">
-                Page <strong>{pagination.page}</strong> of <strong>{pagination.totalPages}</strong> ({pagination.total} records)
-              </span>
-              <div className="flex items-center gap-1.5">
-                <Button size="sm" variant="outline" disabled={pagination.page <= 1} onClick={() => setPagination((p) => ({ ...p, page: p.page - 1 }))} className="h-7 px-2 text-xs">
-                  <ChevronLeft className="h-3.5 w-3.5 mr-1" /> Previous
-                </Button>
-                <Button size="sm" variant="outline" disabled={pagination.page >= pagination.totalPages} onClick={() => setPagination((p) => ({ ...p, page: p.page + 1 }))} className="h-7 px-2 text-xs">
-                  Next <ChevronRight className="h-3.5 w-3.5 ml-1" />
-                </Button>
-              </div>
-            </div>
-          )}
+          <TablePagination
+            page={pagination.page}
+            limit={pagination.limit}
+            total={pagination.total}
+            totalPages={pagination.totalPages}
+            itemCount={activeTab === 'tracker' ? callers.length : activeTab === 'masking' ? maskingLogs.length : calls.length}
+            isLoading={isLoading}
+            onPageChange={(p) => setPagination((prev) => ({ ...prev, page: p }))}
+            onLimitChange={(newLimit) => setPagination((prev) => ({ ...prev, limit: newLimit, page: 1 }))}
+          />
         </Card>
       </Tabs>
 
