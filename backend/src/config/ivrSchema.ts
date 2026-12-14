@@ -32,6 +32,16 @@ export async function ensureIvrSchema(): Promise<void> {
       `IF COL_LENGTH('calls', 'dialed_agents_json') IS NULL ALTER TABLE calls ADD dialed_agents_json NVARCHAR(MAX) NULL;`,
       `IF COL_LENGTH('calls', 'diversion_number') IS NULL ALTER TABLE calls ADD diversion_number NVARCHAR(30) NULL;`,
 
+      // Performance indexes for calls history & sync lookups
+      `IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_calls_initiated_at' AND object_id = OBJECT_ID('calls'))
+       CREATE INDEX IX_calls_initiated_at ON calls (initiated_at DESC);`,
+      `IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_calls_direction_initiated_at' AND object_id = OBJECT_ID('calls'))
+       CREATE INDEX IX_calls_direction_initiated_at ON calls (direction, initiated_at DESC);`,
+      `IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_calls_status_initiated_at' AND object_id = OBJECT_ID('calls'))
+       CREATE INDEX IX_calls_status_initiated_at ON calls (status, initiated_at DESC);`,
+      `IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_calls_ivr_call_id' AND object_id = OBJECT_ID('calls'))
+       CREATE INDEX IX_calls_ivr_call_id ON calls (ivr_call_id);`,
+
       // IVR DIDs
       `IF OBJECT_ID('ivr_dids', 'U') IS NULL
       CREATE TABLE ivr_dids (
@@ -249,7 +259,11 @@ export async function ensureIvrSchema(): Promise<void> {
     ];
 
     for (const stmt of ddlStatements) {
-      await pool.request().query(stmt);
+      try {
+        await pool.request().query(stmt);
+      } catch (stmtErr: any) {
+        logger.warn('IVR schema DDL warning', { error: stmtErr?.message });
+      }
     }
 
     await ensureDefaultOrgStructure(pool);
@@ -258,6 +272,25 @@ export async function ensureIvrSchema(): Promise<void> {
     logger.info('✅ IVR schema enhancements verified/applied successfully');
   } catch (err: any) {
     logger.warn('⚠️ IVR schema initialization deferred/warning', { error: err.message });
+  }
+}
+
+let callsColumnsVerified = false;
+
+/**
+ * Fast, idempotent guard guaranteeing newer `calls` columns exist even if startup DDL was deferred.
+ */
+export async function ensureCallsColumns(): Promise<void> {
+  if (callsColumnsVerified || initialized) return;
+  try {
+    const pool = getPool();
+    await pool.request().query(`
+      IF COL_LENGTH('calls', 'total_duration') IS NULL ALTER TABLE calls ADD total_duration INT DEFAULT 0;
+      IF COL_LENGTH('calls', 'dialed_agents_json') IS NULL ALTER TABLE calls ADD dialed_agents_json NVARCHAR(MAX) NULL;
+    `);
+    callsColumnsVerified = true;
+  } catch (err: any) {
+    logger.warn('Deferred calls column check warning', { error: err?.message });
   }
 }
 

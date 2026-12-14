@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
+import { useSocket } from '@/contexts/SocketContext';
 import api from '@/services/api';
 import { toast } from 'sonner';
 import {
@@ -156,6 +157,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
   }, [mode, initialTab]);
 
   const meta = MODE_META[resolvedMode];
+  const { socket } = useSocket();
 
   const [calls, setCalls] = useState<any[]>([]);
   const [summary, setSummary] = useState<CallSummaryStats>(EMPTY_SUMMARY);
@@ -168,11 +170,14 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
   }>({ dids: [], flows: [], statuses: [], noteStatuses: [], tags: [] });
 
   const [isLoading, setIsLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [isBackfilling, setIsBackfilling] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   // Filters (all positioned above the table, querying entire SQL Server DB)
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [didFilter, setDidFilter] = useState('all');
@@ -200,6 +205,15 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
 
   const [timelineModalOpen, setTimelineModalOpen] = useState(false);
   const [timelineData, setTimelineData] = useState<any>(null);
+
+  const fetchSeqRef = React.useRef(0);
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedSearch(search);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [search]);
 
   useEffect(() => {
     setPagination((prev) => ({ ...prev, page: 1 }));
@@ -235,13 +249,17 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
       });
   }, [resolvedMode]);
 
-  const fetchData = useCallback(async () => {
-    setIsLoading(true);
+  const fetchData = useCallback(async (silent = false) => {
+    const seq = ++fetchSeqRef.current;
+    if (!silent) {
+      setIsLoading(true);
+      setFetchError(null);
+    }
     try {
       const params: Record<string, any> = {
         page: pagination.page,
         limit: pagination.limit,
-        search: search.trim() || undefined,
+        search: debouncedSearch.trim() || undefined,
         did: didFilter !== 'all' ? didFilter : undefined,
         flow: flowFilter !== 'all' ? flowFilter : undefined,
         status: statusFilter !== 'all' ? statusFilter : undefined,
@@ -257,24 +275,33 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
       else if (resolvedMode === 'missed') params.missedOnly = 'true';
 
       const res = await api.get('/calls/history', { params });
+      if (seq !== fetchSeqRef.current) return;
       if (res.data?.success) {
         setCalls(res.data.data || []);
         if (res.data.pagination) setPagination((prev) => ({ ...prev, ...res.data.pagination }));
         if (res.data.meta?.summary) setSummary(res.data.meta.summary);
         else setSummary(EMPTY_SUMMARY);
+        setFetchError(null);
       }
-    } catch {
-      toast.error('Failed to load call records');
-      setCalls([]);
-      setSummary(EMPTY_SUMMARY);
+    } catch (err: any) {
+      if (seq !== fetchSeqRef.current) return;
+      const msg = err?.displayMessage || err?.response?.data?.message || 'Failed to load call records';
+      if (!silent) {
+        setFetchError(msg);
+        setCalls([]);
+        setSummary(EMPTY_SUMMARY);
+        toast.error(msg);
+      }
     } finally {
-      setIsLoading(false);
+      if (seq === fetchSeqRef.current) {
+        setIsLoading(false);
+      }
     }
   }, [
     resolvedMode,
     pagination.page,
     pagination.limit,
-    search,
+    debouncedSearch,
     didFilter,
     flowFilter,
     statusFilter,
@@ -286,8 +313,32 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
   ]);
 
   useEffect(() => {
-    fetchData();
+    void fetchData(false);
   }, [fetchData]);
+
+  // Silent 20s auto-refresh + Socket.IO real-time updates for latest/live calls
+  useEffect(() => {
+    const interval = setInterval(() => {
+      void fetchData(true);
+    }, 20000);
+    return () => clearInterval(interval);
+  }, [fetchData]);
+
+  useEffect(() => {
+    if (!socket) return;
+    let debounceTimer: NodeJS.Timeout | null = null;
+    const onCallEvent = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        void fetchData(true);
+      }, 600);
+    };
+    socket.on('ivr:call_event', onCallEvent);
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      socket.off('ivr:call_event', onCallEvent);
+    };
+  }, [socket, fetchData]);
 
   const hasActiveFilters = Boolean(
     search ||
@@ -335,19 +386,26 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
     }
   };
 
-  const handleSync = async () => {
-    setIsSyncing(true);
+  const handleSync = async (fullHistory = false) => {
+    if (fullHistory) setIsBackfilling(true);
+    else setIsSyncing(true);
     try {
-      const res = await api.post('/calls/sync-logs', {
-        fromDate: dateFrom || undefined,
-        toDate: dateTo || undefined,
-      });
+      const res = await api.post(
+        '/calls/sync-logs',
+        {
+          fromDate: dateFrom || undefined,
+          toDate: dateTo || undefined,
+          fullHistory,
+        },
+        { timeout: fullHistory ? 180000 : 60000 }
+      );
       toast.success(res.data?.message || 'Synced CDR logs from IVR provider');
-      fetchData();
+      void fetchData(false);
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to sync IVR call logs');
     } finally {
       setIsSyncing(false);
+      setIsBackfilling(false);
     }
   };
 
@@ -599,13 +657,30 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
         subtitle={meta.subtitle}
         actions={
           <div className="flex items-center gap-2 flex-wrap">
+            <Badge
+              variant="outline"
+              className="gap-1.5 px-2.5 py-1 h-9 text-xs border-emerald-500/30 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
+            >
+              <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+              Live Auto-Sync
+            </Badge>
             <Button variant="outline" size="sm" onClick={handleExportCsv} className="h-9 gap-1.5 text-xs">
               <Download className="h-3.5 w-3.5" /> Export CSV
             </Button>
             <Button
+              variant="outline"
               size="sm"
-              onClick={handleSync}
-              disabled={isSyncing}
+              onClick={() => void handleSync(true)}
+              disabled={isBackfilling || isSyncing}
+              className="h-9 gap-1.5 text-xs"
+            >
+              <History className={`h-3.5 w-3.5 ${isBackfilling ? 'animate-spin' : ''}`} />
+              {isBackfilling ? 'Syncing All...' : 'Sync Full History'}
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => void handleSync(false)}
+              disabled={isSyncing || isBackfilling}
               className="h-9 gap-1.5 text-xs bg-indigo-600 hover:bg-indigo-700 text-white"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
@@ -935,6 +1010,15 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
                 <tr>
                   <td colSpan={14} className="p-10 text-center text-muted-foreground">
                     Loading call records...
+                  </td>
+                </tr>
+              ) : fetchError ? (
+                <tr>
+                  <td colSpan={14} className="p-10 text-center">
+                    <p className="text-rose-600 font-medium text-xs mb-2">{fetchError}</p>
+                    <Button size="sm" variant="outline" onClick={() => void fetchData(false)} className="h-8 text-xs gap-1">
+                      <RefreshCw className="h-3 w-3" /> Retry
+                    </Button>
                   </td>
                 </tr>
               ) : calls.length === 0 ? (

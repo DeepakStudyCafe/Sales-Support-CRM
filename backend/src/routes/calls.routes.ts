@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
 import { ivrService } from '../integrations/ivr.service';
 import { getPool, sql } from '../config/database';
+import { ensureCallsColumns } from '../config/ivrSchema';
 import { sendSuccess, sendError, sendPaginated } from '../utils/response';
 import { requirePermission } from '../middleware/permission.middleware';
 import { getPaginationParams } from '../utils/pagination';
@@ -25,6 +26,9 @@ const idempotencyCallCache = new Map<string, { expiresAt: number; callId: string
 const processedWebhookEvents = new Map<string, number>();
 const WEBHOOK_DEDUP_TTL_MS = 15 * 60 * 1000;
 const WEBHOOK_REPLAY_WINDOW_MS = 5 * 60 * 1000;
+
+// Short-lived cache (30s) for /calls/filter-options per direction/scope
+const filterOptionsCache = new Map<string, { expiresAt: number; payload: any }>();
 
 export function clearCallSafetyCachesForTest(): void {
   inFlightCallLocks.clear();
@@ -605,18 +609,22 @@ router.post('/:callId/analyze', requirePermission('calling', 'history', 'view'),
   }
 });
 
-// Distinct dropdown filter options for Call Logs filters (real DB values only)
+// Distinct dropdown filter options for Call Logs filters (real DB values only, 30s cache)
 router.get('/filter-options', requirePermission('calling', 'history', 'view'), async (req: Request, res: Response) => {
+  await ensureCallsColumns();
   const pool = getPool();
   const isAdmin = req.user ? ['Super Admin', 'Admin'].includes(req.user.roleName) : true;
+  const cacheKey = `${isAdmin ? 'admin' : req.user?.userId || 'anon'}:${req.query.direction || 'all'}:${req.query.missedOnly === 'true' ? 'missed' : 'any'}`;
+  const cached = filterOptionsCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    sendSuccess(res, cached.payload);
+    return;
+  }
+
   const scopeWhere: string[] = [];
   const bindScope = (r: ReturnType<typeof pool.request>) => {
     if (!isAdmin && req.user) {
-      if (req.query.direction === 'outbound') {
-        r.input('user_id', sql.UniqueIdentifier, req.user.userId);
-      } else {
-        r.input('user_id', sql.UniqueIdentifier, req.user.userId);
-      }
+      r.input('user_id', sql.UniqueIdentifier, req.user.userId);
     }
     if (req.query.direction) r.input('direction', sql.NVarChar, String(req.query.direction));
     return r;
@@ -663,13 +671,15 @@ router.get('/filter-options', requirePermission('calling', 'history', 'view'), a
       `),
     ]);
 
-    sendSuccess(res, {
+    const payload = {
       dids: didRes.recordset.map((r) => r.val),
       flows: flowRes.recordset.map((r) => r.val),
       statuses: statusRes.recordset.map((r) => r.val),
       noteStatuses: noteRes.recordset.map((r) => r.val),
       tags: tagRes.recordset.map((r) => r.val),
-    });
+    };
+    filterOptionsCache.set(cacheKey, { expiresAt: Date.now() + 30000, payload });
+    sendSuccess(res, payload);
   } catch (err: any) {
     sendError(res, err.message, 500);
   }
@@ -1045,6 +1055,7 @@ function buildCallHistoryFilter(req: Request, isAdmin: boolean) {
 // Shared call history handler for GET /calls and GET /calls/history
 const handleGetCallHistory = async (req: Request, res: Response) => {
   if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
+  await ensureCallsColumns();
   const { page, limit } = getPaginationParams(req.query);
   const offset = (page - 1) * limit;
   const pool = getPool();
@@ -1138,94 +1149,146 @@ const handleGetCallHistory = async (req: Request, res: Response) => {
     OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY
   `);
 
+  const pageRows = dataResult.recordset || [];
+  const uniqueLast10 = Array.from(
+    new Set(
+      pageRows
+        .map((r: any) =>
+          getLast10(r.direction === 'outbound' ? r.customer_number || r.caller_number : r.caller_number || r.customer_number)
+        )
+        .filter((d: string) => d.length >= 7)
+    )
+  );
+  const missingContactLast10 = Array.from(
+    new Set(
+      pageRows
+        .filter((r: any) => !r.contact_name || !r.contact_email)
+        .map((r: any) =>
+          getLast10(r.direction === 'outbound' ? r.customer_number || r.caller_number : r.caller_number || r.customer_number)
+        )
+        .filter((d: string) => d.length >= 7)
+    )
+  );
+
   let blockedLast10Set = new Set<string>();
+  const countByPhone = new Map<string, number>();
+  const contactByPhone = new Map<string, { type: string; id: string; full_name: string; email: string }>();
+
+  const buildPhoneValuesCte = (reqDb: ReturnType<typeof pool.request>, phones: string[]) => {
+    const selects = phones.map((p, idx) => {
+      reqDb.input(`ph${idx}`, sql.NVarChar, p);
+      return `SELECT @ph${idx} as p`;
+    });
+    return `WITH PagePhones(p) AS (${selects.join(' UNION ALL ')})`;
+  };
+
   try {
-    const blockedRes = await pool.request().query<{ phone: string }>('SELECT phone FROM ivr_blocked_numbers WHERE is_active = 1');
+    const blockedPromise = pool
+      .request()
+      .query<{ phone: string }>('SELECT phone FROM ivr_blocked_numbers WHERE is_active = 1');
+
+    const countPhonesPromise =
+      uniqueLast10.length > 0
+        ? (() => {
+            const r = pool.request();
+            const cte = buildPhoneValuesCte(r, uniqueLast10);
+            return r.query<{ p: string; cnt: number }>(`
+              ${cte}
+              SELECT pp.p, COUNT(c.id) as cnt
+              FROM PagePhones pp
+              JOIN calls c ON (c.caller_number LIKE '%' + pp.p OR c.customer_number LIKE '%' + pp.p)
+              GROUP BY pp.p
+            `);
+          })()
+        : Promise.resolve({ recordset: [] as Array<{ p: string; cnt: number }> });
+
+    const contactLookupPromise =
+      missingContactLast10.length > 0
+        ? (() => {
+            const r = pool.request();
+            const cte = buildPhoneValuesCte(r, missingContactLast10);
+            return r.query<{ p: string; type: string; id: string; full_name: string; email: string }>(`
+              ${cte}
+              SELECT pp.p, m.type, m.id, m.full_name, m.email
+              FROM PagePhones pp
+              CROSS APPLY (
+                SELECT TOP 1 type, id, full_name, email FROM (
+                  SELECT 'Customer' as type, id, LTRIM(RTRIM(CONCAT(first_name, ' ', ISNULL(last_name, '')))) as full_name, email
+                  FROM customers WHERE deleted_at IS NULL AND phone LIKE '%' + pp.p
+                  UNION ALL
+                  SELECT 'Lead' as type, id, LTRIM(RTRIM(CONCAT(first_name, ' ', ISNULL(last_name, '')))) as full_name, email
+                  FROM leads WHERE deleted_at IS NULL AND phone LIKE '%' + pp.p
+                ) u
+              ) m
+            `);
+          })()
+        : Promise.resolve({ recordset: [] as Array<{ p: string; type: string; id: string; full_name: string; email: string }> });
+
+    const [blockedRes, countPhonesRes, contactLookupRes] = await Promise.all([
+      blockedPromise,
+      countPhonesPromise,
+      contactLookupPromise,
+    ]);
+
     blockedLast10Set = new Set(blockedRes.recordset.map((b) => getLast10(b.phone)).filter((d) => d.length >= 7));
+    for (const row of countPhonesRes.recordset) countByPhone.set(row.p, Number(row.cnt || 0));
+    for (const row of contactLookupRes.recordset) contactByPhone.set(row.p, row);
   } catch {}
 
-  const enrichedCalls = await Promise.all(
-    dataResult.recordset.map(async (row: any) => {
-      const totalDuration = row.total_duration > 0 ? row.total_duration : row.computed_total_duration;
-      const rawPhone =
-        row.direction === 'outbound'
-          ? row.customer_number || row.caller_number || ''
-          : row.caller_number || row.customer_number || '';
-      const last10 = getLast10(rawPhone);
-      const isBlocked = Boolean(last10 && blockedLast10Set.has(last10));
+  const enrichedCalls = pageRows.map((row: any) => {
+    const totalDuration = row.total_duration > 0 ? row.total_duration : row.computed_total_duration;
+    const rawPhone =
+      row.direction === 'outbound'
+        ? row.customer_number || row.caller_number || ''
+        : row.caller_number || row.customer_number || '';
+    const last10 = getLast10(rawPhone);
+    const isBlocked = Boolean(last10 && blockedLast10Set.has(last10));
+    const callerCallCount = last10 ? countByPhone.get(last10) || 0 : 0;
+    const matched = last10 ? contactByPhone.get(last10) : undefined;
 
-      let callerCallCount = 0;
-      let resolvedContact = {
-        resolved_customer_id: row.customer_id,
-        resolved_lead_id: row.lead_id,
-        contact_name: row.contact_name,
-        contact_email: row.contact_email,
-        customer_name: row.customer_name,
-        customer_email: row.customer_email,
-        lead_name: row.lead_name,
-        lead_email: row.lead_email,
-      };
+    const resolvedContact = matched
+      ? {
+          resolved_customer_id: matched.type === 'Customer' ? matched.id : row.customer_id,
+          resolved_lead_id: matched.type === 'Lead' ? matched.id : row.lead_id,
+          contact_name: row.contact_name || matched.full_name,
+          contact_email: row.contact_email || matched.email,
+          customer_name: matched.type === 'Customer' && !row.customer_name ? matched.full_name : row.customer_name,
+          customer_email: matched.type === 'Customer' && !row.customer_email ? matched.email : row.customer_email,
+          lead_name: matched.type === 'Lead' && !row.lead_name ? matched.full_name : row.lead_name,
+          lead_email: matched.type === 'Lead' && !row.lead_email ? matched.email : row.lead_email,
+        }
+      : {
+          resolved_customer_id: row.customer_id,
+          resolved_lead_id: row.lead_id,
+          contact_name: row.contact_name,
+          contact_email: row.contact_email,
+          customer_name: row.customer_name,
+          customer_email: row.customer_email,
+          lead_name: row.lead_name,
+          lead_email: row.lead_email,
+        };
 
-      if (last10 && last10.length >= 7) {
-        try {
-          const [cntRes, matchRes] = await Promise.all([
-            pool
-              .request()
-              .input('last10', sql.NVarChar, `%${last10}`)
-              .query<{ cnt: number }>('SELECT COUNT(1) as cnt FROM calls WHERE caller_number LIKE @last10 OR customer_number LIKE @last10'),
-            !row.contact_name || !row.contact_email
-              ? pool
-                  .request()
-                  .input('last10', sql.NVarChar, `%${last10}`)
-                  .query(`
-                    SELECT TOP 1 'Customer' as type, id, LTRIM(RTRIM(CONCAT(first_name, ' ', ISNULL(last_name, '')))) as full_name, email
-                    FROM customers WHERE deleted_at IS NULL AND phone LIKE @last10
-                    UNION ALL
-                    SELECT TOP 1 'Lead' as type, id, LTRIM(RTRIM(CONCAT(first_name, ' ', ISNULL(last_name, '')))) as full_name, email
-                    FROM leads WHERE deleted_at IS NULL AND phone LIKE @last10
-                  `)
-              : Promise.resolve({ recordset: [] as any[] }),
-          ]);
+    let dialedAgents: DialedAgentStatus[] = [];
+    if (row.dialed_agents_json) {
+      try {
+        const parsed = JSON.parse(row.dialed_agents_json);
+        if (Array.isArray(parsed)) dialedAgents = parsed;
+      } catch {}
+    }
+    if (dialedAgents.length === 0 && row.agent_name) {
+      const isAns = ['answered', 'completed'].includes(String(row.status || '').toLowerCase());
+      dialedAgents = [{ name: row.agent_name, ext: row.agent_extension || undefined, answered: isAns }];
+    }
 
-          callerCallCount = cntRes.recordset[0]?.cnt ?? 0;
-          const matched = matchRes.recordset[0];
-          if (matched) {
-            resolvedContact = {
-              resolved_customer_id: matched.type === 'Customer' ? matched.id : row.customer_id,
-              resolved_lead_id: matched.type === 'Lead' ? matched.id : row.lead_id,
-              contact_name: row.contact_name || matched.full_name,
-              contact_email: row.contact_email || matched.email,
-              customer_name: matched.type === 'Customer' && !row.customer_name ? matched.full_name : row.customer_name,
-              customer_email: matched.type === 'Customer' && !row.customer_email ? matched.email : row.customer_email,
-              lead_name: matched.type === 'Lead' && !row.lead_name ? matched.full_name : row.lead_name,
-              lead_email: matched.type === 'Lead' && !row.lead_email ? matched.email : row.lead_email,
-            };
-          }
-        } catch {}
-      }
-
-      let dialedAgents: DialedAgentStatus[] = [];
-      if (row.dialed_agents_json) {
-        try {
-          const parsed = JSON.parse(row.dialed_agents_json);
-          if (Array.isArray(parsed)) dialedAgents = parsed;
-        } catch {}
-      }
-      if (dialedAgents.length === 0 && row.agent_name) {
-        const isAns = ['answered', 'completed'].includes(String(row.status || '').toLowerCase());
-        dialedAgents = [{ name: row.agent_name, ext: row.agent_extension || undefined, answered: isAns }];
-      }
-
-      return {
-        ...row,
-        total_duration: totalDuration,
-        is_blocked: isBlocked,
-        caller_call_count: callerCallCount,
-        dialed_agents: dialedAgents,
-        ...resolvedContact,
-      };
-    })
-  );
+    return {
+      ...row,
+      total_duration: totalDuration,
+      is_blocked: isBlocked,
+      caller_call_count: callerCallCount,
+      dialed_agents: dialedAgents,
+      ...resolvedContact,
+    };
+  });
 
   const statsRow = countResult.recordset[0] || {
     total: 0,
@@ -1284,7 +1347,9 @@ router.post('/sync-logs', requirePermission('calling', 'history', 'view'), async
     const result = await syncIvrCallLogs({
       fromDate: req.body?.fromDate,
       toDate: req.body?.toDate,
+      fullHistory: Boolean(req.body?.fullHistory),
     });
+    filterOptionsCache.clear();
 
     sendSuccess(
       res,
