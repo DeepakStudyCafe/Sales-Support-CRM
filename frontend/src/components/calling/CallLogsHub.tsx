@@ -337,8 +337,10 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
       };
 
       if (resolvedMode === 'inbound') params.direction = 'inbound';
-      else if (resolvedMode === 'outbound') params.direction = 'outbound';
-      else if (resolvedMode === 'missed') params.missedOnly = 'true';
+      else if (resolvedMode === 'outbound') {
+        params.direction = 'outbound';
+        if (allFilter !== 'include_c2c') params.excludeClick2Call = 'true';
+      } else if (resolvedMode === 'missed') params.missedOnly = 'true';
 
       const res = await api.get('/calls/history', { params, timeout: 45000 });
       if (!isMountedRef.current) return;
@@ -1113,6 +1115,9 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
               <SelectItem value="with_transcript">Has Transcript</SelectItem>
               <SelectItem value="with_analysis">Has Analysis</SelectItem>
               <SelectItem value="blocked">Blocked Callers</SelectItem>
+              {resolvedMode === 'outbound' && (
+                <SelectItem value="include_c2c">Include Click2Call</SelectItem>
+              )}
               {resolvedMode === 'history' && (
                 <>
                   <SelectItem value="inbound">Inbound Only</SelectItem>

@@ -18,6 +18,8 @@ export interface PortalDialedAgent {
 export interface PortalCallEnrichment {
   recordId: string;
   direction: 'inbound' | 'outbound';
+  isClick2Call?: boolean;
+  customerAnswered?: boolean;
   phone: string | null;
   callFlowName: string | null;
   statusOutcome: 'answered' | 'missed' | 'managedbyivr';
@@ -527,6 +529,80 @@ class IVRPortalSyncService {
     };
   }
 
+  private parseC2CRow(row: any): PortalCallEnrichment | null {
+    const statusCell = String(row.call_status || '');
+    const recordId = extractAttr(statusCell, 'data-id');
+    if (!recordId) return null;
+
+    const remark = extractAttr(statusCell, 'data-remark');
+    const followupAt = extractAttr(statusCell, 'data-followup');
+    const noteStatus = extractCallStatusBadgeText(statusCell);
+    const phone = extractAttr(String(row.caller_id || ''), 'data-caller') || stripHtml(String(row.caller_id || '')) || null;
+    const agentName = stripHtml(String(row.agent || ''));
+    const agentAnswered = String(row.agent_status || '').toLowerCase() === 'answered';
+    const customerAnswered = String(row.client_status || '').toLowerCase() === 'answered';
+    const statusOutcome: 'answered' | 'missed' = agentAnswered && customerAnswered ? 'answered' : 'missed';
+
+    const ringDuration =
+      Number(row.customer_ring_duration_sec ?? parseDurationTextToSeconds(row.customer_ring_duration) ?? row.agent_ring_duration_sec ?? 0) || 0;
+    const answerDuration =
+      Number(row.customer_call_duration_sec ?? parseDurationTextToSeconds(row.customer_call_duration) ?? 0) || 0;
+    const totalDuration =
+      Number(row.total_duration_sec ?? parseDurationTextToSeconds(row.total_duration) ?? 0) || answerDuration + ringDuration;
+    const disconnectedBy = stripHtml(String(row.disconnected_by || '')).slice(0, 50) || null;
+
+    let callTimeIso: string | null = null;
+    const ctimeMatch = String(row.call_time || '').trim().match(/^(\d{2})-(\d{2})-(\d{4})\s+(\d{2}):(\d{2})$/);
+    if (ctimeMatch) {
+      const dt = new Date(`${ctimeMatch[3]}-${ctimeMatch[2]}-${ctimeMatch[1]}T${ctimeMatch[4]}:${ctimeMatch[5]}:00+05:30`);
+      if (!Number.isNaN(dt.getTime())) callTimeIso = dt.toISOString();
+    }
+
+    return {
+      recordId,
+      direction: 'outbound',
+      isClick2Call: true,
+      customerAnswered,
+      phone,
+      callFlowName: null,
+      statusOutcome,
+      dialedAgents: agentName ? [{ agentName, answered: agentAnswered }] : [],
+      noteStatus,
+      remark,
+      followupAt,
+      ivrDuration: 0,
+      ringDuration,
+      answerDuration,
+      totalDuration,
+      disconnectedBy,
+      callTag: null,
+      diversionNumber: null,
+      recordingUrl: null,
+      callTimeIso,
+    };
+  }
+
+  private async fetchClick2CallExport(searchByDate: string): Promise<any[]> {
+    const auth = await this.authenticate();
+    if (!auth) return [];
+    try {
+      const params = new URLSearchParams({ searchByDate }).toString();
+      const res = await axios.post(`${auth.url}/call_logs/c2cexport_logs`, params, {
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+          'X-Requested-With': 'XMLHttpRequest',
+          Cookie: auth.cookieHeader,
+        },
+        maxRedirects: 0,
+        validateStatus: () => true,
+        timeout: 15000,
+      });
+      return Array.isArray(res.data) ? res.data : [];
+    } catch {
+      return [];
+    }
+  }
+
   async fetchPortalCallLogs(options?: {
     fromDate?: string;
     toDate?: string;
@@ -598,6 +674,14 @@ class IVRPortalSyncService {
           if (consecutiveTimeouts >= 1) break;
         } else {
           consecutiveTimeouts = 0;
+        }
+
+        const c2cRows = await this.fetchClick2CallExport(dateRange);
+        for (const row of c2cRows) {
+          const parsed = this.parseC2CRow(row);
+          if (parsed && !result.has(parsed.recordId)) {
+            result.set(parsed.recordId, parsed);
+          }
         }
       }
 

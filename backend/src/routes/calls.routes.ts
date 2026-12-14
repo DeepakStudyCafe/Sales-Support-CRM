@@ -1284,6 +1284,9 @@ export function buildCallHistoryFilter(req: Request, isAdmin: boolean, cols: Cal
     where.push('c.direction = @direction');
     params.push({ name: 'direction', type: sql.NVarChar, value: String(req.query.direction) });
   }
+  if (req.query.excludeClick2Call === 'true' && cols.call_type) {
+    where.push("(c.call_type IS NULL OR c.call_type NOT IN ('Click2Call', 'CTC', 'click_to_call'))");
+  }
   if (req.query.callType) {
     const ct = String(req.query.callType);
     if (!cols.call_type) {
@@ -1432,6 +1435,9 @@ const handleGetCallHistory = async (req: Request, res: Response) => {
   if (req.query.direction) {
     baseWhere.push('c.direction = @direction');
     baseParams.push({ name: 'direction', type: sql.NVarChar, value: String(req.query.direction) });
+  }
+  if (req.query.excludeClick2Call === 'true' && cols.call_type) {
+    baseWhere.push("(c.call_type IS NULL OR c.call_type NOT IN ('Click2Call', 'CTC', 'click_to_call'))");
   }
   if (req.query.missedOnly === 'true') {
     baseWhere.push(MISSED_STATUS_SQL);

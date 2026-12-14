@@ -40,6 +40,7 @@ export interface CallLogEntry {
   transcript?: string;
   dialedExtensions?: string[];
   portalDialedAgents?: Array<{ agentName: string; answered: boolean }>;
+  isClick2Call?: boolean;
   agentAttended?: boolean;
   customerAttended?: boolean;
 }

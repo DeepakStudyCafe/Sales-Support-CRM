@@ -440,10 +440,11 @@ export async function syncIvrCallLogs(options?: {
     return {
       ...entry,
       status: statusFromPortal || entry.status,
+      callType: portal.isClick2Call ? 'Click2Call' : entry.callType,
       callFlowName: portal.callFlowName || entry.callFlowName,
       ivrDuration: portal.ivrDuration !== null ? portal.ivrDuration : entry.ivrDuration,
       ringDuration: portal.ringDuration !== null ? portal.ringDuration : entry.ringDuration,
-      duration: portal.answerDuration !== null && (entry.duration || 0) === 0 ? portal.answerDuration : entry.duration,
+      duration: portal.answerDuration !== null && (portal.answerDuration > 0 || (entry.duration || 0) === 0) ? portal.answerDuration : entry.duration,
       totalDuration: portal.totalDuration !== null ? portal.totalDuration : entry.totalDuration,
       disconnectedBy: portal.disconnectedBy || entry.disconnectedBy,
       diversionNumber: portal.diversionNumber || entry.diversionNumber,
@@ -452,6 +453,8 @@ export async function syncIvrCallLogs(options?: {
       notes: portal.remark || entry.notes,
       followupAt: portal.followupAt || entry.followupAt,
       recordingUrl: portal.recordingUrl || entry.recordingUrl,
+      isClick2Call: portal.isClick2Call || entry.isClick2Call,
+      customerAttended: portal.customerAnswered ?? entry.customerAttended,
       portalDialedAgents: portal.dialedAgents.length > 0 ? portal.dialedAgents : undefined,
     };
   });
@@ -541,6 +544,9 @@ export async function syncIvrCallLogs(options?: {
           ext: paAgent?.ext_no ? String(paAgent.ext_no) : crmUser?.ivr_extension || undefined,
           phone: paAgent?.phone ? String(paAgent.phone) : crmUser?.phone || undefined,
           answered: pa.answered,
+          ...(log.isClick2Call
+            ? { isClick2Call: true, customerAnswered: log.customerAttended }
+            : {}),
         };
       });
     } else {
@@ -828,7 +834,8 @@ export async function syncIvrCallLogs(options?: {
 
       for (const candidate of existingRowsList) {
         if (!candidate.id) continue;
-        if (incomingCallIds.has(String(candidate.ivr_call_id || ''))) continue;
+        const isInPortal = portalMap.has(String(candidate.ivr_call_id || ''));
+        if (candidate.direction === 'inbound' ? isInPortal : incomingCallIds.has(String(candidate.ivr_call_id || ''))) continue;
         if (candidate.call_flow_name && String(candidate.call_flow_name).trim() !== '') continue;
         if (candidate.outcome && String(candidate.outcome).trim() !== '' && String(candidate.outcome).toLowerCase() !== 'new') continue;
         if (candidate.notes && String(candidate.notes).trim() !== '') continue;
@@ -844,9 +851,9 @@ export async function syncIvrCallLogs(options?: {
         );
         if (candPhone10.length < 7) continue;
 
-        const hasCanonicalSibling = Array.from(existingMap.values()).some((canon) => {
+        const hasCanonicalSibling = existingRowsList.some((canon) => {
           if (canon.id && canon.id === candidate.id) return false;
-          if (!incomingCallIds.has(String(canon.ivr_call_id || ''))) return false;
+          if (canon.direction === 'inbound' ? !portalMap.has(String(canon.ivr_call_id || '')) : !incomingCallIds.has(String(canon.ivr_call_id || ''))) return false;
           if (canon.direction !== candidate.direction) return false;
           const canonPhone10 = last10(
             canon.direction === 'outbound'
