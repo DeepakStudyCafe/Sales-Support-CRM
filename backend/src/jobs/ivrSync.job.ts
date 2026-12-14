@@ -817,35 +817,66 @@ export async function syncIvrCallLogs(options?: {
   }
   const insertedCount = pendingInserts.length;
 
-  // Clean up any pre-existing orphan webhook shells (non-numeric ivr_call_id, no flow, no notes) superseded by canonical recordid rows
-  if (cols.call_flow_name) {
+  // Clean up orphan webhook duplicates inside the synced window whenever portal records were fetched
+  // (removes un-enriched shell rows not present in IVR when a canonical enriched row exists for the same caller within ±300s)
+  if (cols.call_flow_name && portalMap.size > 0) {
     try {
-      await pool
-        .request()
-        .input('fromDt', sql.DateTime2, new Date(`${fromDate}T00:00:00Z`))
-        .query(`
-          DELETE dup
-          FROM calls dup
-          WHERE dup.initiated_at >= @fromDt
-            AND (dup.ivr_call_id LIKE '%[^0-9]%' OR LEN(ISNULL(dup.ivr_call_id, '')) >= 10)
-            AND (dup.call_flow_name IS NULL OR LTRIM(RTRIM(dup.call_flow_name)) = '')
-            AND (dup.recording_url IS NULL OR LTRIM(RTRIM(dup.recording_url)) = '')
-            AND (dup.outcome IS NULL OR LTRIM(RTRIM(dup.outcome)) = '')
-            AND (dup.notes IS NULL OR LTRIM(RTRIM(dup.notes)) = '')
-            AND EXISTS (
-              SELECT 1 FROM calls canon
-              WHERE canon.id <> dup.id
-                AND canon.direction = dup.direction
-                AND canon.call_flow_name IS NOT NULL
-                AND canon.ivr_call_id NOT LIKE '%[^0-9]%'
-                AND LEN(canon.ivr_call_id) < 10
-                AND LEN(ISNULL(dup.caller_number, '')) >= 7
-                AND RIGHT(REPLACE(REPLACE(canon.caller_number, '+', ''), ' ', ''), 10) = RIGHT(REPLACE(REPLACE(dup.caller_number, '+', ''), ' ', ''), 10)
-                AND ABS(DATEDIFF(second, canon.initiated_at, dup.initiated_at)) <= 180
-            )
-        `);
-    } catch {
-      // Non-fatal cleanup guard
+      const fromMs = new Date(`${fromDate}T00:00:00Z`).getTime();
+      const toMs = new Date(`${toDate}T23:59:59Z`).getTime();
+      const orphanIdsToDelete: string[] = [];
+
+      for (const candidate of existingMap.values()) {
+        if (!candidate.id) continue;
+        if (incomingCallIds.has(String(candidate.ivr_call_id || ''))) continue;
+        if (candidate.call_flow_name && String(candidate.call_flow_name).trim() !== '') continue;
+        if (candidate.outcome && String(candidate.outcome).trim() !== '' && String(candidate.outcome).toLowerCase() !== 'new') continue;
+        if (candidate.notes && String(candidate.notes).trim() !== '') continue;
+        if (Number(candidate.ivr_duration || 0) > 0 || Number(candidate.ring_duration || 0) > 0) continue;
+        if (candidate.disconnected_by && String(candidate.disconnected_by).trim() !== '') continue;
+
+        const candMs = candidate.initiated_at ? new Date(candidate.initiated_at).getTime() : 0;
+        if (!candMs || candMs < fromMs || candMs > toMs) continue;
+
+        const candPhone10 = last10(
+          candidate.direction === 'outbound'
+            ? candidate.customer_number || candidate.caller_number
+            : candidate.caller_number || candidate.customer_number
+        );
+        if (candPhone10.length < 7) continue;
+
+        const hasCanonicalSibling = Array.from(existingMap.values()).some((canon) => {
+          if (!canon.id || canon.id === candidate.id) return false;
+          if (!incomingCallIds.has(String(canon.ivr_call_id || ''))) return false;
+          if (canon.direction !== candidate.direction) return false;
+          const canonPhone10 = last10(
+            canon.direction === 'outbound'
+              ? canon.customer_number || canon.caller_number
+              : canon.caller_number || canon.customer_number
+          );
+          if (canonPhone10 !== candPhone10) return false;
+          const canonMs = canon.initiated_at ? new Date(canon.initiated_at).getTime() : 0;
+          return canonMs > 0 && Math.abs(canonMs - candMs) <= 300_000;
+        });
+
+        if (hasCanonicalSibling) {
+          orphanIdsToDelete.push(candidate.id);
+        }
+      }
+
+      if (orphanIdsToDelete.length > 0) {
+        for (let i = 0; i < orphanIdsToDelete.length; i += 25) {
+          const chunk = orphanIdsToDelete.slice(i, i + 25);
+          const reqDel = pool.request();
+          const ph = chunk.map((idVal, idx) => {
+            reqDel.input(`oid${idx}`, sql.UniqueIdentifier, idVal);
+            return `@oid${idx}`;
+          });
+          await reqDel.query(`DELETE FROM calls WHERE id IN (${ph.join(', ')})`);
+        }
+        logger.info('Cleaned orphan webhook duplicate rows', { deletedCount: orphanIdsToDelete.length, fromDate, toDate });
+      }
+    } catch (cleanErr: any) {
+      logger.warn('Orphan call cleanup warning', { error: cleanErr?.message });
     }
   }
 

@@ -2067,7 +2067,7 @@ export const handleWebhook = async (req: Request, res: Response) => {
       existingRow = byProviderId.recordset[0];
     }
 
-    // Correlate webhook events that arrive with a sip/temp call_id when the canonical recordid row already exists within ±180s
+    // Correlate webhook events that arrive with a sip/temp call_id when a canonical row already exists within ±300s
     if (!existingRow && contactLookupPhone) {
       const l10Phone = getLast10(contactLookupPhone);
       if (l10Phone.length >= 7) {
@@ -2081,7 +2081,7 @@ export const handleWebhook = async (req: Request, res: Response) => {
             FROM calls
             WHERE direction = @dir
               AND (caller_number LIKE @p10 OR customer_number LIKE @p10)
-              AND ABS(DATEDIFF(second, initiated_at, @initAt)) <= 180
+              AND ABS(DATEDIFF(second, initiated_at, @initAt)) <= 300
             ORDER BY CASE WHEN ivr_call_id NOT LIKE '%[^0-9]%' THEN 0 ELSE 1 END ASC,
                      ABS(DATEDIFF(second, initiated_at, @initAt)) ASC
           `);

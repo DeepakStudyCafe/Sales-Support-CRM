@@ -405,7 +405,7 @@ class IVRPortalSyncService {
           },
           maxRedirects: 0,
           validateStatus: () => true,
-          timeout: 20000,
+          timeout: 15000,
         });
 
         if (res.status === 302 || res.status === 303 || res.status === 401 || typeof res.data === 'string') {
@@ -419,7 +419,7 @@ class IVRPortalSyncService {
             },
             maxRedirects: 0,
             validateStatus: () => true,
-            timeout: 20000,
+            timeout: 15000,
           });
         }
       } catch (pageErr: any) {
@@ -542,7 +542,7 @@ class IVRPortalSyncService {
     const startIso = (options?.fromDate || startDtDefault.toISOString().slice(0, 10)).slice(0, 10);
     const maxRows = options?.maxRows || 3000;
 
-    // Split multi-week historical ranges into 7-day windows so PHP DataTables OFFSET queries stay fast
+    // Split date ranges into compact 2-day windows so PHP DataTables queries finish rapidly without timeouts
     const slices: Array<{ s: string; e: string }> = [];
     let cursor = new Date(`${startIso}T00:00:00Z`).getTime();
     const endMs = new Date(`${endIso}T00:00:00Z`).getTime();
@@ -550,7 +550,7 @@ class IVRPortalSyncService {
       slices.push({ s: startIso, e: endIso });
     } else {
       while (cursor <= endMs) {
-        const sliceEnd = Math.min(endMs, cursor + 6 * 86400000);
+        const sliceEnd = Math.min(endMs, cursor + 1 * 86400000);
         slices.push({
           s: new Date(cursor).toISOString().slice(0, 10),
           e: new Date(sliceEnd).toISOString().slice(0, 10),
@@ -578,6 +578,12 @@ class IVRPortalSyncService {
         }
         totalIn += inRes.rows.length;
 
+        if (inRes.timedOut) {
+          consecutiveTimeouts += 1;
+          if (consecutiveTimeouts >= 1) break;
+          continue;
+        }
+
         const outRes = await this.fetchAjaxTable('/call_logs/ajaxdata_outgoing', dateRange, remaining);
         for (const row of outRes.rows) {
           const parsed = this.parseRow(row, 'outbound');
@@ -587,9 +593,9 @@ class IVRPortalSyncService {
         }
         totalOut += outRes.rows.length;
 
-        if (inRes.timedOut && outRes.timedOut) {
+        if (outRes.timedOut) {
           consecutiveTimeouts += 1;
-          if (consecutiveTimeouts >= 2) break;
+          if (consecutiveTimeouts >= 1) break;
         } else {
           consecutiveTimeouts = 0;
         }
