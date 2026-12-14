@@ -187,7 +187,7 @@ export function IvrPortalSettingsTabs({
     try {
       const [psRes, flowRes, contactRes] = await Promise.all([
         api.get('/ivr/portal-settings'),
-        api.get('/ivr/flows').catch(() => ({ data: { data: [] } })),
+        api.get('/ivr/call-flows').catch(() => ({ data: { data: [] } })),
         api.get('/ivr/contacts').catch(() => ({ data: { data: [] } })),
       ]);
       const data = psRes.data?.data || {};

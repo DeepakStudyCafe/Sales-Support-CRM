@@ -376,13 +376,13 @@ class IVRPortalSyncService {
   private async fetchAjaxTable(
     endpoint: string,
     searchByDate: string,
-    maxRows = 3000
+    maxRows = 1500
   ): Promise<any[]> {
     const auth = await this.authenticate();
     if (!auth) return [];
 
     const allRows: any[] = [];
-    const pageSize = 500;
+    const pageSize = 100;
     let start = 0;
     let draw = 1;
 
@@ -394,30 +394,42 @@ class IVRPortalSyncService {
         searchByDate,
       }).toString();
 
-      let res = await axios.post(`${auth.url}${endpoint}`, params, {
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-          'X-Requested-With': 'XMLHttpRequest',
-          Cookie: auth.cookieHeader,
-        },
-        maxRedirects: 0,
-        validateStatus: () => true,
-        timeout: 30000,
-      });
-
-      if (res.status === 302 || res.status === 303 || res.status === 401 || typeof res.data === 'string') {
-        const refreshed = await this.authenticate(true);
-        if (!refreshed) break;
-        res = await axios.post(`${refreshed.url}${endpoint}`, params, {
+      let res;
+      try {
+        res = await axios.post(`${auth.url}${endpoint}`, params, {
           headers: {
             'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
             'X-Requested-With': 'XMLHttpRequest',
-            Cookie: refreshed.cookieHeader,
+            Cookie: auth.cookieHeader,
           },
           maxRedirects: 0,
           validateStatus: () => true,
           timeout: 30000,
         });
+
+        if (res.status === 302 || res.status === 303 || res.status === 401 || typeof res.data === 'string') {
+          const refreshed = await this.authenticate(true);
+          if (!refreshed) break;
+          res = await axios.post(`${refreshed.url}${endpoint}`, params, {
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+              'X-Requested-With': 'XMLHttpRequest',
+              Cookie: refreshed.cookieHeader,
+            },
+            maxRedirects: 0,
+            validateStatus: () => true,
+            timeout: 30000,
+          });
+        }
+      } catch (pageErr: any) {
+        logger.warn('IVR portal ajax page fetch interrupted', {
+          endpoint,
+          searchByDate,
+          start,
+          collected: allRows.length,
+          error: pageErr?.message,
+        });
+        break;
       }
 
       if (res.status >= 400 || !res.data || !Array.isArray(res.data.aaData)) {
@@ -522,33 +534,66 @@ class IVRPortalSyncService {
     const creds = await this.getCredentials();
     if (!creds.configured) return result;
 
-    const dateRange = toUsDateRange(options?.fromDate, options?.toDate);
+    const nowIst = new Date(Date.now() + 5.5 * 3600 * 1000);
+    const endIso = (options?.toDate || nowIst.toISOString().slice(0, 10)).slice(0, 10);
+    const startDtDefault = new Date(nowIst.getTime() - 7 * 86400000);
+    const startIso = (options?.fromDate || startDtDefault.toISOString().slice(0, 10)).slice(0, 10);
     const maxRows = options?.maxRows || 3000;
 
-    try {
-      const [inRows, outRows] = await Promise.all([
-        this.fetchAjaxTable('/call_logs/ajaxdata', dateRange, maxRows),
-        this.fetchAjaxTable('/call_logs/ajaxdata_outgoing', dateRange, maxRows),
-      ]);
+    // Split multi-week historical ranges into 7-day windows so PHP DataTables OFFSET queries stay fast
+    const slices: Array<{ s: string; e: string }> = [];
+    let cursor = new Date(`${startIso}T00:00:00Z`).getTime();
+    const endMs = new Date(`${endIso}T00:00:00Z`).getTime();
+    if (Number.isNaN(cursor) || Number.isNaN(endMs) || cursor > endMs) {
+      slices.push({ s: startIso, e: endIso });
+    } else {
+      while (cursor <= endMs) {
+        const sliceEnd = Math.min(endMs, cursor + 6 * 86400000);
+        slices.push({
+          s: new Date(cursor).toISOString().slice(0, 10),
+          e: new Date(sliceEnd).toISOString().slice(0, 10),
+        });
+        cursor = sliceEnd + 86400000;
+      }
+    }
 
-      for (const row of inRows) {
-        const parsed = this.parseRow(row, 'inbound');
-        if (parsed) result.set(parsed.recordId, parsed);
-      }
-      for (const row of outRows) {
-        const parsed = this.parseRow(row, 'outbound');
-        if (parsed && !result.has(parsed.recordId)) {
-          result.set(parsed.recordId, parsed);
+    let totalIn = 0;
+    let totalOut = 0;
+
+    try {
+      // Process most recent date slices first so recent calls are always prioritized
+      for (const slice of slices.reverse()) {
+        if (result.size >= maxRows) break;
+        const dateRange = toUsDateRange(slice.s, slice.e);
+        const remaining = maxRows - result.size;
+
+        // Sequential fetch prevents CodeIgniter ci_session lock contention across concurrent requests
+        const inRows = await this.fetchAjaxTable('/call_logs/ajaxdata', dateRange, remaining);
+        for (const row of inRows) {
+          const parsed = this.parseRow(row, 'inbound');
+          if (parsed) result.set(parsed.recordId, parsed);
         }
+        totalIn += inRows.length;
+
+        const outRows = await this.fetchAjaxTable('/call_logs/ajaxdata_outgoing', dateRange, remaining);
+        for (const row of outRows) {
+          const parsed = this.parseRow(row, 'outbound');
+          if (parsed && !result.has(parsed.recordId)) {
+            result.set(parsed.recordId, parsed);
+          }
+        }
+        totalOut += outRows.length;
       }
+
       logger.info('IVR portal call log enrichment fetched', {
-        inboundCount: inRows.length,
-        outboundCount: outRows.length,
+        inboundCount: totalIn,
+        outboundCount: totalOut,
         mappedTotal: result.size,
-        dateRange,
+        slices: slices.length,
+        range: `${startIso}..${endIso}`,
       });
     } catch (err: any) {
-      logger.warn('IVR portal call log fetch failed', { error: err?.message });
+      logger.warn('IVR portal call log fetch failed', { error: err?.message, collected: result.size });
     }
 
     return result;

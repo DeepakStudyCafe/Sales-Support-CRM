@@ -822,11 +822,21 @@ export class IvrSyncEngine {
     try {
       await getCallsColumnSupport();
       const pool = getPool();
-      const oldestRes = await pool.request().query<{ oldest: Date | null }>(
-        'SELECT MIN(initiated_at) as oldest FROM calls'
+      const oldestRes = await pool.request().query<{ oldest: Date | null; unenriched: number }>(
+        `SELECT
+           MIN(initiated_at) as oldest,
+           SUM(CASE WHEN initiated_at >= DATEADD(day, -30, GETUTCDATE()) AND (call_flow_name IS NULL OR disconnected_by IS NULL) THEN 1 ELSE 0 END) as unenriched
+         FROM calls`
       );
       const oldest = oldestRes.recordset[0]?.oldest;
-      if (!oldest || new Date(oldest).getTime() > new Date('2026-10-15T00:00:00Z').getTime()) {
+      const unenrichedCount = Number(oldestRes.recordset[0]?.unenriched || 0);
+      const portalCreds = await ivrPortalSyncService.getCredentials();
+      const needsHistoricalSync =
+        !oldest ||
+        new Date(oldest).getTime() > new Date('2026-10-15T00:00:00Z').getTime() ||
+        (portalCreds.configured && unenrichedCount > 20);
+
+      if (needsHistoricalSync) {
         const todayStr = new Date().toISOString().split('T')[0];
         const res = await syncIvrCallLogs({ fromDate: '2026-10-01', toDate: todayStr, fullHistory: true });
         logger.info('Historical IVR backfill completed', res);

@@ -2,15 +2,18 @@ import { getPool } from './database';
 import { logger } from '../utils/logger';
 
 let initialized = false;
+let initPromise: Promise<void> | null = null;
 
 /**
  * Ensures all IVR enhancement columns and tables exist idempotently.
  */
 export async function ensureIvrSchema(): Promise<void> {
   if (initialized) return;
+  if (initPromise) return initPromise;
 
-  try {
-    const pool = getPool();
+  initPromise = (async () => {
+    try {
+      const pool = getPool();
 
     const ddlStatements = [
       // Lead batch column compatibility
@@ -397,7 +400,13 @@ export async function ensureIvrSchema(): Promise<void> {
     await ensureDefaultOrgStructure(pool);
     await seedRealIvrPortalRulesIfEmpty(pool);
 
-    initialized = ddlErrors === 0;
+    const verifyRes = await pool.request().query<{ n: number | null; c: number | null }>(`
+      SELECT
+        OBJECT_ID('ivr_note_statuses', 'U') AS n,
+        OBJECT_ID('ivr_contacts', 'U') AS c
+    `);
+    const vRow = verifyRes.recordset[0];
+    initialized = ddlErrors === 0 && Boolean(vRow?.n) && Boolean(vRow?.c);
     logger.info(
       initialized
         ? '✅ IVR schema enhancements verified/applied successfully'
@@ -405,7 +414,12 @@ export async function ensureIvrSchema(): Promise<void> {
     );
   } catch (err: any) {
     logger.warn('⚠️ IVR schema initialization deferred/warning', { error: err.message });
+  } finally {
+    initPromise = null;
   }
+  })();
+
+  return initPromise;
 }
 
 export interface CallsColumnSupport {

@@ -1,11 +1,12 @@
 import { Router, Request, Response } from 'express';
 import { getPool, sql } from '../config/database';
 import { env } from '../config/environment';
-import { getCallsColumnSupport } from '../config/ivrSchema';
+import { ensureIvrSchema, getCallsColumnSupport } from '../config/ivrSchema';
 import { sendSuccess, sendError } from '../utils/response';
 import { requirePermission } from '../middleware/permission.middleware';
 import { ivrService } from '../integrations/ivr.service';
 import { ivrPortalSyncService } from '../integrations/ivrPortalSync.service';
+import { syncIvrCallLogs } from '../jobs/ivrSync.job';
 import { emitToRole } from '../events/socket.server';
 import { parseDateFrom, parseDateTo } from '../utils/date';
 
@@ -279,7 +280,7 @@ router.delete('/call-routers/:id', requirePermission('calling', 'ivr-settings', 
 // 3. CALL FLOWS (BASIC & ADVANCE BUILDER)
 // =========================================================================
 
-router.get('/call-flows', requirePermission('calling', 'ivr-settings', 'view'), async (_req: Request, res: Response) => {
+const handleListCallFlows = async (_req: Request, res: Response) => {
   try {
     const pool = getPool();
     const result = await pool.request().query(`
@@ -292,7 +293,10 @@ router.get('/call-flows', requirePermission('calling', 'ivr-settings', 'view'), 
   } catch (err: any) {
     sendError(res, err.message, 500);
   }
-});
+};
+
+router.get('/call-flows', requirePermission('calling', 'ivr-settings', 'view'), handleListCallFlows);
+router.get('/flows', requirePermission('calling', 'ivr-settings', 'view'), handleListCallFlows);
 
 router.post('/call-flows', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
   const b = req.body || {};
@@ -2156,6 +2160,7 @@ router.get('/api-logs', requirePermission('calling', 'ivr-settings', 'view'), as
 // Lightweight Note Statuses + Call Tags fetch for Call Logs modal & filters
 router.get('/note-statuses', requirePermission('calling', 'history', 'view'), async (_req: Request, res: Response) => {
   try {
+    await ensureIvrSchema();
     const pool = getPool();
     const [nsRes, tagRes] = await Promise.all([
       pool.request().query("SELECT id, status_name, ask_datetime, sort_order FROM ivr_note_statuses WHERE is_active = 1 AND LOWER(LTRIM(RTRIM(status_name))) <> 'new' ORDER BY sort_order ASC, status_name ASC"),
@@ -2170,6 +2175,7 @@ router.get('/note-statuses', requirePermission('calling', 'history', 'view'), as
 // Unified GET for all IVR Portal Settings & Rule tables
 router.get('/portal-settings', requirePermission('calling', 'ivr-settings', 'view'), async (_req: Request, res: Response) => {
   try {
+    await ensureIvrSchema();
     const pool = getPool();
     const [settRes, nsRes, tagRes, flowMapRes, acaRes, ipRes, permRes, varRes, smtpRes, apiCreds, portalCreds] = await Promise.all([
       pool.request().query<{ key: string; value: string }>("SELECT [key], [value] FROM settings WHERE category = 'ivr_rules'"),
@@ -2588,6 +2594,7 @@ router.delete('/smtp-configs/:id', requirePermission('calling', 'ivr-settings', 
 // Sync Note Statuses live from IVR Portal + /api/get_call_status
 router.post('/note-statuses/sync', requirePermission('calling', 'ivr-settings', 'edit'), async (_req: Request, res: Response) => {
   try {
+    await ensureIvrSchema();
     const pool = getPool();
     await pool.request().query("DELETE FROM ivr_note_statuses WHERE LOWER(LTRIM(RTRIM(status_name))) = 'new'");
     const portalSnap = await ivrPortalSyncService.fetchPortalSettingsSnapshot().catch(() => null);
@@ -2622,6 +2629,7 @@ router.post('/note-statuses/sync', requirePermission('calling', 'ivr-settings', 
 // Full One-Click Live Sync for ALL 12 IVR Settings Sections & Metadata
 router.post('/portal/sync-all', requirePermission('calling', 'ivr-settings', 'edit'), async (_req: Request, res: Response) => {
   try {
+    await ensureIvrSchema();
     const pool = getPool();
     const portalSnap = await ivrPortalSyncService.fetchPortalSettingsSnapshot();
     if (!portalSnap) {
@@ -2733,6 +2741,11 @@ router.post('/portal/sync-all', requirePermission('calling', 'ivr-settings', 'ed
       },
       'Synced all IVR Portal settings from live IVR dashboard'
     );
+
+    // Kick off non-blocking recent CDR enrichment so newly synced rules/statuses reflect in Call Logs
+    const todayStr = new Date().toISOString().split('T')[0];
+    const twoWeeksAgo = new Date(Date.now() - 14 * 86400000).toISOString().split('T')[0];
+    void syncIvrCallLogs({ fromDate: twoWeeksAgo, toDate: todayStr }).catch(() => {});
   } catch (err: any) {
     sendError(res, err.message, 500);
   }
@@ -2751,6 +2764,7 @@ router.get('/voicebots', requirePermission('calling', 'ivr-settings', 'view'), a
 // IVR Contacts Directory (with Dedicated Agent mapping)
 router.get('/contacts', requirePermission('calling', 'ivr-settings', 'view'), async (_req: Request, res: Response) => {
   try {
+    await ensureIvrSchema();
     const r = await getPool().request().query('SELECT * FROM ivr_contacts ORDER BY created_at DESC');
     sendSuccess(res, r.recordset || []);
   } catch (err: any) {
