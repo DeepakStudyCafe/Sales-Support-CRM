@@ -2496,4 +2496,86 @@ router.delete('/smtp-configs/:id', requirePermission('calling', 'ivr-settings', 
   }
 });
 
+// Sync Note Statuses live from IVR Solutions (GET /api/get_call_status)
+router.post('/note-statuses/sync', requirePermission('calling', 'ivr-settings', 'edit'), async (_req: Request, res: Response) => {
+  try {
+    const pool = getPool();
+    const remote = await ivrService.getNoteStatuses();
+    let synced = 0;
+    for (let i = 0; i < remote.length; i++) {
+      const name = remote[i].name;
+      if (!name) continue;
+      await pool
+        .request()
+        .input('status_name', sql.NVarChar, name)
+        .input('sort_order', sql.Int, i + 2)
+        .query(`
+          IF NOT EXISTS (SELECT 1 FROM ivr_note_statuses WHERE status_name = @status_name)
+            INSERT INTO ivr_note_statuses (status_name, ask_datetime, sort_order) VALUES (@status_name, 1, @sort_order)
+        `);
+      synced++;
+    }
+    const allRes = await pool.request().query('SELECT * FROM ivr_note_statuses ORDER BY sort_order ASC, status_name ASC');
+    sendSuccess(res, { synced, items: allRes.recordset }, `Synced ${synced} note statuses from IVR Solutions`);
+  } catch (err: any) {
+    sendError(res, err.message, 500);
+  }
+});
+
+// AI Voice Bots directory (live from IVR Solutions GET /v1/get_voicebots)
+router.get('/voicebots', requirePermission('calling', 'ivr-settings', 'view'), async (_req: Request, res: Response) => {
+  try {
+    const bots = await ivrService.getVoicebots();
+    sendSuccess(res, bots);
+  } catch (err: any) {
+    sendError(res, err.message, 500);
+  }
+});
+
+// IVR Contacts Directory (with Dedicated Agent mapping)
+router.get('/contacts', requirePermission('calling', 'ivr-settings', 'view'), async (_req: Request, res: Response) => {
+  try {
+    const r = await getPool().request().query('SELECT * FROM ivr_contacts ORDER BY created_at DESC');
+    sendSuccess(res, r.recordset || []);
+  } catch (err: any) {
+    sendError(res, err.message, 500);
+  }
+});
+
+router.post('/contacts', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
+  const b = req.body || {};
+  const phone = String(b.phone || '').trim();
+  if (!phone) { sendError(res, 'Phone number is required', 400); return; }
+  try {
+    const r = await getPool()
+      .request()
+      .input('country_code', sql.NVarChar, String(b.country_code || '+91'))
+      .input('phone', sql.NVarChar, phone)
+      .input('name', sql.NVarChar, b.name ? String(b.name).trim() : null)
+      .input('dedicated_agent_ext', sql.NVarChar, b.dedicated_agent_ext ? String(b.dedicated_agent_ext).trim() : null)
+      .input('dedicated_agent_name', sql.NVarChar, b.dedicated_agent_name ? String(b.dedicated_agent_name).trim() : null)
+      .query(`
+        IF EXISTS (SELECT 1 FROM ivr_contacts WHERE phone = @phone)
+          UPDATE ivr_contacts SET country_code = @country_code, name = @name, dedicated_agent_ext = @dedicated_agent_ext, dedicated_agent_name = @dedicated_agent_name
+          OUTPUT INSERTED.* WHERE phone = @phone
+        ELSE
+          INSERT INTO ivr_contacts (country_code, phone, name, dedicated_agent_ext, dedicated_agent_name)
+          OUTPUT INSERTED.* VALUES (@country_code, @phone, @name, @dedicated_agent_ext, @dedicated_agent_name)
+      `);
+    sendSuccess(res, r.recordset[0], 'IVR contact saved', 201);
+  } catch (err: any) {
+    sendError(res, err.message, 500);
+  }
+});
+
+router.delete('/contacts/:id', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
+  if (!isUuid(req.params.id)) { sendError(res, 'Invalid ID', 400); return; }
+  try {
+    await getPool().request().input('id', sql.UniqueIdentifier, req.params.id).query('DELETE FROM ivr_contacts WHERE id = @id');
+    sendSuccess(res, null, 'IVR contact deleted');
+  } catch (err: any) {
+    sendError(res, err.message, 500);
+  }
+});
+
 export default router;

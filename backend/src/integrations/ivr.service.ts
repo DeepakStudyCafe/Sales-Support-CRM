@@ -752,7 +752,6 @@ export class IVRService {
       });
       return this.extractArray(response.data).filter((item) => {
         if (!item || typeof item !== 'object') return false;
-        // IVR Solutions /api/get_call_status may return disposition status options ({ id, name }) instead of live calls
         return Boolean(
           item.client_no ||
           item.caller_number ||
@@ -770,6 +769,53 @@ export class IVRService {
       });
     } catch {
       return [];
+    }
+  }
+
+  /** Fetch real IVR disposition / call note statuses configured on IVR Solutions (GET /api/get_call_status). */
+  async getNoteStatuses(): Promise<Array<{ id: string; name: string }>> {
+    const creds = await this.getCredentials();
+    if (!creds.token) return [];
+    try {
+      const response = await axios.get(`${creds.baseUrl}/api/get_call_status`, {
+        headers: this.getHeaders(creds.token),
+        timeout: 12000,
+      });
+      return this.extractArray(response.data)
+        .filter((item) => item && typeof item === 'object' && item.name && !item.client_no && !item.call_time)
+        .map((item) => ({ id: String(item.id || ''), name: String(item.name).trim() }));
+    } catch {
+      return [];
+    }
+  }
+
+  /** Fetch registered AI Voicebots from IVR Solutions (GET /v1/get_voicebots). */
+  async getVoicebots(): Promise<any[]> {
+    const creds = await this.getCredentials();
+    if (!creds.token) return [];
+    try {
+      const response = await axios.get(`${creds.baseUrl}/v1/get_voicebots`, {
+        headers: this.getHeaders(creds.token),
+        timeout: 12000,
+      });
+      return this.extractArray(response.data);
+    } catch {
+      return [];
+    }
+  }
+
+  /** Fetch extension -> agent name lookup map (GET /api/get_extension). */
+  async getExtensionMap(): Promise<Record<string, string>> {
+    const creds = await this.getCredentials();
+    if (!creds.token) return {};
+    try {
+      const response = await axios.get(`${creds.baseUrl}/api/get_extension`, {
+        headers: this.getHeaders(creds.token),
+        timeout: 10000,
+      });
+      return response.data?.exts && typeof response.data.exts === 'object' ? response.data.exts : {};
+    } catch {
+      return {};
     }
   }
 

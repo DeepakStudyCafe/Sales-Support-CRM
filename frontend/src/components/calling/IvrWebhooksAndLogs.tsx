@@ -190,8 +190,10 @@ export function IvrWebhooksAndLogs() {
                 <SelectItem value="all">All Log Types</SelectItem>
                 <SelectItem value="Api">API Calls</SelectItem>
                 <SelectItem value="Webhook">Inbound Webhook</SelectItem>
-                <SelectItem value="CallFlow">CallFlow Execution</SelectItem>
-                <SelectItem value="After Call">After Call Hook</SelectItem>
+                <SelectItem value="CallFlow">CallFlow API Logs</SelectItem>
+                <SelectItem value="After Call">After Call API Logs</SelectItem>
+                <SelectItem value="FunctionsCall">FunctionsCall Logs</SelectItem>
+                <SelectItem value="ConditionCheck">Condition Check Logs</SelectItem>
               </SelectContent>
             </Select>
             <Button size="sm" variant="outline" className="h-8 text-xs gap-1" onClick={loadData}>

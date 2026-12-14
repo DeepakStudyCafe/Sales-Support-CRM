@@ -37,6 +37,8 @@ import {
   Eye,
   GitBranch,
   UserCheck,
+  Phone,
+  MessageCircle,
 } from 'lucide-react';
 
 export type CallLogsMode = 'inbound' | 'outbound' | 'missed' | 'history';
@@ -135,6 +137,38 @@ const formatYmdToDdMmYy = (ymd?: string): string => {
   return `${d}/${m}/${y.slice(-2)}`;
 };
 
+const formatIvrCallTime = (dateStr?: string | null): string => {
+  if (!dateStr) return '-';
+  const d = new Date(dateStr);
+  if (isNaN(d.getTime())) return '-';
+  const parts = new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+    day: '2-digit',
+    month: 'long',
+  }).formatToParts(d);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value || '';
+  const dayPeriod = get('dayPeriod').toLowerCase().replace(/\s+/g, '');
+  return `${get('hour')}:${get('minute')}${dayPeriod} ${get('day')} ${get('month')}`;
+};
+
+const formatFollowupBadge = (dateStr?: string | null): string => {
+  if (!dateStr) return '';
+  const d = new Date(dateStr);
+  if (isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  }).format(d);
+};
+
 const formatDur = (seconds?: number | null): string => {
   const sec = Math.max(0, Math.round(Number(seconds || 0)));
   const m = Math.floor(sec / 60);
@@ -213,7 +247,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
   // Modals
   const [noteModalOpen, setNoteModalOpen] = useState(false);
   const [selectedCall, setSelectedCall] = useState<any>(null);
-  const [noteForm, setNoteForm] = useState({ outcome: '', callTag: '', notes: '' });
+  const [noteForm, setNoteForm] = useState({ outcome: '', callTag: '', notes: '', followupAt: '' });
 
   const [transcriptModalOpen, setTranscriptModalOpen] = useState(false);
   const [transcriptCall, setTranscriptCall] = useState<any>(null);
@@ -450,10 +484,12 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
 
   const openNoteModal = (call: any) => {
     setSelectedCall(call);
+    const isoFollowup = call.followup_at ? new Date(call.followup_at).toISOString().slice(0, 16) : '';
     setNoteForm({
-      outcome: call.outcome || '',
+      outcome: call.outcome || 'New',
       callTag: call.call_tag || '',
       notes: call.notes || '',
+      followupAt: isoFollowup,
     });
     setNoteModalOpen(true);
   };
@@ -461,7 +497,12 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
   const saveNote = async () => {
     if (!selectedCall) return;
     try {
-      await api.patch(`/calls/${selectedCall.id}/note`, noteForm);
+      await api.patch(`/calls/${selectedCall.id}/note`, {
+        outcome: noteForm.outcome,
+        callTag: noteForm.callTag,
+        notes: noteForm.notes,
+        followupAt: noteForm.followupAt || null,
+      });
       toast.success('Call disposition & notes updated');
       setNoteModalOpen(false);
       fetchData();
@@ -1179,6 +1220,10 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
                       ? `${c.contact_email.slice(0, 17)}...`
                       : c.contact_email
                     : '';
+                  const ivrCallTimeText = formatIvrCallTime(callTimestamp);
+                  const followupText = formatFollowupBadge(c.followup_at);
+                  const waDigits = String(phone || '').replace(/\D/g, '');
+                  const waNumber = waDigits.length === 10 ? `91${waDigits}` : waDigits;
                   const resolvedAgentDisplay =
                     c.agent_name ||
                     (Array.isArray(c.dialed_agents) && c.dialed_agents.length > 0
@@ -1215,21 +1260,39 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
                               {phone || '-'}
                             </button>
                             {phone && (
-                              <button
-                                type="button"
-                                onClick={() => handleCopy(phone, `phone-${c.id}`, 'Phone')}
-                                className="text-slate-400 hover:text-indigo-600"
-                                title="Copy phone number"
-                              >
-                                {copiedKey === `phone-${c.id}` ? (
-                                  <Check className="h-3 w-3 text-emerald-600" />
-                                ) : (
-                                  <Copy className="h-3 w-3" />
-                                )}
-                              </button>
+                              <>
+                                <Link
+                                  href={`/calling/click-to-call?phone=${encodeURIComponent(phone)}`}
+                                  className="text-emerald-600 hover:text-emerald-700"
+                                  title="Call via Click2Call"
+                                >
+                                  <Phone className="h-3.5 w-3.5" />
+                                </Link>
+                                <a
+                                  href={`https://wa.me/${waNumber}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-emerald-500 hover:text-emerald-600"
+                                  title="WhatsApp Chat"
+                                >
+                                  <MessageCircle className="h-3.5 w-3.5" />
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopy(phone, `phone-${c.id}`, 'Phone')}
+                                  className="text-slate-400 hover:text-indigo-600"
+                                  title="Copy phone number"
+                                >
+                                  {copiedKey === `phone-${c.id}` ? (
+                                    <Check className="h-3 w-3 text-emerald-600" />
+                                  ) : (
+                                    <Copy className="h-3 w-3" />
+                                  )}
+                                </button>
+                              </>
                             )}
                           </div>
-                          <div className="text-[11px] text-muted-foreground mt-0.5">
+                          <div className="text-[11px] text-foreground mt-0.5">
                             {c.contact_name ? c.contact_name : '(Not in contacts)'}
                           </div>
                         </td>
@@ -1238,13 +1301,8 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
                         <td className="py-2.5 px-3 whitespace-nowrap">{renderStatusCell(c)}</td>
 
                         {/* 4. Call Time */}
-                        <td className="py-2.5 px-3 whitespace-nowrap">
-                          <span className="inline-block px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 font-medium text-[11px]">
-                            {datePart}
-                          </span>
-                          {timePart && (
-                            <div className="text-[11px] font-mono text-teal-700 mt-0.5 pl-0.5">{timePart}</div>
-                          )}
+                        <td className="py-2.5 px-3 whitespace-nowrap font-medium text-foreground">
+                          {ivrCallTimeText}
                         </td>
 
                         {/* 5. Note Status */}
@@ -1253,14 +1311,9 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
                             <button
                               type="button"
                               onClick={() => openNoteModal(c)}
-                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium border transition-colors ${
-                                c.outcome || c.notes
-                                  ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
-                                  : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200/70'
-                              }`}
+                              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide border bg-amber-100/80 text-amber-800 border-amber-200 hover:bg-amber-200/70 transition-colors"
                             >
-                              {c.outcome || (c.notes ? 'Notes' : 'New')}
-                              <Edit3 className="h-2.5 w-2.5" />
+                              {c.outcome || 'NEW'}
                             </button>
                             {c.call_tag && (
                               <Badge variant="outline" className="bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200 text-[10px]">
@@ -1269,8 +1322,13 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
                             )}
                           </div>
                           {c.notes && (
-                            <div className="text-[11px] text-muted-foreground mt-0.5 max-w-[180px] truncate" title={c.notes}>
+                            <div className="text-[11px] text-muted-foreground mt-0.5 max-w-[200px] truncate" title={c.notes}>
                               {c.notes}
+                            </div>
+                          )}
+                          {followupText && (
+                            <div className="text-[11px] text-blue-600 mt-0.5 flex items-center gap-1">
+                              <Clock className="h-3 w-3" /> {followupText}
                             </div>
                           )}
                         </td>
@@ -1358,12 +1416,52 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
 
                   return (
                     <tr key={c.id} className="hover:bg-indigo-50/30 transition-colors">
-                      {/* 1. Caller (with Merged Caller Timeline, Call Count, Copy & Block) */}
+                      {/* 1. Caller (Exact IVR layout: Phone link + Call/WhatsApp/Copy + (Not in contacts)) */}
                       <td className="py-2.5 px-3 whitespace-nowrap">
                         <div className="flex items-center gap-1.5">
-                          <span className="font-semibold text-foreground">{c.contact_name || phone || '-'}</span>
-                          {!c.contact_name && phone && (
-                            <span className="text-[10px] text-muted-foreground">(Not in contacts)</span>
+                          {phone ? (
+                            <button
+                              type="button"
+                              onClick={() => openCallerTimeline(phone)}
+                              className="font-mono font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                              title="Open Caller History & Timeline"
+                            >
+                              {phone}
+                            </button>
+                          ) : (
+                            <span className="text-muted-foreground">-</span>
+                          )}
+                          {phone && (
+                            <>
+                              <Link
+                                href={`/calling/click-to-call?phone=${encodeURIComponent(phone)}`}
+                                className="text-emerald-600 hover:text-emerald-700"
+                                title="Click to Call"
+                              >
+                                <Phone className="h-3.5 w-3.5" />
+                              </Link>
+                              <a
+                                href={`https://wa.me/${waNumber}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-emerald-500 hover:text-emerald-600"
+                                title="WhatsApp Chat"
+                              >
+                                <MessageCircle className="h-3.5 w-3.5" />
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() => handleCopy(phone, `phone-${c.id}`, 'Phone')}
+                                className="text-slate-400 hover:text-indigo-600"
+                                title="Copy phone number"
+                              >
+                                {copiedKey === `phone-${c.id}` ? (
+                                  <Check className="h-3 w-3 text-emerald-600" />
+                                ) : (
+                                  <Copy className="h-3 w-3" />
+                                )}
+                              </button>
+                            </>
                           )}
                           {Number(c.caller_call_count || 0) > 1 && (
                             <button
@@ -1382,32 +1480,9 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
                           )}
                         </div>
                         <div className="flex items-center gap-1.5 mt-0.5 text-[11px]">
-                          {phone ? (
-                            <button
-                              type="button"
-                              onClick={() => openCallerTimeline(phone)}
-                              className="font-mono text-indigo-600 dark:text-indigo-400 hover:underline"
-                              title="Open Caller History & Tracking"
-                            >
-                              {phone}
-                            </button>
-                          ) : (
-                            <span className="text-muted-foreground">-</span>
-                          )}
-                          {phone && (
-                            <button
-                              type="button"
-                              onClick={() => handleCopy(phone, `phone-${c.id}`, 'Phone')}
-                              className="text-slate-400 hover:text-indigo-600"
-                              title="Copy phone number"
-                            >
-                              {copiedKey === `phone-${c.id}` ? (
-                                <Check className="h-3 w-3 text-emerald-600" />
-                              ) : (
-                                <Copy className="h-3 w-3" />
-                              )}
-                            </button>
-                          )}
+                          <span className="text-foreground">
+                            {c.contact_name ? c.contact_name : '(Not in contacts)'}
+                          </span>
                           {c.contact_email && (
                             <>
                               <span className="text-slate-300">•</span>
@@ -1484,30 +1559,20 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
                         {renderStatusCell(c)}
                       </td>
 
-                      {/* 4. Call Time (dd/mm/yy + time) */}
-                      <td className="py-2.5 px-3 whitespace-nowrap">
-                        <span className="inline-block px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 font-medium text-[11px]">
-                          {datePart}
-                        </span>
-                        {timePart && (
-                          <div className="text-[11px] font-mono text-teal-700 mt-0.5 pl-0.5">{timePart}</div>
-                        )}
+                      {/* 4. Call Time (Exact IVR format: 05:14pm 14 December) */}
+                      <td className="py-2.5 px-3 whitespace-nowrap font-medium text-foreground">
+                        {ivrCallTimeText}
                       </td>
 
-                      {/* 5. Note Status */}
+                      {/* 5. Note Status (Uppercase amber pill + Remark + Blue Follow-up timestamp) */}
                       <td className="py-2.5 px-3 whitespace-nowrap">
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => openNoteModal(c)}
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium border transition-colors ${
-                              c.outcome || c.notes
-                                ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
-                                : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200/70'
-                            }`}
+                            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide border bg-amber-100/80 text-amber-800 border-amber-200 hover:bg-amber-200/70 transition-colors"
                           >
-                            {c.outcome || (c.notes ? 'Notes' : 'Add Note')}
-                            <Edit3 className="h-2.5 w-2.5" />
+                            {c.outcome || 'NEW'}
                           </button>
                           {c.call_tag && (
                             <Badge variant="outline" className="bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200 text-[10px]">
@@ -1516,8 +1581,13 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
                           )}
                         </div>
                         {c.notes && (
-                          <div className="text-[11px] text-muted-foreground mt-0.5 max-w-[180px] truncate" title={c.notes}>
+                          <div className="text-[11px] text-muted-foreground mt-0.5 max-w-[200px] truncate" title={c.notes}>
                             {c.notes}
+                          </div>
+                        )}
+                        {followupText && (
+                          <div className="text-[11px] text-blue-600 mt-0.5 flex items-center gap-1">
+                            <Clock className="h-3 w-3" /> {followupText}
                           </div>
                         )}
                       </td>
@@ -1718,6 +1788,15 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
                   placeholder="Call Tag"
                 />
               )}
+            </div>
+            <div>
+              <label className="font-medium block mb-1">Follow-up Date & Time (Optional)</label>
+              <Input
+                type="datetime-local"
+                className="h-9 text-xs"
+                value={noteForm.followupAt}
+                onChange={(e) => setNoteForm({ ...noteForm, followupAt: e.target.value })}
+              />
             </div>
             <div>
               <label className="font-medium block mb-1">Detailed Call Note</label>

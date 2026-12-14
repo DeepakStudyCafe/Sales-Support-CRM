@@ -676,6 +676,7 @@ describe('IVR Solutions Telephony Service', () => {
       analysis_json: false,
       dialed_agents_json: false,
       diversion_number: false,
+      followup_at: false,
     };
 
     const legacyDurationSql = buildCallsTotalDurationSql(legacySchemaCols);
@@ -706,6 +707,7 @@ describe('IVR Solutions Telephony Service', () => {
       analysis_json: true,
       dialed_agents_json: true,
       diversion_number: true,
+      followup_at: true,
     };
 
     const fullDurationSql = buildCallsTotalDurationSql(fullSchemaCols);

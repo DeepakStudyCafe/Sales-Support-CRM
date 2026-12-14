@@ -48,6 +48,12 @@ export default function ClickToCallPage() {
     }
   }, [user]);
   const [customerPhone, setCustomerPhone] = useState('');
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const qp = new URLSearchParams(window.location.search).get('phone');
+      if (qp) setCustomerPhone(qp);
+    }
+  }, []);
   const [selectedDid, setSelectedDid] = useState('');
   const [isCalling, setIsCalling] = useState(false);
 

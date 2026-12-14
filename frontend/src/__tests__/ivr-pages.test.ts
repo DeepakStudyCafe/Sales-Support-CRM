@@ -16,7 +16,7 @@ describe('IVR Frontend Routes & Sidebar Integrity', () => {
     expect(hrefMatches).toContain('/calling/outbound');
     expect(hrefMatches).toContain('/calling/missed');
     expect(hrefMatches).toContain('/calling/history');
-    expect(hrefMatches).not.toContain('/calling/callers');
+    expect(hrefMatches).toContain('/calling/callers');
 
     for (const href of hrefMatches) {
       const cleanPath = href.replace(/^\//, '');

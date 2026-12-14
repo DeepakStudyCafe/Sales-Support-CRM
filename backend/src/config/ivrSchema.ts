@@ -31,6 +31,7 @@ export async function ensureIvrSchema(): Promise<void> {
       `IF COL_LENGTH('calls', 'analysis_json') IS NULL ALTER TABLE calls ADD analysis_json NVARCHAR(MAX) NULL;`,
       `IF COL_LENGTH('calls', 'dialed_agents_json') IS NULL ALTER TABLE calls ADD dialed_agents_json NVARCHAR(MAX) NULL;`,
       `IF COL_LENGTH('calls', 'diversion_number') IS NULL ALTER TABLE calls ADD diversion_number NVARCHAR(30) NULL;`,
+      `IF COL_LENGTH('calls', 'followup_at') IS NULL ALTER TABLE calls ADD followup_at DATETIME2 NULL;`,
 
       // Performance indexes for calls history & sync lookups
       `IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_calls_initiated_at' AND object_id = OBJECT_ID('calls'))
@@ -369,6 +370,18 @@ export async function ensureIvrSchema(): Promise<void> {
         is_active BIT DEFAULT 1,
         created_at DATETIME2 DEFAULT GETUTCDATE()
       );`,
+
+      // IVR Contacts Directory (Dedicated Agent per Caller Number)
+      `IF OBJECT_ID('ivr_contacts', 'U') IS NULL
+      CREATE TABLE ivr_contacts (
+        id UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+        country_code NVARCHAR(10) DEFAULT '+91',
+        phone NVARCHAR(30) NOT NULL UNIQUE,
+        name NVARCHAR(200) NULL,
+        dedicated_agent_ext NVARCHAR(50) NULL,
+        dedicated_agent_name NVARCHAR(200) NULL,
+        created_at DATETIME2 DEFAULT GETUTCDATE()
+      );`,
     ];
 
     let ddlErrors = 0;
@@ -409,6 +422,7 @@ export interface CallsColumnSupport {
   analysis_json: boolean;
   dialed_agents_json: boolean;
   diversion_number: boolean;
+  followup_at: boolean;
 }
 
 const DEFAULT_CALLS_COLUMN_SUPPORT: CallsColumnSupport = {
@@ -425,6 +439,7 @@ const DEFAULT_CALLS_COLUMN_SUPPORT: CallsColumnSupport = {
   analysis_json: false,
   dialed_agents_json: false,
   diversion_number: false,
+  followup_at: false,
 };
 
 let cachedSupport: CallsColumnSupport | null = null;
@@ -446,7 +461,8 @@ async function readCallsColumnSupport(pool: ReturnType<typeof getPool>): Promise
       COL_LENGTH('calls', 'transcript') AS transcript,
       COL_LENGTH('calls', 'analysis_json') AS analysis_json,
       COL_LENGTH('calls', 'dialed_agents_json') AS dialed_agents_json,
-      COL_LENGTH('calls', 'diversion_number') AS diversion_number
+      COL_LENGTH('calls', 'diversion_number') AS diversion_number,
+      COL_LENGTH('calls', 'followup_at') AS followup_at
   `);
   const row = res.recordset[0] || {};
   return {
@@ -463,6 +479,7 @@ async function readCallsColumnSupport(pool: ReturnType<typeof getPool>): Promise
     analysis_json: row.analysis_json !== null && row.analysis_json !== undefined,
     dialed_agents_json: row.dialed_agents_json !== null && row.dialed_agents_json !== undefined,
     diversion_number: row.diversion_number !== null && row.diversion_number !== undefined,
+    followup_at: row.followup_at !== null && row.followup_at !== undefined,
   };
 }
 
@@ -496,6 +513,7 @@ export async function getCallsColumnSupport(): Promise<CallsColumnSupport> {
           ['analysis_json', 'ALTER TABLE calls ADD analysis_json NVARCHAR(MAX) NULL;'],
           ['dialed_agents_json', 'ALTER TABLE calls ADD dialed_agents_json NVARCHAR(MAX) NULL;'],
           ['diversion_number', 'ALTER TABLE calls ADD diversion_number NVARCHAR(100) NULL;'],
+          ['followup_at', 'ALTER TABLE calls ADD followup_at DATETIME2 NULL;'],
         ];
         for (const [colName, stmt] of alterDefinitions) {
           if (support[colName]) continue;

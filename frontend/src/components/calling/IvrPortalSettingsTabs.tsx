@@ -24,6 +24,8 @@ import {
   RefreshCw,
   Variable,
   Mail,
+  Bot,
+  Users,
 } from 'lucide-react';
 
 const TAB_LIST_CLASS =
@@ -74,6 +76,9 @@ export function IvrPortalSettingsTabs() {
   const [permissionGroups, setPermissionGroups] = useState<any[]>([]);
   const [variables, setVariables] = useState<any[]>([]);
   const [smtpConfigs, setSmtpConfigs] = useState<any[]>([]);
+  const [ivrContacts, setIvrContacts] = useState<any[]>([]);
+  const [voicebots, setVoicebots] = useState<any[]>([]);
+  const [syncingStatuses, setSyncingStatuses] = useState(false);
 
   // Inline create states
   const [newStatus, setNewStatus] = useState({ status_name: '', ask_datetime: true });
@@ -82,13 +87,16 @@ export function IvrPortalSettingsTabs() {
   const [newVar, setNewVar] = useState({ var_key: '', default_value: '', description: '' });
   const [newAction, setNewAction] = useState({ channel: 'Incoming Calls', trigger_event: 'Missed', action_type: 'Send Whatsapp' });
   const [newSmtp, setNewSmtp] = useState({ name: '', host: '', port: '587', username: '', encryption: 'tls', from_email: '' });
+  const [newContact, setNewContact] = useState({ country_code: '+91', phone: '', name: '', dedicated_agent_ext: '', dedicated_agent_name: '' });
 
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [psRes, flowRes] = await Promise.all([
+      const [psRes, flowRes, contactRes, botRes] = await Promise.all([
         api.get('/ivr/portal-settings'),
         api.get('/ivr/call-flows').catch(() => ({ data: { data: [] } })),
+        api.get('/ivr/contacts').catch(() => ({ data: { data: [] } })),
+        api.get('/ivr/voicebots').catch(() => ({ data: { data: [] } })),
       ]);
       const d = psRes.data?.data;
       if (d) {
@@ -103,6 +111,8 @@ export function IvrPortalSettingsTabs() {
         setSmtpConfigs(d.smtpConfigs || []);
       }
       setFlows(flowRes.data?.data || []);
+      setIvrContacts(contactRes.data?.data || []);
+      setVoicebots(botRes.data?.data || []);
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to load IVR portal rules');
     } finally {
@@ -284,6 +294,41 @@ export function IvrPortalSettingsTabs() {
     }
   };
 
+  const syncNoteStatusesFromIvr = async () => {
+    setSyncingStatuses(true);
+    try {
+      const res = await api.post('/ivr/note-statuses/sync');
+      toast.success(res.data?.message || 'Note statuses synced from IVR Solutions');
+      loadAll();
+    } catch {
+      toast.error('Failed to sync note statuses');
+    } finally {
+      setSyncingStatuses(false);
+    }
+  };
+
+  const addIvrContact = async () => {
+    if (!newContact.phone.trim()) return;
+    try {
+      await api.post('/ivr/contacts', newContact);
+      toast.success('IVR contact saved');
+      setNewContact({ country_code: '+91', phone: '', name: '', dedicated_agent_ext: '', dedicated_agent_name: '' });
+      loadAll();
+    } catch {
+      toast.error('Failed to save IVR contact');
+    }
+  };
+
+  const deleteIvrContact = async (id: string) => {
+    try {
+      await api.delete(`/ivr/contacts/${id}`);
+      toast.success('Contact deleted');
+      loadAll();
+    } catch {
+      toast.error('Failed to delete contact');
+    }
+  };
+
   if (loading) {
     return (
       <Card className="border-border shadow-xs">
@@ -324,6 +369,7 @@ export function IvrPortalSettingsTabs() {
             <TabsTrigger value="actions" className="gap-1.5"><Workflow className="h-3.5 w-3.5" /> After-Call Actions</TabsTrigger>
             <TabsTrigger value="permissions" className="gap-1.5"><Shield className="h-3.5 w-3.5" /> Agent Permissions & IPs</TabsTrigger>
             <TabsTrigger value="variables" className="gap-1.5"><Variable className="h-3.5 w-3.5" /> Variables, Prompt & SMTP</TabsTrigger>
+            <TabsTrigger value="contacts-bots" className="gap-1.5"><Bot className="h-3.5 w-3.5" /> Contacts & AI Bots</TabsTrigger>
           </TabsList>
 
           {/* 1. NOTE STATUSES, TAGS & FLOW MAPPINGS */}
@@ -332,7 +378,12 @@ export function IvrPortalSettingsTabs() {
               <div className="rounded-xl border p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <h4 className="font-semibold text-sm">Call Note Statuses ({noteStatuses.length})</h4>
-                  <Badge variant="outline" className="text-[10px]">Ask Date/Time Rule</Badge>
+                  <div className="flex items-center gap-2">
+                    <Button size="sm" variant="outline" onClick={syncNoteStatusesFromIvr} disabled={syncingStatuses} className="h-7 text-[11px] gap-1">
+                      <RefreshCw className={`h-3 w-3 ${syncingStatuses ? 'animate-spin' : ''}`} /> Sync from IVR
+                    </Button>
+                    <Badge variant="outline" className="text-[10px]">Ask Date/Time Rule</Badge>
+                  </div>
                 </div>
                 <div className="flex items-center gap-2">
                   <Input
@@ -767,6 +818,60 @@ export function IvrPortalSettingsTabs() {
                       )}
                     </div>
                   ))}
+                </div>
+              </div>
+            </div>
+          </TabsContent>
+
+          {/* 6. CONTACTS & AI VOICE BOTS */}
+          <TabsContent value="contacts-bots" className="space-y-4 text-xs">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="rounded-xl border p-4 space-y-3">
+                <h4 className="font-semibold text-sm flex items-center gap-1.5"><Users className="h-4 w-4 text-indigo-600" /> IVR Contacts & Dedicated Agents ({ivrContacts.length})</h4>
+                <div className="grid grid-cols-3 gap-2">
+                  <Input className="h-8 text-xs font-mono" placeholder="Phone (+91...)" value={newContact.phone} onChange={(e) => setNewContact({ ...newContact, phone: e.target.value })} />
+                  <Input className="h-8 text-xs" placeholder="Contact Name" value={newContact.name} onChange={(e) => setNewContact({ ...newContact, name: e.target.value })} />
+                  <div className="flex gap-1">
+                    <Input className="h-8 text-xs font-mono" placeholder="Agent Ext (1989105)" value={newContact.dedicated_agent_ext} onChange={(e) => setNewContact({ ...newContact, dedicated_agent_ext: e.target.value })} />
+                    <Button size="sm" onClick={addIvrContact} className="h-8"><Plus className="h-3.5 w-3.5" /></Button>
+                  </div>
+                </div>
+                <div className="max-h-64 overflow-y-auto divide-y border rounded-lg">
+                  {ivrContacts.length === 0 ? (
+                    <div className="p-4 text-center text-muted-foreground">No IVR dedicated contacts configured yet.</div>
+                  ) : (
+                    ivrContacts.map((c) => (
+                      <div key={c.id} className="px-3 py-2 flex items-center justify-between">
+                        <div>
+                          <span className="font-mono font-semibold">{c.phone}</span>
+                          {c.name && <span className="ml-2 text-foreground">{c.name}</span>}
+                          {c.dedicated_agent_ext && <Badge variant="outline" className="ml-2 text-[10px]">Ext {c.dedicated_agent_ext}</Badge>}
+                        </div>
+                        <Button size="icon" variant="ghost" className="h-6 w-6 text-rose-600" onClick={() => deleteIvrContact(c.id)}>
+                          <Trash2 className="h-3 w-3" />
+                        </Button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              <div className="rounded-xl border p-4 space-y-3">
+                <h4 className="font-semibold text-sm flex items-center gap-1.5"><Bot className="h-4 w-4 text-indigo-600" /> AI Voice Bots (Live from IVR Solutions)</h4>
+                <div className="divide-y border rounded-lg">
+                  {voicebots.length === 0 ? (
+                    <div className="p-6 text-center text-muted-foreground">No AI Voice Bots configured on this IVR Solutions account.</div>
+                  ) : (
+                    voicebots.map((b: any, idx: number) => (
+                      <div key={b.id || idx} className="px-3 py-2 flex items-center justify-between">
+                        <div>
+                          <span className="font-semibold">{b.name || b.bot_name || `Bot ${idx + 1}`}</span>
+                          {b.language && <Badge variant="outline" className="ml-2 text-[10px]">{b.language}</Badge>}
+                        </div>
+                        <Badge variant="secondary" className="text-[10px]">{b.status || 'Active'}</Badge>
+                      </div>
+                    ))
+                  )}
                 </div>
               </div>
             </div>

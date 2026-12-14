@@ -699,8 +699,9 @@ router.post('/:callId/disposition', requirePermission('calling', 'click-to-call'
 router.patch('/:callId/note', requirePermission('calling', 'history', 'view'), async (req: Request, res: Response) => {
   if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
   if (!isUuid(req.params.callId)) { sendError(res, 'Invalid call ID', 400); return; }
-  const { outcome, notes, callTag, call_tag } = req.body;
+  const { outcome, notes, callTag, call_tag, followupAt, followup_at } = req.body;
   const resolvedTag = callTag !== undefined ? callTag : call_tag;
+  const resolvedFollowup = followupAt !== undefined ? followupAt : followup_at;
   const pool = getPool();
 
   try {
@@ -710,6 +711,11 @@ router.patch('/:callId/note', requirePermission('calling', 'history', 'view'), a
     if (outcome !== undefined) { sets.push('outcome = @outcome'); reqDb.input('outcome', sql.NVarChar, outcome); }
     if (notes !== undefined) { sets.push('notes = @notes'); reqDb.input('notes', sql.NVarChar, notes); }
     if (resolvedTag !== undefined && cols.call_tag) { sets.push('call_tag = @call_tag'); reqDb.input('call_tag', sql.NVarChar, resolvedTag); }
+    if (resolvedFollowup !== undefined && cols.followup_at) {
+      const parsedDt = resolvedFollowup ? new Date(String(resolvedFollowup)) : null;
+      sets.push('followup_at = @followup_at');
+      reqDb.input('followup_at', sql.DateTime2, parsedDt && !isNaN(parsedDt.getTime()) ? parsedDt : null);
+    }
 
     if (sets.length > 0) {
       await reqDb.query(`UPDATE calls SET ${sets.join(', ')} WHERE id = @id`);
@@ -1099,7 +1105,8 @@ router.get('/callers', requirePermission('calling', 'history', 'view'), async (r
         (SELECT TOP 1 CONCAT(u.first_name, ' ', u.last_name)
          FROM calls c2 LEFT JOIN users u ON c2.assigned_to = u.id
          WHERE c2.caller_number = g.phone AND c2.status IN ('answered', 'completed')
-         ORDER BY c2.initiated_at DESC) as last_attended_by,
+         ORDER BY c2.initiated_at DESC) as last_attended_user,
+        ${cols.dialed_agents_json ? `(SELECT TOP 1 c2.dialed_agents_json FROM calls c2 WHERE c2.caller_number = g.phone AND c2.status IN ('answered', 'completed') AND c2.dialed_agents_json IS NOT NULL ORDER BY c2.initiated_at DESC)` : 'NULL'} as last_attended_json,
         CASE
           WHEN EXISTS (
             SELECT 1 FROM calls c_out
@@ -1119,9 +1126,25 @@ router.get('/callers', requirePermission('calling', 'history', 'view'), async (r
       OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY
     `);
 
-    // Resolve contact names/emails
+    // Resolve contact names/emails & accurate last_attended_by across dialed_agents_json + users
+    const directory = await getMergedAgentDirectory(pool);
     const rows = await Promise.all(
       dataResult.recordset.map(async (r: any) => {
+        let lastAttended = r.last_attended_user && String(r.last_attended_user).trim() ? String(r.last_attended_user).trim() : null;
+        if (r.last_attended_json) {
+          try {
+            const parsed = JSON.parse(r.last_attended_json);
+            if (Array.isArray(parsed)) {
+              const ans = parsed.find((a: any) => a.answered);
+              if (ans?.name) lastAttended = ans.name;
+            }
+          } catch {}
+        }
+        if (lastAttended) {
+          const match = directory.byPhone10.get(getLast10Digits(lastAttended));
+          if (match?.name) lastAttended = match.name;
+        }
+        const enrichedRow = { ...r, last_attended_by: lastAttended };
         const last10 = getLast10(r.phone);
         if (last10.length >= 7) {
           try {
@@ -1132,7 +1155,7 @@ router.get('/callers', requirePermission('calling', 'history', 'view'), async (r
             `);
             if (m.recordset[0]) {
               return {
-                ...r,
+                ...enrichedRow,
                 contact_name: m.recordset[0].name,
                 contact_email: m.recordset[0].email,
                 resolved_customer_id: m.recordset[0].type === 'Customer' ? m.recordset[0].id : r.customer_id,
@@ -1141,7 +1164,7 @@ router.get('/callers', requirePermission('calling', 'history', 'view'), async (r
             }
           } catch {}
         }
-        return r;
+        return enrichedRow;
       })
     );
 

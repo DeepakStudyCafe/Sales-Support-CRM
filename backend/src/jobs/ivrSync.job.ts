@@ -282,6 +282,8 @@ export async function syncIvrCallLogs(options?: {
     'recording_url',
     'caller_number',
     'customer_number',
+    'outcome',
+    'notes',
     cols.dialed_agents_json ? 'dialed_agents_json' : null,
   ].filter(Boolean).join(', ');
 
@@ -305,6 +307,8 @@ export async function syncIvrCallLogs(options?: {
       recording_url: string | null;
       caller_number: string | null;
       customer_number: string | null;
+      outcome: string | null;
+      notes: string | null;
       dialed_agents_json?: string | null;
     }>(`SELECT ${existingSelectCols} FROM calls WHERE ivr_call_id IS NOT NULL`),
     pool.request().query<{ id: string; phone: string }>('SELECT id, phone FROM customers WHERE deleted_at IS NULL AND phone IS NOT NULL'),
@@ -363,12 +367,38 @@ export async function syncIvrCallLogs(options?: {
     if (p10) contactMap.set(p10, { type: 'customer', id: c.id });
   }
 
-  // Deduplicate merged channels while preferring specialized C2C/Dialer logs over generic CDR rows
+  // Deduplicate merged channels without overwriting richer fields (such as note from /v1/all_call_logs)
   const dedupedLogMap = new Map<string, CallLogEntry>();
   for (const entry of [...snapshotLogs.cdr, ...callLogs, ...snapshotLogs.ctc, ...ctcLogs, ...snapshotLogs.dialer, ...dialerLogs]) {
     if (!entry.customerNumber && !entry.callerNumber) continue;
-    const key = entry.callId ? `${entry.callType || entry.direction}:${entry.callId}` : `${entry.direction}-${entry.customerNumber}-${entry.startTime}`;
-    dedupedLogMap.set(key, entry);
+    const key = entry.callId ? `${entry.direction}:${entry.callId}` : `${entry.direction}-${entry.customerNumber}-${entry.startTime}`;
+    const prev = dedupedLogMap.get(key);
+    if (!prev) {
+      dedupedLogMap.set(key, entry);
+    } else {
+      dedupedLogMap.set(key, {
+        ...prev,
+        ...entry,
+        callType: entry.callType || prev.callType,
+        notes: entry.notes || prev.notes,
+        noteStatus: entry.noteStatus || prev.noteStatus,
+        callFlowName: entry.callFlowName || prev.callFlowName,
+        ivrDuration: entry.ivrDuration || prev.ivrDuration,
+        ringDuration: entry.ringDuration || prev.ringDuration,
+        totalDuration: entry.totalDuration || prev.totalDuration,
+        disconnectedBy: entry.disconnectedBy || prev.disconnectedBy,
+        diversionNumber: entry.diversionNumber || prev.diversionNumber,
+        dtmfInput: entry.dtmfInput || prev.dtmfInput,
+        transcript: entry.transcript || prev.transcript,
+        callTag: entry.callTag || prev.callTag,
+        recordingUrl: entry.recordingUrl || prev.recordingUrl,
+        dialedExtensions:
+          entry.dialedExtensions && entry.dialedExtensions.length > 0 ? entry.dialedExtensions : prev.dialedExtensions,
+        attendedBy: entry.attendedBy || prev.attendedBy,
+        agentAttended: entry.agentAttended ?? prev.agentAttended,
+        customerAttended: entry.customerAttended ?? prev.customerAttended,
+      });
+    }
   }
   const combinedLogs = Array.from(dedupedLogMap.values());
   const pendingUpdates: Array<() => Promise<void>> = [];
@@ -441,11 +471,15 @@ export async function syncIvrCallLogs(options?: {
 
     if (existingRow) {
       const nextDirection = log.direction || 'outbound';
+      const incomingNote = log.notes ? String(log.notes).trim() : null;
+      const incomingOutcome = log.noteStatus ? String(log.noteStatus).trim() : null;
       const unchanged =
         existingRow.direction === nextDirection &&
         (existingRow.status || '').toLowerCase() === callStatus &&
         Number(existingRow.duration || 0) === answerDuration &&
         (existingRow.recording_url || null) === cleanRecording &&
+        (!incomingNote || existingRow.notes === incomingNote) &&
+        (!incomingOutcome || existingRow.outcome === incomingOutcome) &&
         (!cols.dialed_agents_json || (existingRow.dialed_agents_json || null) === dialedAgentsJson) &&
         !(existingRow.caller_number || '').startsWith('u') &&
         !(existingRow.customer_number || '').startsWith('u');
@@ -556,6 +590,8 @@ export async function syncIvrCallLogs(options?: {
         recording_url: cleanRecording,
         caller_number: insertObj.caller_number,
         customer_number: insertObj.customer_number,
+        outcome: insertObj.outcome,
+        notes: insertObj.notes,
         dialed_agents_json: dialedAgentsJson,
       });
     }
