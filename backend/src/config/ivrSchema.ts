@@ -281,44 +281,134 @@ export async function ensureIvrSchema(): Promise<void> {
   }
 }
 
-let callsColumnsVerified = false;
-let callsColumnsPromise: Promise<void> | null = null;
+export interface CallsColumnSupport {
+  did_number: boolean;
+  call_type: boolean;
+  ivr_duration: boolean;
+  ring_duration: boolean;
+  total_duration: boolean;
+  disconnected_by: boolean;
+  dtmf_input: boolean;
+  call_flow_name: boolean;
+  call_tag: boolean;
+  transcript: boolean;
+  analysis_json: boolean;
+  dialed_agents_json: boolean;
+  diversion_number: boolean;
+}
+
+const DEFAULT_CALLS_COLUMN_SUPPORT: CallsColumnSupport = {
+  did_number: false,
+  call_type: false,
+  ivr_duration: false,
+  ring_duration: false,
+  total_duration: false,
+  disconnected_by: false,
+  dtmf_input: false,
+  call_flow_name: false,
+  call_tag: false,
+  transcript: false,
+  analysis_json: false,
+  dialed_agents_json: false,
+  diversion_number: false,
+};
+
+let cachedSupport: CallsColumnSupport | null = null;
+let cachedSupportExpiresAt = 0;
+let callsColumnsPromise: Promise<CallsColumnSupport> | null = null;
+
+async function readCallsColumnSupport(pool: ReturnType<typeof getPool>): Promise<CallsColumnSupport> {
+  const res = await pool.request().query<Record<string, number | null>>(`
+    SELECT
+      COL_LENGTH('calls', 'did_number') AS did_number,
+      COL_LENGTH('calls', 'call_type') AS call_type,
+      COL_LENGTH('calls', 'ivr_duration') AS ivr_duration,
+      COL_LENGTH('calls', 'ring_duration') AS ring_duration,
+      COL_LENGTH('calls', 'total_duration') AS total_duration,
+      COL_LENGTH('calls', 'disconnected_by') AS disconnected_by,
+      COL_LENGTH('calls', 'dtmf_input') AS dtmf_input,
+      COL_LENGTH('calls', 'call_flow_name') AS call_flow_name,
+      COL_LENGTH('calls', 'call_tag') AS call_tag,
+      COL_LENGTH('calls', 'transcript') AS transcript,
+      COL_LENGTH('calls', 'analysis_json') AS analysis_json,
+      COL_LENGTH('calls', 'dialed_agents_json') AS dialed_agents_json,
+      COL_LENGTH('calls', 'diversion_number') AS diversion_number
+  `);
+  const row = res.recordset[0] || {};
+  return {
+    did_number: row.did_number !== null && row.did_number !== undefined,
+    call_type: row.call_type !== null && row.call_type !== undefined,
+    ivr_duration: row.ivr_duration !== null && row.ivr_duration !== undefined,
+    ring_duration: row.ring_duration !== null && row.ring_duration !== undefined,
+    total_duration: row.total_duration !== null && row.total_duration !== undefined,
+    disconnected_by: row.disconnected_by !== null && row.disconnected_by !== undefined,
+    dtmf_input: row.dtmf_input !== null && row.dtmf_input !== undefined,
+    call_flow_name: row.call_flow_name !== null && row.call_flow_name !== undefined,
+    call_tag: row.call_tag !== null && row.call_tag !== undefined,
+    transcript: row.transcript !== null && row.transcript !== undefined,
+    analysis_json: row.analysis_json !== null && row.analysis_json !== undefined,
+    dialed_agents_json: row.dialed_agents_json !== null && row.dialed_agents_json !== undefined,
+    diversion_number: row.diversion_number !== null && row.diversion_number !== undefined,
+  };
+}
 
 /**
- * Fast, idempotent guard guaranteeing newer `calls` columns exist even if startup DDL was deferred.
+ * Ensures optional `calls` columns exist when DDL is permitted and returns the live
+ * column availability map so queries never reference missing columns on restricted DBs.
  */
-export async function ensureCallsColumns(): Promise<void> {
-  if (callsColumnsVerified) return;
+export async function getCallsColumnSupport(): Promise<CallsColumnSupport> {
+  const now = Date.now();
+  if (cachedSupport && (cachedSupportExpiresAt === Infinity || now < cachedSupportExpiresAt)) {
+    return cachedSupport;
+  }
   if (callsColumnsPromise) return callsColumnsPromise;
 
   callsColumnsPromise = (async () => {
     try {
       const pool = getPool();
-      const checkBefore = await pool.request().query<{ ok: number }>(`
-        SELECT CASE
-          WHEN COL_LENGTH('calls', 'total_duration') IS NOT NULL
-           AND COL_LENGTH('calls', 'dialed_agents_json') IS NOT NULL
-          THEN 1 ELSE 0
-        END AS ok
-      `);
-      if (checkBefore.recordset[0]?.ok === 1) {
-        callsColumnsVerified = true;
-        return;
+      let support = await readCallsColumnSupport(pool);
+      if (Object.values(support).some((hasCol) => !hasCol)) {
+        const alterDefinitions: Array<[keyof CallsColumnSupport, string]> = [
+          ['did_number', 'ALTER TABLE calls ADD did_number NVARCHAR(50) NULL;'],
+          ['call_type', "ALTER TABLE calls ADD call_type NVARCHAR(50) DEFAULT 'Inbound';"],
+          ['ivr_duration', 'ALTER TABLE calls ADD ivr_duration INT DEFAULT 0;'],
+          ['ring_duration', 'ALTER TABLE calls ADD ring_duration INT DEFAULT 0;'],
+          ['total_duration', 'ALTER TABLE calls ADD total_duration INT DEFAULT 0;'],
+          ['disconnected_by', 'ALTER TABLE calls ADD disconnected_by NVARCHAR(100) NULL;'],
+          ['dtmf_input', 'ALTER TABLE calls ADD dtmf_input NVARCHAR(50) NULL;'],
+          ['call_flow_name', 'ALTER TABLE calls ADD call_flow_name NVARCHAR(200) NULL;'],
+          ['call_tag', 'ALTER TABLE calls ADD call_tag NVARCHAR(100) NULL;'],
+          ['transcript', 'ALTER TABLE calls ADD transcript NVARCHAR(MAX) NULL;'],
+          ['analysis_json', 'ALTER TABLE calls ADD analysis_json NVARCHAR(MAX) NULL;'],
+          ['dialed_agents_json', 'ALTER TABLE calls ADD dialed_agents_json NVARCHAR(MAX) NULL;'],
+          ['diversion_number', 'ALTER TABLE calls ADD diversion_number NVARCHAR(100) NULL;'],
+        ];
+        for (const [colName, stmt] of alterDefinitions) {
+          if (support[colName]) continue;
+          try {
+            await pool.request().query(stmt);
+          } catch (alterErr: any) {
+            logger.warn('Optional calls column DDL skipped', { statement: stmt, error: alterErr?.message });
+          }
+        }
+        support = await readCallsColumnSupport(pool);
       }
-
-      await pool.request().query(`
-        IF COL_LENGTH('calls', 'total_duration') IS NULL ALTER TABLE calls ADD total_duration INT DEFAULT 0;
-        IF COL_LENGTH('calls', 'dialed_agents_json') IS NULL ALTER TABLE calls ADD dialed_agents_json NVARCHAR(MAX) NULL;
-      `);
-      callsColumnsVerified = true;
+      cachedSupport = support;
+      cachedSupportExpiresAt = Object.values(support).every(Boolean) ? Infinity : Date.now() + 60_000;
+      return support;
     } catch (err: any) {
       logger.warn('Deferred calls column check warning', { error: err?.message });
+      return cachedSupport || DEFAULT_CALLS_COLUMN_SUPPORT;
     } finally {
       callsColumnsPromise = null;
     }
   })();
 
   return callsColumnsPromise;
+}
+
+export async function ensureCallsColumns(): Promise<void> {
+  await getCallsColumnSupport();
 }
 
 /**

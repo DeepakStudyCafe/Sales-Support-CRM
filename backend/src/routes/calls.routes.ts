@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
 import { ivrService } from '../integrations/ivr.service';
 import { getPool, sql } from '../config/database';
-import { ensureCallsColumns } from '../config/ivrSchema';
+import { getCallsColumnSupport, CallsColumnSupport } from '../config/ivrSchema';
 import { sendSuccess, sendError, sendPaginated } from '../utils/response';
 import { requirePermission } from '../middleware/permission.middleware';
 import { getPaginationParams } from '../utils/pagination';
@@ -327,25 +327,34 @@ router.post('/click-to-call', requirePermission('calling', 'click-to-call', 'cre
       return;
     }
 
-    // 3. Create call record
-    const callResult = await pool
+    // 3. Create call record (schema-adaptive for optional columns)
+    const cols = await getCallsColumnSupport();
+    const c2cCols = ['caller_number', 'customer_number', 'direction', 'assigned_to', 'lead_id', 'customer_id', 'ticket_id', 'status', 'notes', 'initiated_at'];
+    const c2cReq = pool
       .request()
       .input('caller_number', sql.NVarChar, agentExtension)
       .input('customer_number', sql.NVarChar, parsed.data.customerPhone)
-      .input('did_number', sql.NVarChar, did)
       .input('direction', sql.NVarChar, 'outbound')
-      .input('call_type', sql.NVarChar, isDryRun ? 'Click2Call-DryRun' : 'Click2Call')
       .input('assigned_to', sql.UniqueIdentifier, req.user.userId)
       .input('lead_id', sql.UniqueIdentifier, parsed.data.leadId ?? null)
       .input('customer_id', sql.UniqueIdentifier, parsed.data.customerId ?? null)
       .input('ticket_id', sql.UniqueIdentifier, parsed.data.ticketId ?? null)
       .input('status', sql.NVarChar, 'initiated')
       .input('notes', sql.NVarChar, parsed.data.notes ?? (isDryRun ? 'Dry-run verification call (no provider request sent)' : null))
-      .input('initiated_at', sql.DateTime2, new Date())
-      .query<{ id: string }>(`
-        INSERT INTO calls (caller_number, customer_number, did_number, direction, call_type, assigned_to, lead_id, customer_id, ticket_id, status, notes, initiated_at)
+      .input('initiated_at', sql.DateTime2, new Date());
+    if (cols.did_number) {
+      c2cCols.push('did_number');
+      c2cReq.input('did_number', sql.NVarChar, did);
+    }
+    if (cols.call_type) {
+      c2cCols.push('call_type');
+      c2cReq.input('call_type', sql.NVarChar, isDryRun ? 'Click2Call-DryRun' : 'Click2Call');
+    }
+
+    const callResult = await c2cReq.query<{ id: string }>(`
+        INSERT INTO calls (${c2cCols.join(', ')})
         OUTPUT INSERTED.id
-        VALUES (@caller_number, @customer_number, @did_number, @direction, @call_type, @assigned_to, @lead_id, @customer_id, @ticket_id, @status, @notes, @initiated_at)
+        VALUES (${c2cCols.map((c) => `@${c}`).join(', ')})
       `);
 
     const callId = callResult.recordset[0].id;
@@ -514,11 +523,12 @@ router.patch('/:callId/note', requirePermission('calling', 'history', 'view'), a
   const pool = getPool();
 
   try {
+    const cols = await getCallsColumnSupport();
     const sets: string[] = [];
     const reqDb = pool.request().input('id', sql.UniqueIdentifier, req.params.callId);
     if (outcome !== undefined) { sets.push('outcome = @outcome'); reqDb.input('outcome', sql.NVarChar, outcome); }
     if (notes !== undefined) { sets.push('notes = @notes'); reqDb.input('notes', sql.NVarChar, notes); }
-    if (resolvedTag !== undefined) { sets.push('call_tag = @call_tag'); reqDb.input('call_tag', sql.NVarChar, resolvedTag); }
+    if (resolvedTag !== undefined && cols.call_tag) { sets.push('call_tag = @call_tag'); reqDb.input('call_tag', sql.NVarChar, resolvedTag); }
 
     if (sets.length > 0) {
       await reqDb.query(`UPDATE calls SET ${sets.join(', ')} WHERE id = @id`);
@@ -550,11 +560,14 @@ router.patch('/:callId/transcript', requirePermission('calling', 'history', 'vie
   const pool = getPool();
 
   try {
-    await pool
-      .request()
-      .input('id', sql.UniqueIdentifier, req.params.callId)
-      .input('transcript', sql.NVarChar, transcript || null)
-      .query('UPDATE calls SET transcript = @transcript WHERE id = @id');
+    const cols = await getCallsColumnSupport();
+    if (cols.transcript) {
+      await pool
+        .request()
+        .input('id', sql.UniqueIdentifier, req.params.callId)
+        .input('transcript', sql.NVarChar, transcript || null)
+        .query('UPDATE calls SET transcript = @transcript WHERE id = @id');
+    }
 
     sendSuccess(res, { transcript }, 'Call transcript updated');
   } catch (err: any) {
@@ -597,11 +610,14 @@ router.post('/:callId/analyze', requirePermission('calling', 'history', 'view'),
       analyzedAt: new Date().toISOString(),
     };
 
-    await pool
-      .request()
-      .input('id', sql.UniqueIdentifier, req.params.callId)
-      .input('analysis_json', sql.NVarChar, JSON.stringify(analysis))
-      .query('UPDATE calls SET analysis_json = @analysis_json WHERE id = @id');
+    const cols = await getCallsColumnSupport();
+    if (cols.analysis_json) {
+      await pool
+        .request()
+        .input('id', sql.UniqueIdentifier, req.params.callId)
+        .input('analysis_json', sql.NVarChar, JSON.stringify(analysis))
+        .query('UPDATE calls SET analysis_json = @analysis_json WHERE id = @id');
+    }
 
     sendSuccess(res, analysis, 'Call analysis generated');
   } catch (err: any) {
@@ -611,7 +627,7 @@ router.post('/:callId/analyze', requirePermission('calling', 'history', 'view'),
 
 // Distinct dropdown filter options for Call Logs filters (real DB values only, 30s cache)
 router.get('/filter-options', requirePermission('calling', 'history', 'view'), async (req: Request, res: Response) => {
-  await ensureCallsColumns();
+  const cols = await getCallsColumnSupport();
   const pool = getPool();
   const isAdmin = req.user ? ['Super Admin', 'Admin'].includes(req.user.roleName) : true;
   const cacheKey = `${isAdmin ? 'admin' : req.user?.userId || 'anon'}:${req.query.direction || 'all'}:${req.query.missedOnly === 'true' ? 'missed' : 'any'}`;
@@ -622,13 +638,6 @@ router.get('/filter-options', requirePermission('calling', 'history', 'view'), a
   }
 
   const scopeWhere: string[] = [];
-  const bindScope = (r: ReturnType<typeof pool.request>) => {
-    if (!isAdmin && req.user) {
-      r.input('user_id', sql.UniqueIdentifier, req.user.userId);
-    }
-    if (req.query.direction) r.input('direction', sql.NVarChar, String(req.query.direction));
-    return r;
-  };
   if (!isAdmin && req.user) {
     if (req.query.direction === 'outbound') scopeWhere.push('(c.assigned_to = @user_id OR c.assigned_to IS NULL)');
     else scopeWhere.push("(c.assigned_to = @user_id OR c.assigned_to IS NULL OR c.direction = 'inbound')");
@@ -642,27 +651,21 @@ router.get('/filter-options', requirePermission('calling', 'history', 'view'), a
     if (!isAdmin && req.user) r.input('user_id', sql.UniqueIdentifier, req.user.userId);
     if (req.query.direction) r.input('direction', sql.NVarChar, String(req.query.direction));
 
-    const optsRes = await r.query<{ kind: string; val: string }>(`
-      SELECT 'did' as kind, LTRIM(RTRIM(c.did_number)) as val
-      FROM calls c ${scopeAnd} c.did_number IS NOT NULL AND LTRIM(RTRIM(c.did_number)) <> ''
-      GROUP BY LTRIM(RTRIM(c.did_number))
-      UNION ALL
-      SELECT 'flow' as kind, LTRIM(RTRIM(c.call_flow_name)) as val
-      FROM calls c ${scopeAnd} c.call_flow_name IS NOT NULL AND LTRIM(RTRIM(c.call_flow_name)) <> ''
-      GROUP BY LTRIM(RTRIM(c.call_flow_name))
-      UNION ALL
-      SELECT 'status' as kind, LOWER(LTRIM(RTRIM(c.status))) as val
-      FROM calls c ${scopeAnd} c.status IS NOT NULL AND LTRIM(RTRIM(c.status)) <> ''
-      GROUP BY LOWER(LTRIM(RTRIM(c.status)))
-      UNION ALL
-      SELECT 'note' as kind, LTRIM(RTRIM(c.outcome)) as val
-      FROM calls c ${scopeAnd} c.outcome IS NOT NULL AND LTRIM(RTRIM(c.outcome)) <> ''
-      GROUP BY LTRIM(RTRIM(c.outcome))
-      UNION ALL
-      SELECT 'tag' as kind, LTRIM(RTRIM(c.call_tag)) as val
-      FROM calls c ${scopeAnd} c.call_tag IS NOT NULL AND LTRIM(RTRIM(c.call_tag)) <> ''
-      GROUP BY LTRIM(RTRIM(c.call_tag))
-    `);
+    const unionParts: string[] = [
+      `SELECT 'status' as kind, LOWER(LTRIM(RTRIM(c.status))) as val FROM calls c ${scopeAnd} c.status IS NOT NULL AND LTRIM(RTRIM(c.status)) <> '' GROUP BY LOWER(LTRIM(RTRIM(c.status)))`,
+      `SELECT 'note' as kind, LTRIM(RTRIM(c.outcome)) as val FROM calls c ${scopeAnd} c.outcome IS NOT NULL AND LTRIM(RTRIM(c.outcome)) <> '' GROUP BY LTRIM(RTRIM(c.outcome))`,
+    ];
+    if (cols.did_number) {
+      unionParts.push(`SELECT 'did' as kind, LTRIM(RTRIM(c.did_number)) as val FROM calls c ${scopeAnd} c.did_number IS NOT NULL AND LTRIM(RTRIM(c.did_number)) <> '' GROUP BY LTRIM(RTRIM(c.did_number))`);
+    }
+    if (cols.call_flow_name) {
+      unionParts.push(`SELECT 'flow' as kind, LTRIM(RTRIM(c.call_flow_name)) as val FROM calls c ${scopeAnd} c.call_flow_name IS NOT NULL AND LTRIM(RTRIM(c.call_flow_name)) <> '' GROUP BY LTRIM(RTRIM(c.call_flow_name))`);
+    }
+    if (cols.call_tag) {
+      unionParts.push(`SELECT 'tag' as kind, LTRIM(RTRIM(c.call_tag)) as val FROM calls c ${scopeAnd} c.call_tag IS NOT NULL AND LTRIM(RTRIM(c.call_tag)) <> '' GROUP BY LTRIM(RTRIM(c.call_tag))`);
+    }
+
+    const optsRes = await r.query<{ kind: string; val: string }>(unionParts.join('\nUNION ALL\n'));
 
     const grouped = { dids: [] as string[], flows: [] as string[], statuses: [] as string[], noteStatuses: [] as string[], tags: [] as string[] };
     for (const row of optsRes.recordset || []) {
@@ -799,6 +802,7 @@ router.get('/callers', requirePermission('calling', 'history', 'view'), async (r
     reqDb.input('limit', sql.Int, limit);
     reqDb.input('offset', sql.Int, offset);
 
+    const cols = await getCallsColumnSupport();
     const dataResult = await reqDb.query(`
       WITH Grouped AS (
         SELECT
@@ -806,7 +810,7 @@ router.get('/callers', requirePermission('calling', 'history', 'view'), async (r
           COUNT(1) as call_count,
           ISNULL(SUM(c.duration), 0) as total_duration,
           MAX(c.initiated_at) as last_call_at,
-          MAX(c.call_flow_name) as last_flow,
+          ${cols.call_flow_name ? 'MAX(c.call_flow_name)' : 'NULL'} as last_flow,
           MAX(CASE WHEN c.status IN ('answered', 'completed') THEN 1 ELSE 0 END) as was_answered,
           MAX(c.lead_id) as lead_id,
           MAX(c.customer_id) as customer_id
@@ -927,7 +931,21 @@ const MISSED_STATUS_SQL =
 const BLOCKED_CALL_EXISTS_SQL =
   "EXISTS (SELECT 1 FROM ivr_blocked_numbers b WHERE b.is_active = 1 AND RIGHT(REPLACE(REPLACE(b.phone, '+', ''), ' ', ''), 10) = RIGHT(REPLACE(REPLACE(CASE WHEN c.direction = 'outbound' THEN ISNULL(c.customer_number, c.caller_number) ELSE ISNULL(c.caller_number, c.customer_number) END, '+', ''), ' ', ''), 10))";
 
-function buildCallHistoryFilter(req: Request, isAdmin: boolean) {
+/** Build a schema-safe SQL expression for total call duration even when optional IVR duration columns are absent. */
+export function buildCallsTotalDurationSql(cols: CallsColumnSupport): string {
+  const sumParts = [
+    cols.ivr_duration ? 'ISNULL(c.ivr_duration, 0)' : null,
+    cols.ring_duration ? 'ISNULL(c.ring_duration, 0)' : null,
+    'ISNULL(c.duration, 0)',
+  ].filter(Boolean).join(' + ');
+
+  return cols.total_duration
+    ? `ISNULL(NULLIF(c.total_duration, 0), ${sumParts})`
+    : `(${sumParts})`;
+}
+
+/** Build WHERE clause and SQL parameters for call history using only columns present in the target DB schema. */
+export function buildCallHistoryFilter(req: Request, isAdmin: boolean, cols: CallsColumnSupport) {
   const where: string[] = [];
   const params: Array<{ name: string; type: any; value: any }> = [];
 
@@ -940,25 +958,26 @@ function buildCallHistoryFilter(req: Request, isAdmin: boolean) {
     params.push({ name: 'user_id', type: sql.UniqueIdentifier, value: req.user.userId });
   }
   if (req.query.search) {
-    where.push(`(
-      c.customer_number LIKE @search OR
-      c.caller_number LIKE @search OR
-      c.did_number LIKE @search OR
-      c.diversion_number LIKE @search OR
-      c.call_flow_name LIKE @search OR
-      c.call_tag LIKE @search OR
-      c.notes LIKE @search OR
-      c.transcript LIKE @search OR
-      c.dialed_agents_json LIKE @search OR
-      u.first_name LIKE @search OR
-      u.last_name LIKE @search OR
-      l.first_name LIKE @search OR
-      l.last_name LIKE @search OR
-      l.email LIKE @search OR
-      cu.first_name LIKE @search OR
-      cu.last_name LIKE @search OR
-      cu.email LIKE @search
-    )`);
+    const searchExprs = [
+      'c.customer_number LIKE @search',
+      'c.caller_number LIKE @search',
+      cols.did_number ? 'c.did_number LIKE @search' : null,
+      cols.diversion_number ? 'c.diversion_number LIKE @search' : null,
+      cols.call_flow_name ? 'c.call_flow_name LIKE @search' : null,
+      cols.call_tag ? 'c.call_tag LIKE @search' : null,
+      'c.notes LIKE @search',
+      cols.transcript ? 'c.transcript LIKE @search' : null,
+      cols.dialed_agents_json ? 'c.dialed_agents_json LIKE @search' : null,
+      'u.first_name LIKE @search',
+      'u.last_name LIKE @search',
+      'l.first_name LIKE @search',
+      'l.last_name LIKE @search',
+      'l.email LIKE @search',
+      'cu.first_name LIKE @search',
+      'cu.last_name LIKE @search',
+      'cu.email LIKE @search',
+    ].filter(Boolean);
+    where.push(`(\n      ${searchExprs.join(' OR\n      ')}\n    )`);
     params.push({ name: 'search', type: sql.NVarChar, value: `%${req.query.search}%` });
   }
   if (req.query.direction) {
@@ -967,7 +986,9 @@ function buildCallHistoryFilter(req: Request, isAdmin: boolean) {
   }
   if (req.query.callType) {
     const ct = String(req.query.callType);
-    if (ct === 'CTC' || ct === 'Click2Call') {
+    if (!cols.call_type) {
+      where.push('1 = 0');
+    } else if (ct === 'CTC' || ct === 'Click2Call') {
       where.push("c.call_type IN ('Click2Call', 'CTC', 'click_to_call')");
     } else {
       where.push('c.call_type = @call_type');
@@ -975,8 +996,12 @@ function buildCallHistoryFilter(req: Request, isAdmin: boolean) {
     }
   }
   if (req.query.did) {
-    where.push('c.did_number = @did_number');
-    params.push({ name: 'did_number', type: sql.NVarChar, value: String(req.query.did) });
+    if (cols.did_number) {
+      where.push('c.did_number = @did_number');
+      params.push({ name: 'did_number', type: sql.NVarChar, value: String(req.query.did) });
+    } else {
+      where.push('1 = 0');
+    }
   }
   if (req.query.missedOnly === 'true') {
     where.push(MISSED_STATUS_SQL);
@@ -984,10 +1009,14 @@ function buildCallHistoryFilter(req: Request, isAdmin: boolean) {
   if (req.query.flow) {
     const flowVal = String(req.query.flow);
     if (flowVal === '__direct__') {
-      where.push("(c.call_flow_name IS NULL OR LTRIM(RTRIM(c.call_flow_name)) = '')");
-    } else {
+      if (cols.call_flow_name) {
+        where.push("(c.call_flow_name IS NULL OR LTRIM(RTRIM(c.call_flow_name)) = '')");
+      }
+    } else if (cols.call_flow_name) {
       where.push('c.call_flow_name = @call_flow_name');
       params.push({ name: 'call_flow_name', type: sql.NVarChar, value: flowVal });
+    } else {
+      where.push('1 = 0');
     }
   }
   if (req.query.status) {
@@ -1015,16 +1044,18 @@ function buildCallHistoryFilter(req: Request, isAdmin: boolean) {
     const tagVal = String(tagParam);
     if (tagVal === '__blocked__') {
       where.push(BLOCKED_CALL_EXISTS_SQL);
-    } else {
+    } else if (cols.call_tag) {
       where.push('c.call_tag = @call_tag');
       params.push({ name: 'call_tag', type: sql.NVarChar, value: tagVal });
+    } else {
+      where.push('1 = 0');
     }
   }
   if (req.query.quickFilter) {
     const qf = String(req.query.quickFilter);
     if (qf === 'with_recording') where.push("c.recording_url IS NOT NULL AND LTRIM(RTRIM(c.recording_url)) <> ''");
-    else if (qf === 'with_transcript') where.push("c.transcript IS NOT NULL AND LTRIM(RTRIM(c.transcript)) <> ''");
-    else if (qf === 'with_analysis') where.push("c.analysis_json IS NOT NULL AND LTRIM(RTRIM(c.analysis_json)) <> ''");
+    else if (qf === 'with_transcript') where.push(cols.transcript ? "c.transcript IS NOT NULL AND LTRIM(RTRIM(c.transcript)) <> ''" : '1 = 0');
+    else if (qf === 'with_analysis') where.push(cols.analysis_json ? "c.analysis_json IS NOT NULL AND LTRIM(RTRIM(c.analysis_json)) <> ''" : '1 = 0');
     else if (qf === 'blocked') where.push(BLOCKED_CALL_EXISTS_SQL);
     else if (qf === 'attended') where.push("(ISNULL(c.duration, 0) > 0 OR LOWER(ISNULL(c.status, '')) IN ('answered', 'completed'))");
     else if (qf === 'unattended') where.push('ISNULL(c.duration, 0) = 0');
@@ -1032,9 +1063,9 @@ function buildCallHistoryFilter(req: Request, isAdmin: boolean) {
       where.push('c.direction = @qf_direction');
       params.push({ name: 'qf_direction', type: sql.NVarChar, value: qf });
     } else if (qf === 'Click2Call') {
-      where.push("c.call_type IN ('Click2Call', 'CTC', 'click_to_call')");
+      where.push(cols.call_type ? "c.call_type IN ('Click2Call', 'CTC', 'click_to_call')" : '1 = 0');
     } else if (qf === 'Dialer') {
-      where.push("c.call_type = 'Dialer'");
+      where.push(cols.call_type ? "c.call_type = 'Dialer'" : '1 = 0');
     }
   }
   if (req.query.hasRecording === 'true') {
@@ -1056,12 +1087,13 @@ function buildCallHistoryFilter(req: Request, isAdmin: boolean) {
 const handleGetCallHistory = async (req: Request, res: Response) => {
   if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
   try {
-  await ensureCallsColumns();
+  const cols = await getCallsColumnSupport();
+  const totalDurationExpr = buildCallsTotalDurationSql(cols);
   const { page, limit } = getPaginationParams(req.query);
   const offset = (page - 1) * limit;
   const pool = getPool();
   const isAdmin = ['Super Admin', 'Admin'].includes(req.user.roleName);
-  const { whereClause, params } = buildCallHistoryFilter(req, isAdmin);
+  const { whereClause, params } = buildCallHistoryFilter(req, isAdmin, cols);
 
   const baseWhere: string[] = [];
   const baseParams: Array<{ name: string; type: any; value: any }> = [];
@@ -1114,8 +1146,8 @@ const handleGetCallHistory = async (req: Request, res: Response) => {
         ISNULL(SUM(CASE WHEN ${MISSED_STATUS_SQL} THEN 1 ELSE 0 END), 0) as missedCount,
         ISNULL(SUM(CASE WHEN c.recording_url IS NOT NULL AND LTRIM(RTRIM(c.recording_url)) <> '' THEN 1 ELSE 0 END), 0) as recordingCount,
         ISNULL(SUM(CASE WHEN (c.notes IS NOT NULL AND LTRIM(RTRIM(c.notes)) <> '') OR (c.outcome IS NOT NULL AND LTRIM(RTRIM(c.outcome)) <> '') THEN 1 ELSE 0 END), 0) as notedCount,
-        ISNULL(SUM(CASE WHEN c.transcript IS NOT NULL AND LTRIM(RTRIM(c.transcript)) <> '' THEN 1 ELSE 0 END), 0) as transcriptCount,
-        ISNULL(SUM(ISNULL(NULLIF(c.total_duration, 0), ISNULL(c.ivr_duration, 0) + ISNULL(c.ring_duration, 0) + ISNULL(c.duration, 0))), 0) as totalDurationSeconds,
+        ${cols.transcript ? "ISNULL(SUM(CASE WHEN c.transcript IS NOT NULL AND LTRIM(RTRIM(c.transcript)) <> '' THEN 1 ELSE 0 END), 0)" : '0'} as transcriptCount,
+        ISNULL(SUM(${totalDurationExpr}), 0) as totalDurationSeconds,
         ISNULL(SUM(ISNULL(c.duration, 0)), 0) as answerDurationSeconds
       FROM calls c
       LEFT JOIN users u ON c.assigned_to = u.id
@@ -1126,7 +1158,7 @@ const handleGetCallHistory = async (req: Request, res: Response) => {
     baseCountPromise,
     request.query(`
       SELECT c.*,
-        ISNULL(NULLIF(c.total_duration, 0), ISNULL(c.ivr_duration, 0) + ISNULL(c.ring_duration, 0) + ISNULL(c.duration, 0)) as computed_total_duration,
+        ${totalDurationExpr} as computed_total_duration,
         NULLIF(LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))), '') as agent_name,
         u.ivr_extension as agent_extension,
         LTRIM(RTRIM(CONCAT(l.first_name, ' ', ISNULL(l.last_name, '')))) as lead_name,
@@ -1244,7 +1276,8 @@ const handleGetCallHistory = async (req: Request, res: Response) => {
   }
 
   const enrichedCalls = pageRows.map((row: any) => {
-    const totalDuration = row.total_duration > 0 ? row.total_duration : row.computed_total_duration;
+    const rawTotal = Number(row.total_duration || 0);
+    const totalDuration = rawTotal > 0 ? rawTotal : Number(row.computed_total_duration || 0);
     const rawPhone =
       row.direction === 'outbound'
         ? row.customer_number || row.caller_number || ''
@@ -1714,6 +1747,17 @@ export const handleWebhook = async (req: Request, res: Response) => {
       existingRow = byProviderId.recordset[0];
     }
 
+    const cols = await getCallsColumnSupport();
+    const bindOptionalWebhookInputs = (
+      reqDb: ReturnType<typeof pool.request>,
+      optionalFields: Array<{ col: keyof CallsColumnSupport; type: any; value: any }>
+    ) => {
+      for (const f of optionalFields) {
+        if (cols[f.col]) reqDb.input(f.col, f.type, f.value);
+      }
+      return reqDb;
+    };
+
     if (existingRow) {
       const callRecordId = existingRow.id;
       const currStatus = (existingRow.status || '').toLowerCase();
@@ -1724,54 +1768,51 @@ export const handleWebhook = async (req: Request, res: Response) => {
       const effectiveStatus = isTerminalCurrent && isNonTerminalIncoming ? currStatus : status;
       const endedAt = isTerminalStatus(effectiveStatus, duration) ? new Date() : null;
 
-      await pool
+      const updateSets: string[] = [
+        `ivr_call_id = CASE
+          WHEN @ivr_call_id IS NOT NULL AND (
+            ivr_call_id IS NULL OR ivr_call_id = '' OR ivr_call_id LIKE 'dryrun[_]%' OR ivr_call_id LIKE 'c2c[_]%' OR ivr_call_id LIKE 'cc[_]%'
+          ) THEN @ivr_call_id
+          ELSE COALESCE(NULLIF(ivr_call_id, ''), @ivr_call_id)
+        END`,
+        'status = @status',
+        'duration = CASE WHEN @duration > 0 THEN @duration ELSE duration END',
+        'recording_url = ISNULL(@recording_url, recording_url)',
+        "outcome = COALESCE(NULLIF(outcome, ''), @outcome)",
+        "notes = COALESCE(NULLIF(notes, ''), @notes)",
+        'assigned_to = COALESCE(@assigned_to, assigned_to)',
+        'ended_at = ISNULL(@ended_at, ended_at)',
+      ];
+      const optionalUpdates: Array<{ col: keyof CallsColumnSupport; type: any; value: any; expr: string }> = [
+        { col: 'ivr_duration', type: sql.Int, value: ivrDuration, expr: 'ivr_duration = CASE WHEN @ivr_duration > 0 THEN @ivr_duration ELSE ivr_duration END' },
+        { col: 'ring_duration', type: sql.Int, value: ringDuration, expr: 'ring_duration = CASE WHEN @ring_duration > 0 THEN @ring_duration ELSE ring_duration END' },
+        { col: 'total_duration', type: sql.Int, value: totalDuration, expr: 'total_duration = CASE WHEN @total_duration > 0 THEN @total_duration ELSE total_duration END' },
+        { col: 'dtmf_input', type: sql.NVarChar, value: dtmfInput, expr: 'dtmf_input = ISNULL(@dtmf_input, dtmf_input)' },
+        { col: 'disconnected_by', type: sql.NVarChar, value: disconnectedBy, expr: 'disconnected_by = ISNULL(@disconnected_by, disconnected_by)' },
+        { col: 'call_flow_name', type: sql.NVarChar, value: callFlowName, expr: 'call_flow_name = ISNULL(@call_flow_name, call_flow_name)' },
+        { col: 'diversion_number', type: sql.NVarChar, value: diversionNumber, expr: 'diversion_number = ISNULL(@diversion_number, diversion_number)' },
+        { col: 'transcript', type: sql.NVarChar, value: webhookTranscript, expr: 'transcript = ISNULL(@transcript, transcript)' },
+        { col: 'call_tag', type: sql.NVarChar, value: webhookTag, expr: "call_tag = COALESCE(NULLIF(call_tag, ''), @call_tag)" },
+        { col: 'dialed_agents_json', type: sql.NVarChar, value: dialedAgentsJson, expr: 'dialed_agents_json = COALESCE(@dialed_agents_json, dialed_agents_json)' },
+      ];
+      for (const u of optionalUpdates) {
+        if (cols[u.col]) updateSets.push(u.expr);
+      }
+
+      const updateReq = pool
         .request()
         .input('id', sql.UniqueIdentifier, callRecordId)
         .input('ivr_call_id', sql.NVarChar, ivrCallId ? String(ivrCallId) : null)
         .input('status', sql.NVarChar, effectiveStatus)
         .input('duration', sql.Int, duration)
-        .input('ivr_duration', sql.Int, ivrDuration)
-        .input('ring_duration', sql.Int, ringDuration)
-        .input('total_duration', sql.Int, totalDuration)
         .input('recording_url', sql.NVarChar, recordingUrl)
-        .input('dtmf_input', sql.NVarChar, dtmfInput)
-        .input('disconnected_by', sql.NVarChar, disconnectedBy)
-        .input('call_flow_name', sql.NVarChar, callFlowName)
-        .input('diversion_number', sql.NVarChar, diversionNumber)
-        .input('transcript', sql.NVarChar, webhookTranscript)
-        .input('call_tag', sql.NVarChar, webhookTag)
         .input('outcome', sql.NVarChar, webhookOutcome)
         .input('notes', sql.NVarChar, webhookNotes)
-        .input('dialed_agents_json', sql.NVarChar, dialedAgentsJson)
         .input('assigned_to', sql.UniqueIdentifier, matchedAgentId || existingRow.assigned_to || null)
-        .input('ended_at', sql.DateTime2, endedAt)
-        .query(`
-          UPDATE calls
-          SET ivr_call_id = CASE
-                WHEN @ivr_call_id IS NOT NULL AND (
-                  ivr_call_id IS NULL OR ivr_call_id = '' OR ivr_call_id LIKE 'dryrun[_]%' OR ivr_call_id LIKE 'c2c[_]%' OR ivr_call_id LIKE 'cc[_]%'
-                ) THEN @ivr_call_id
-                ELSE COALESCE(NULLIF(ivr_call_id, ''), @ivr_call_id)
-              END,
-              status = @status,
-              duration = CASE WHEN @duration > 0 THEN @duration ELSE duration END,
-              ivr_duration = CASE WHEN @ivr_duration > 0 THEN @ivr_duration ELSE ivr_duration END,
-              ring_duration = CASE WHEN @ring_duration > 0 THEN @ring_duration ELSE ring_duration END,
-              total_duration = CASE WHEN @total_duration > 0 THEN @total_duration ELSE total_duration END,
-              recording_url = ISNULL(@recording_url, recording_url),
-              dtmf_input = ISNULL(@dtmf_input, dtmf_input),
-              disconnected_by = ISNULL(@disconnected_by, disconnected_by),
-              call_flow_name = ISNULL(@call_flow_name, call_flow_name),
-              diversion_number = ISNULL(@diversion_number, diversion_number),
-              transcript = ISNULL(@transcript, transcript),
-              call_tag = COALESCE(NULLIF(call_tag, ''), @call_tag),
-              outcome = COALESCE(NULLIF(outcome, ''), @outcome),
-              notes = COALESCE(NULLIF(notes, ''), @notes),
-              dialed_agents_json = COALESCE(@dialed_agents_json, dialed_agents_json),
-              assigned_to = COALESCE(@assigned_to, assigned_to),
-              ended_at = ISNULL(@ended_at, ended_at)
-          WHERE id = @id
-        `);
+        .input('ended_at', sql.DateTime2, endedAt);
+      bindOptionalWebhookInputs(updateReq, optionalUpdates);
+
+      await updateReq.query(`UPDATE calls SET ${updateSets.join(',\n              ')} WHERE id = @id`);
 
       processedWebhookEvents.set(dedupHash, nowTs + WEBHOOK_DEDUP_TTL_MS);
 
@@ -1846,38 +1887,62 @@ export const handleWebhook = async (req: Request, res: Response) => {
     }
 
     const insertEndedAt = ['completed', 'ended', 'missed', 'failed', 'hangup'].includes(status) || (status === 'answered' && duration > 0) ? new Date() : null;
-    const inserted = await pool
+    const insertCols = [
+      'ivr_call_id',
+      'caller_number',
+      'customer_number',
+      'direction',
+      'status',
+      'duration',
+      'recording_url',
+      'outcome',
+      'notes',
+      'lead_id',
+      'customer_id',
+      'assigned_to',
+      'initiated_at',
+      'ended_at',
+    ];
+    const optionalInserts: Array<{ col: keyof CallsColumnSupport; type: any; value: any }> = [
+      { col: 'did_number', type: sql.NVarChar, value: did || null },
+      { col: 'call_type', type: sql.NVarChar, value: callType },
+      { col: 'ivr_duration', type: sql.Int, value: ivrDuration },
+      { col: 'ring_duration', type: sql.Int, value: ringDuration },
+      { col: 'total_duration', type: sql.Int, value: totalDuration },
+      { col: 'dtmf_input', type: sql.NVarChar, value: dtmfInput },
+      { col: 'disconnected_by', type: sql.NVarChar, value: disconnectedBy },
+      { col: 'call_flow_name', type: sql.NVarChar, value: callFlowName },
+      { col: 'diversion_number', type: sql.NVarChar, value: diversionNumber },
+      { col: 'transcript', type: sql.NVarChar, value: webhookTranscript },
+      { col: 'dialed_agents_json', type: sql.NVarChar, value: dialedAgentsJson },
+      { col: 'call_tag', type: sql.NVarChar, value: isBlocked ? 'Blocked' : webhookTag },
+    ];
+    for (const f of optionalInserts) {
+      if (cols[f.col]) insertCols.push(f.col);
+    }
+
+    const insertReq = pool
       .request()
       .input('ivr_call_id', sql.NVarChar, String(ivrCallId))
       .input('caller_number', sql.NVarChar, callerNumber || null)
       .input('customer_number', sql.NVarChar, customerNumber || null)
-      .input('did_number', sql.NVarChar, did || null)
       .input('direction', sql.NVarChar, direction)
-      .input('call_type', sql.NVarChar, callType)
       .input('status', sql.NVarChar, status)
       .input('duration', sql.Int, duration)
-      .input('ivr_duration', sql.Int, ivrDuration)
-      .input('ring_duration', sql.Int, ringDuration)
-      .input('total_duration', sql.Int, totalDuration)
       .input('recording_url', sql.NVarChar, recordingUrl)
-      .input('dtmf_input', sql.NVarChar, dtmfInput)
-      .input('disconnected_by', sql.NVarChar, disconnectedBy)
-      .input('call_flow_name', sql.NVarChar, callFlowName)
-      .input('diversion_number', sql.NVarChar, diversionNumber)
-      .input('transcript', sql.NVarChar, webhookTranscript)
-      .input('call_tag', sql.NVarChar, isBlocked ? 'Blocked' : webhookTag)
       .input('outcome', sql.NVarChar, webhookOutcome)
       .input('notes', sql.NVarChar, webhookNotes)
-      .input('dialed_agents_json', sql.NVarChar, dialedAgentsJson)
       .input('lead_id', sql.UniqueIdentifier, match?.type === 'lead' ? match.id : null)
       .input('customer_id', sql.UniqueIdentifier, match?.type === 'customer' ? match.id : null)
       .input('assigned_to', sql.UniqueIdentifier, matchedAgentId)
       .input('initiated_at', sql.DateTime2, initiatedAt)
-      .input('ended_at', sql.DateTime2, insertEndedAt)
-      .query<{ id: string }>(`
-        INSERT INTO calls (ivr_call_id, caller_number, customer_number, did_number, direction, call_type, status, duration, ivr_duration, ring_duration, total_duration, recording_url, dtmf_input, disconnected_by, call_flow_name, diversion_number, transcript, dialed_agents_json, call_tag, outcome, notes, lead_id, customer_id, assigned_to, initiated_at, ended_at)
+      .input('ended_at', sql.DateTime2, insertEndedAt);
+    bindOptionalWebhookInputs(insertReq, optionalInserts);
+
+    const inserted = await insertReq.query<{ id: string }>(`
+        INSERT INTO calls (${insertCols.join(', ')})
         OUTPUT INSERTED.id
-        VALUES (@ivr_call_id, @caller_number, @customer_number, @did_number, @direction, @call_type, @status, @duration, @ivr_duration, @ring_duration, @total_duration, @recording_url, @dtmf_input, @disconnected_by, @call_flow_name, @diversion_number, @transcript, @dialed_agents_json, @call_tag, @outcome, @notes, @lead_id, @customer_id, @assigned_to, @initiated_at, @ended_at)
+        VALUES (${insertCols.map((c) => `@${c}`).join(', ')})
       `);
 
     processedWebhookEvents.set(dedupHash, nowTs + WEBHOOK_DEDUP_TTL_MS);

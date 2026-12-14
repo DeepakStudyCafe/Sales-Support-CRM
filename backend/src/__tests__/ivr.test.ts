@@ -9,7 +9,14 @@ import axios from 'axios';
 import crypto from 'crypto';
 import { IVRService } from '../integrations/ivr.service';
 import { matchProviderAgentToCrmUsers } from '../routes/ivr.routes';
-import { isDestinationAllowedByConfig, verifyWebhookSignatureOrSecret, inferWebhookCallStatus } from '../routes/calls.routes';
+import {
+  isDestinationAllowedByConfig,
+  verifyWebhookSignatureOrSecret,
+  inferWebhookCallStatus,
+  buildCallsTotalDurationSql,
+  buildCallHistoryFilter,
+} from '../routes/calls.routes';
+import { CallsColumnSupport } from '../config/ivrSchema';
 import { resolveCallAgentUserId, resolveDialedAgents } from '../jobs/ivrSync.job';
 import {
   isWithinCallingWindow,
@@ -652,5 +659,67 @@ describe('IVR Solutions Telephony Service', () => {
       attendedBy: '1989104',
       dialedExtensions: ['1989104'],
     });
+  });
+
+  it('should build schema-adaptive SQL when optional calls columns are missing or present', () => {
+    const legacySchemaCols: CallsColumnSupport = {
+      did_number: true,
+      call_type: true,
+      ivr_duration: false,
+      ring_duration: false,
+      total_duration: false,
+      disconnected_by: false,
+      dtmf_input: false,
+      call_flow_name: false,
+      call_tag: false,
+      transcript: false,
+      analysis_json: false,
+      dialed_agents_json: false,
+      diversion_number: false,
+    };
+
+    const legacyDurationSql = buildCallsTotalDurationSql(legacySchemaCols);
+    expect(legacyDurationSql).toBe('(ISNULL(c.duration, 0))');
+    expect(legacyDurationSql).not.toContain('total_duration');
+
+    const legacyFilter = buildCallHistoryFilter(
+      { query: { search: 'Priya', direction: 'outbound' } } as any,
+      true,
+      legacySchemaCols
+    );
+    expect(legacyFilter.whereClause).not.toContain('dialed_agents_json');
+    expect(legacyFilter.whereClause).not.toContain('call_flow_name');
+    expect(legacyFilter.whereClause).not.toContain('transcript');
+    expect(legacyFilter.whereClause).toContain('c.customer_number LIKE @search');
+
+    const fullSchemaCols: CallsColumnSupport = {
+      did_number: true,
+      call_type: true,
+      ivr_duration: true,
+      ring_duration: true,
+      total_duration: true,
+      disconnected_by: true,
+      dtmf_input: true,
+      call_flow_name: true,
+      call_tag: true,
+      transcript: true,
+      analysis_json: true,
+      dialed_agents_json: true,
+      diversion_number: true,
+    };
+
+    const fullDurationSql = buildCallsTotalDurationSql(fullSchemaCols);
+    expect(fullDurationSql).toBe(
+      'ISNULL(NULLIF(c.total_duration, 0), ISNULL(c.ivr_duration, 0) + ISNULL(c.ring_duration, 0) + ISNULL(c.duration, 0))'
+    );
+
+    const fullFilter = buildCallHistoryFilter(
+      { query: { search: 'Priya', direction: 'outbound' } } as any,
+      true,
+      fullSchemaCols
+    );
+    expect(fullFilter.whereClause).toContain('c.dialed_agents_json LIKE @search');
+    expect(fullFilter.whereClause).toContain('c.call_flow_name LIKE @search');
+    expect(fullFilter.whereClause).toContain('c.transcript LIKE @search');
   });
 });

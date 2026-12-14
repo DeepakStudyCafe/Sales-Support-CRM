@@ -1,5 +1,5 @@
 import { getPool, sql } from '../config/database';
-import { ensureCallsColumns } from '../config/ivrSchema';
+import { getCallsColumnSupport, CallsColumnSupport } from '../config/ivrSchema';
 import { ivrService, CallLogEntry } from '../integrations/ivr.service';
 import { emitToRole } from '../events/socket.server';
 import { logger } from '../utils/logger';
@@ -241,7 +241,7 @@ export async function syncIvrCallLogs(options?: {
   toDate?: string;
   fullHistory?: boolean;
 }): Promise<{ syncedCount: number; insertedCount: number; updatedCount: number; totalFetched: number; counts: { cdr: number; ctc: number; dialer: number } }> {
-  await ensureCallsColumns();
+  const cols = await getCallsColumnSupport();
   const pool = getPool();
   const todayStr = new Date().toISOString().split('T')[0];
   const pastWeekStr = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
@@ -249,6 +249,20 @@ export async function syncIvrCallLogs(options?: {
   const fullHistory = Boolean(options?.fullHistory);
   const fromDate = (options?.fromDate || (fullHistory ? '2026-10-01' : pastWeekStr)).trim();
   const toDate = (options?.toDate || todayStr).trim();
+
+  const existingSelectCols = [
+    'id',
+    'ivr_call_id',
+    'direction',
+    cols.call_type ? 'call_type' : null,
+    'assigned_to',
+    'status',
+    'duration',
+    'recording_url',
+    'caller_number',
+    'customer_number',
+    cols.dialed_agents_json ? 'dialed_agents_json' : null,
+  ].filter(Boolean).join(', ');
 
   const [callLogs, ctcLogs, dialerLogs, usersRes, ivrAgents, existingRes, customersRes, leadsRes] = await Promise.all([
     fetchCompleteCdrLogs(fromDate, toDate, fullHistory),
@@ -262,15 +276,15 @@ export async function syncIvrCallLogs(options?: {
       id: string;
       ivr_call_id: string;
       direction: string | null;
-      call_type: string | null;
+      call_type?: string | null;
       assigned_to: string | null;
       status: string | null;
       duration: number | null;
       recording_url: string | null;
       caller_number: string | null;
       customer_number: string | null;
-      dialed_agents_json: string | null;
-    }>('SELECT id, ivr_call_id, direction, call_type, assigned_to, status, duration, recording_url, caller_number, customer_number, dialed_agents_json FROM calls WHERE ivr_call_id IS NOT NULL'),
+      dialed_agents_json?: string | null;
+    }>(`SELECT ${existingSelectCols} FROM calls WHERE ivr_call_id IS NOT NULL`),
     pool.request().query<{ id: string; phone: string }>('SELECT id, phone FROM customers WHERE deleted_at IS NULL AND phone IS NOT NULL'),
     pool.request().query<{ id: string; phone: string }>('SELECT id, phone FROM leads WHERE deleted_at IS NULL AND phone IS NOT NULL'),
   ]);
@@ -363,7 +377,7 @@ export async function syncIvrCallLogs(options?: {
         (existingRow.status || '').toLowerCase() === callStatus &&
         Number(existingRow.duration || 0) === answerDuration &&
         (existingRow.recording_url || null) === cleanRecording &&
-        (existingRow.dialed_agents_json || null) === dialedAgentsJson &&
+        (!cols.dialed_agents_json || (existingRow.dialed_agents_json || null) === dialedAgentsJson) &&
         !(existingRow.caller_number || '').startsWith('u') &&
         !(existingRow.customer_number || '').startsWith('u');
 
@@ -376,61 +390,59 @@ export async function syncIvrCallLogs(options?: {
       const nextAssignedTo = keepExistingOutboundOwner ? existingRow.assigned_to : assignedUserId;
 
       pendingUpdates.push(async () => {
-        await pool
+        const updateSets = [
+          'direction = @direction',
+          "caller_number = CASE WHEN caller_number LIKE 'u%' THEN ISNULL(@caller_number, caller_number) ELSE COALESCE(NULLIF(caller_number, ''), @caller_number) END",
+          "customer_number = CASE WHEN customer_number LIKE 'u%' THEN ISNULL(@customer_number, customer_number) ELSE COALESCE(NULLIF(customer_number, ''), @customer_number) END",
+          'duration = CASE WHEN @duration > 0 THEN @duration ELSE duration END',
+          'status = @status',
+          `recording_url = CASE
+            WHEN @recording_url IS NOT NULL THEN @recording_url
+            WHEN recording_url LIKE '%/' THEN NULL
+            ELSE recording_url
+          END`,
+          "outcome = COALESCE(NULLIF(outcome, ''), NULLIF(@outcome, ''))",
+          "notes = COALESCE(NULLIF(notes, ''), NULLIF(@notes, ''))",
+          'assigned_to = COALESCE(@assigned_to, assigned_to)',
+          'ended_at = COALESCE(ended_at, @ended_at)',
+        ];
+        const optionalUpdates: Array<{ col: keyof CallsColumnSupport; type: any; value: any; expr: string }> = [
+          { col: 'call_type', type: sql.NVarChar, value: log.callType || (nextDirection === 'inbound' ? 'Incoming' : 'Outgoing'), expr: "call_type = COALESCE(NULLIF(@call_type, ''), call_type)" },
+          { col: 'ivr_duration', type: sql.Int, value: ivrDuration, expr: 'ivr_duration = CASE WHEN @ivr_duration > 0 THEN @ivr_duration ELSE ivr_duration END' },
+          { col: 'ring_duration', type: sql.Int, value: ringDuration, expr: 'ring_duration = CASE WHEN @ring_duration > 0 THEN @ring_duration ELSE ring_duration END' },
+          { col: 'total_duration', type: sql.Int, value: totalDuration, expr: 'total_duration = CASE WHEN @total_duration > 0 THEN @total_duration ELSE total_duration END' },
+          { col: 'did_number', type: sql.NVarChar, value: log.did || null, expr: 'did_number = ISNULL(@did_number, did_number)' },
+          { col: 'dtmf_input', type: sql.NVarChar, value: log.dtmfInput || null, expr: 'dtmf_input = ISNULL(@dtmf_input, dtmf_input)' },
+          { col: 'call_flow_name', type: sql.NVarChar, value: log.callFlowName || null, expr: "call_flow_name = COALESCE(NULLIF(@call_flow_name, ''), call_flow_name)" },
+          { col: 'disconnected_by', type: sql.NVarChar, value: log.disconnectedBy || null, expr: "disconnected_by = COALESCE(NULLIF(@disconnected_by, ''), disconnected_by)" },
+          { col: 'diversion_number', type: sql.NVarChar, value: log.diversionNumber || null, expr: "diversion_number = COALESCE(NULLIF(@diversion_number, ''), diversion_number)" },
+          { col: 'call_tag', type: sql.NVarChar, value: log.callTag || null, expr: "call_tag = COALESCE(NULLIF(call_tag, ''), NULLIF(@call_tag, ''))" },
+          { col: 'transcript', type: sql.NVarChar, value: log.transcript || null, expr: "transcript = COALESCE(NULLIF(@transcript, ''), transcript)" },
+          { col: 'dialed_agents_json', type: sql.NVarChar, value: dialedAgentsJson, expr: 'dialed_agents_json = @dialed_agents_json' },
+        ];
+
+        const reqDb = pool
           .request()
           .input('id', sql.UniqueIdentifier, existingRow.id)
           .input('direction', sql.NVarChar, nextDirection)
           .input('caller_number', sql.NVarChar, log.callerNumber || log.agentExtension || null)
           .input('customer_number', sql.NVarChar, log.customerNumber || customerPhone || null)
-          .input('call_type', sql.NVarChar, log.callType || (nextDirection === 'inbound' ? 'Incoming' : 'Outgoing'))
           .input('duration', sql.Int, answerDuration)
-          .input('ivr_duration', sql.Int, ivrDuration)
-          .input('ring_duration', sql.Int, ringDuration)
-          .input('total_duration', sql.Int, totalDuration)
           .input('status', sql.NVarChar, callStatus)
           .input('recording_url', sql.NVarChar, cleanRecording)
-          .input('did_number', sql.NVarChar, log.did || null)
-          .input('dtmf_input', sql.NVarChar, log.dtmfInput || null)
-          .input('call_flow_name', sql.NVarChar, log.callFlowName || null)
-          .input('disconnected_by', sql.NVarChar, log.disconnectedBy || null)
-          .input('diversion_number', sql.NVarChar, log.diversionNumber || null)
-          .input('call_tag', sql.NVarChar, log.callTag || null)
           .input('outcome', sql.NVarChar, log.noteStatus || null)
           .input('notes', sql.NVarChar, log.notes || null)
-          .input('transcript', sql.NVarChar, log.transcript || null)
-          .input('dialed_agents_json', sql.NVarChar, dialedAgentsJson)
           .input('assigned_to', sql.UniqueIdentifier, nextAssignedTo)
-          .input('ended_at', sql.DateTime2, endedAt)
-          .query(`
-            UPDATE calls
-            SET direction = @direction,
-                caller_number = CASE WHEN caller_number LIKE 'u%' THEN ISNULL(@caller_number, caller_number) ELSE COALESCE(NULLIF(caller_number, ''), @caller_number) END,
-                customer_number = CASE WHEN customer_number LIKE 'u%' THEN ISNULL(@customer_number, customer_number) ELSE COALESCE(NULLIF(customer_number, ''), @customer_number) END,
-                call_type = COALESCE(NULLIF(@call_type, ''), call_type),
-                duration = CASE WHEN @duration > 0 THEN @duration ELSE duration END,
-                ivr_duration = CASE WHEN @ivr_duration > 0 THEN @ivr_duration ELSE ivr_duration END,
-                ring_duration = CASE WHEN @ring_duration > 0 THEN @ring_duration ELSE ring_duration END,
-                total_duration = CASE WHEN @total_duration > 0 THEN @total_duration ELSE total_duration END,
-                status = @status,
-                recording_url = CASE
-                  WHEN @recording_url IS NOT NULL THEN @recording_url
-                  WHEN recording_url LIKE '%/' THEN NULL
-                  ELSE recording_url
-                END,
-                did_number = ISNULL(@did_number, did_number),
-                dtmf_input = ISNULL(@dtmf_input, dtmf_input),
-                call_flow_name = COALESCE(NULLIF(@call_flow_name, ''), call_flow_name),
-                disconnected_by = COALESCE(NULLIF(@disconnected_by, ''), disconnected_by),
-                diversion_number = COALESCE(NULLIF(@diversion_number, ''), diversion_number),
-                call_tag = COALESCE(NULLIF(call_tag, ''), NULLIF(@call_tag, '')),
-                outcome = COALESCE(NULLIF(outcome, ''), NULLIF(@outcome, '')),
-                notes = COALESCE(NULLIF(notes, ''), NULLIF(@notes, '')),
-                transcript = COALESCE(NULLIF(@transcript, ''), transcript),
-                dialed_agents_json = @dialed_agents_json,
-                assigned_to = COALESCE(@assigned_to, assigned_to),
-                ended_at = COALESCE(ended_at, @ended_at)
-            WHERE id = @id
-          `);
+          .input('ended_at', sql.DateTime2, endedAt);
+
+        for (const opt of optionalUpdates) {
+          if (cols[opt.col]) {
+            updateSets.push(opt.expr);
+            reqDb.input(opt.col, opt.type, opt.value);
+          }
+        }
+
+        await reqDb.query(`UPDATE calls SET ${updateSets.join(', ')} WHERE id = @id`);
       });
     } else {
       const searchDigits = last10(customerPhone);
@@ -486,7 +498,37 @@ export async function syncIvrCallLogs(options?: {
   }
   const updatedCount = pendingUpdates.length;
 
-  // Execute multi-row batched INSERTs (20 rows per query, 4 concurrent batches)
+  // Execute multi-row batched INSERTs (20 rows per query, 4 concurrent batches) using only available schema columns
+  const insertColDefs: Array<{ name: keyof (typeof pendingInserts)[number]; type: any; optionalKey?: keyof CallsColumnSupport }> = [
+    { name: 'ivr_call_id', type: sql.NVarChar },
+    { name: 'caller_number', type: sql.NVarChar },
+    { name: 'customer_number', type: sql.NVarChar },
+    { name: 'did_number', type: sql.NVarChar, optionalKey: 'did_number' },
+    { name: 'direction', type: sql.NVarChar },
+    { name: 'call_type', type: sql.NVarChar, optionalKey: 'call_type' },
+    { name: 'status', type: sql.NVarChar },
+    { name: 'duration', type: sql.Int },
+    { name: 'ivr_duration', type: sql.Int, optionalKey: 'ivr_duration' },
+    { name: 'ring_duration', type: sql.Int, optionalKey: 'ring_duration' },
+    { name: 'total_duration', type: sql.Int, optionalKey: 'total_duration' },
+    { name: 'recording_url', type: sql.NVarChar },
+    { name: 'dtmf_input', type: sql.NVarChar, optionalKey: 'dtmf_input' },
+    { name: 'call_flow_name', type: sql.NVarChar, optionalKey: 'call_flow_name' },
+    { name: 'disconnected_by', type: sql.NVarChar, optionalKey: 'disconnected_by' },
+    { name: 'diversion_number', type: sql.NVarChar, optionalKey: 'diversion_number' },
+    { name: 'call_tag', type: sql.NVarChar, optionalKey: 'call_tag' },
+    { name: 'outcome', type: sql.NVarChar },
+    { name: 'notes', type: sql.NVarChar },
+    { name: 'transcript', type: sql.NVarChar, optionalKey: 'transcript' },
+    { name: 'dialed_agents_json', type: sql.NVarChar, optionalKey: 'dialed_agents_json' },
+    { name: 'lead_id', type: sql.UniqueIdentifier },
+    { name: 'customer_id', type: sql.UniqueIdentifier },
+    { name: 'assigned_to', type: sql.UniqueIdentifier },
+    { name: 'initiated_at', type: sql.DateTime2 },
+    { name: 'ended_at', type: sql.DateTime2 },
+  ];
+  const activeInsertCols = insertColDefs.filter((c) => !c.optionalKey || cols[c.optionalKey]);
+
   const insertBatches: Array<typeof pendingInserts> = [];
   for (let i = 0; i < pendingInserts.length; i += 20) {
     insertBatches.push(pendingInserts.slice(i, i + 20));
@@ -497,44 +539,16 @@ export async function syncIvrCallLogs(options?: {
         const reqDb = pool.request();
         const valuesSql: string[] = [];
         batch.forEach((row, idx) => {
-          const p = (name: string) => `${name}_${idx}`;
-          reqDb.input(p('ivr_call_id'), sql.NVarChar, row.ivr_call_id);
-          reqDb.input(p('caller_number'), sql.NVarChar, row.caller_number);
-          reqDb.input(p('customer_number'), sql.NVarChar, row.customer_number);
-          reqDb.input(p('did_number'), sql.NVarChar, row.did_number);
-          reqDb.input(p('direction'), sql.NVarChar, row.direction);
-          reqDb.input(p('call_type'), sql.NVarChar, row.call_type);
-          reqDb.input(p('status'), sql.NVarChar, row.status);
-          reqDb.input(p('duration'), sql.Int, row.duration);
-          reqDb.input(p('ivr_duration'), sql.Int, row.ivr_duration);
-          reqDb.input(p('ring_duration'), sql.Int, row.ring_duration);
-          reqDb.input(p('total_duration'), sql.Int, row.total_duration);
-          reqDb.input(p('recording_url'), sql.NVarChar, row.recording_url);
-          reqDb.input(p('dtmf_input'), sql.NVarChar, row.dtmf_input);
-          reqDb.input(p('call_flow_name'), sql.NVarChar, row.call_flow_name);
-          reqDb.input(p('disconnected_by'), sql.NVarChar, row.disconnected_by);
-          reqDb.input(p('diversion_number'), sql.NVarChar, row.diversion_number);
-          reqDb.input(p('call_tag'), sql.NVarChar, row.call_tag);
-          reqDb.input(p('outcome'), sql.NVarChar, row.outcome);
-          reqDb.input(p('notes'), sql.NVarChar, row.notes);
-          reqDb.input(p('transcript'), sql.NVarChar, row.transcript);
-          reqDb.input(p('dialed_agents_json'), sql.NVarChar, row.dialed_agents_json);
-          reqDb.input(p('lead_id'), sql.UniqueIdentifier, row.lead_id);
-          reqDb.input(p('customer_id'), sql.UniqueIdentifier, row.customer_id);
-          reqDb.input(p('assigned_to'), sql.UniqueIdentifier, row.assigned_to);
-          reqDb.input(p('initiated_at'), sql.DateTime2, row.initiated_at);
-          reqDb.input(p('ended_at'), sql.DateTime2, row.ended_at);
-          valuesSql.push(
-            `(@${p('ivr_call_id')}, @${p('caller_number')}, @${p('customer_number')}, @${p('did_number')}, @${p('direction')}, @${p('call_type')}, @${p('status')}, @${p('duration')}, @${p('ivr_duration')}, @${p('ring_duration')}, @${p('total_duration')}, @${p('recording_url')}, @${p('dtmf_input')}, @${p('call_flow_name')}, @${p('disconnected_by')}, @${p('diversion_number')}, @${p('call_tag')}, @${p('outcome')}, @${p('notes')}, @${p('transcript')}, @${p('dialed_agents_json')}, @${p('lead_id')}, @${p('customer_id')}, @${p('assigned_to')}, @${p('initiated_at')}, @${p('ended_at')})`
-          );
+          const boundNames: string[] = [];
+          for (const col of activeInsertCols) {
+            const paramName = `${String(col.name)}_${idx}`;
+            reqDb.input(paramName, col.type, (row as any)[col.name]);
+            boundNames.push(`@${paramName}`);
+          }
+          valuesSql.push(`(${boundNames.join(', ')})`);
         });
         await reqDb.query(`
-          INSERT INTO calls (
-            ivr_call_id, caller_number, customer_number, did_number, direction, call_type, status,
-            duration, ivr_duration, ring_duration, total_duration, recording_url, dtmf_input,
-            call_flow_name, disconnected_by, diversion_number, call_tag, outcome, notes, transcript, dialed_agents_json,
-            lead_id, customer_id, assigned_to, initiated_at, ended_at
-          )
+          INSERT INTO calls (${activeInsertCols.map((c) => c.name).join(', ')})
           VALUES ${valuesSql.join(', ')}
         `);
       })
@@ -583,7 +597,7 @@ export class IvrSyncEngine {
     this.backfillDone = true;
     this.isRunning = true;
     try {
-      await ensureCallsColumns();
+      await getCallsColumnSupport();
       const pool = getPool();
       const oldestRes = await pool.request().query<{ oldest: Date | null }>(
         'SELECT MIN(initiated_at) as oldest FROM calls'
