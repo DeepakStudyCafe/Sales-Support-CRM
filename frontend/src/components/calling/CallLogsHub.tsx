@@ -281,7 +281,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
       else if (resolvedMode === 'outbound') params.direction = 'outbound';
       else if (resolvedMode === 'missed') params.missedOnly = 'true';
 
-      const res = await api.get('/calls/history', { params, timeout: 25000 });
+      const res = await api.get('/calls/history', { params, timeout: 45000 });
       if (!isMountedRef.current) return;
       if (!silent && seq !== foregroundSeqRef.current) return;
       if (res.data?.success) {
@@ -663,7 +663,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <PageHeader
         title={meta.title}
         subtitle={meta.subtitle}
@@ -996,7 +996,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
 
       {/* Data Table Container (Clean Single-Row Sticky Indigo Header + Integrated Pagination) */}
       <div className="rounded-xl border border-border bg-card shadow-sm overflow-hidden">
-        <div className="min-h-[460px] max-h-[calc(100vh-215px)] overflow-auto">
+        <div className="min-h-[540px] max-h-[calc(100vh-170px)] overflow-auto">
           <table className="w-full text-left text-xs font-sans border-collapse">
             <thead className="sticky top-0 z-20 bg-indigo-50/95 dark:bg-slate-900/95 backdrop-blur-xs shadow-[0_1px_0_0_hsl(var(--border))]">
               <tr className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">

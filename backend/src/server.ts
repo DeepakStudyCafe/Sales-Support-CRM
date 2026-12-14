@@ -40,7 +40,7 @@ async function startServer(): Promise<void> {
 
     // 5. Start background reminder & IVR auto-sync engines
     reminderEngine.start(60000); // Check every minute
-    ivrSyncEngine.start(25 * 1000); // Live auto-sync IVR logs every 25 seconds
+    ivrSyncEngine.start(60 * 1000); // Live auto-sync IVR logs every 60 seconds
 
     // 6. Listen on configured port on all network interfaces (0.0.0.0)
     const port = env.PORT;

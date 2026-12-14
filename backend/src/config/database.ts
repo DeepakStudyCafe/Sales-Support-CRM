@@ -15,7 +15,7 @@ const dbConfig: sql.config = {
   },
   pool: {
     min: 0,
-    max: 10,
+    max: 25,
     idleTimeoutMillis: 60000,
     acquireTimeoutMillis: 60000,
     createTimeoutMillis: 60000,

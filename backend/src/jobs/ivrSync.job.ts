@@ -480,9 +480,9 @@ export async function syncIvrCallLogs(options?: {
     }
   }
 
-  // Execute updates concurrently in batches of 10
-  for (let i = 0; i < pendingUpdates.length; i += 10) {
-    await Promise.all(pendingUpdates.slice(i, i + 10).map((fn) => fn()));
+  // Execute updates concurrently in small batches of 3 to avoid saturating the SQL pool
+  for (let i = 0; i < pendingUpdates.length; i += 3) {
+    await Promise.all(pendingUpdates.slice(i, i + 3).map((fn) => fn()));
   }
   const updatedCount = pendingUpdates.length;
 
@@ -556,15 +556,15 @@ export class IvrSyncEngine {
   private isRunning = false;
   private backfillDone = false;
 
-  start(intervalMs = 25 * 1000): void {
+  start(intervalMs = 60 * 1000): void {
     if (this.timer) return;
     logger.info(`🔄 Background IVR sync engine started (every ${Math.round(intervalMs / 1000)}s)`);
     setTimeout(() => {
       void this.runCycle();
-    }, 5000);
+    }, 10000);
     setTimeout(() => {
       void this.ensureHistoricalBackfill();
-    }, 12000);
+    }, 25000);
     this.timer = setInterval(() => {
       void this.runCycle();
     }, intervalMs);

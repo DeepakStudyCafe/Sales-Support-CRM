@@ -638,48 +638,48 @@ router.get('/filter-options', requirePermission('calling', 'history', 'view'), a
   const scopeAnd = scopeWhere.length > 0 ? `WHERE ${scopeWhere.join(' AND ')} AND ` : 'WHERE ';
 
   try {
-    const [didRes, flowRes, statusRes, noteRes, tagRes] = await Promise.all([
-      bindScope(pool.request()).query<{ val: string }>(`
-        SELECT DISTINCT LTRIM(RTRIM(c.did_number)) as val
-        FROM calls c
-        ${scopeAnd} c.did_number IS NOT NULL AND LTRIM(RTRIM(c.did_number)) <> ''
-        ORDER BY val
-      `),
-      bindScope(pool.request()).query<{ val: string }>(`
-        SELECT DISTINCT LTRIM(RTRIM(c.call_flow_name)) as val
-        FROM calls c
-        ${scopeAnd} c.call_flow_name IS NOT NULL AND LTRIM(RTRIM(c.call_flow_name)) <> ''
-        ORDER BY val
-      `),
-      bindScope(pool.request()).query<{ val: string }>(`
-        SELECT DISTINCT LOWER(LTRIM(RTRIM(c.status))) as val
-        FROM calls c
-        ${scopeAnd} c.status IS NOT NULL AND LTRIM(RTRIM(c.status)) <> ''
-        ORDER BY val
-      `),
-      bindScope(pool.request()).query<{ val: string }>(`
-        SELECT DISTINCT LTRIM(RTRIM(c.outcome)) as val
-        FROM calls c
-        ${scopeAnd} c.outcome IS NOT NULL AND LTRIM(RTRIM(c.outcome)) <> ''
-        ORDER BY val
-      `),
-      bindScope(pool.request()).query<{ val: string }>(`
-        SELECT DISTINCT LTRIM(RTRIM(c.call_tag)) as val
-        FROM calls c
-        ${scopeAnd} c.call_tag IS NOT NULL AND LTRIM(RTRIM(c.call_tag)) <> ''
-        ORDER BY val
-      `),
-    ]);
+    const r = pool.request();
+    if (!isAdmin && req.user) r.input('user_id', sql.UniqueIdentifier, req.user.userId);
+    if (req.query.direction) r.input('direction', sql.NVarChar, String(req.query.direction));
 
-    const payload = {
-      dids: didRes.recordset.map((r) => r.val),
-      flows: flowRes.recordset.map((r) => r.val),
-      statuses: statusRes.recordset.map((r) => r.val),
-      noteStatuses: noteRes.recordset.map((r) => r.val),
-      tags: tagRes.recordset.map((r) => r.val),
-    };
-    filterOptionsCache.set(cacheKey, { expiresAt: Date.now() + 30000, payload });
-    sendSuccess(res, payload);
+    const optsRes = await r.query<{ kind: string; val: string }>(`
+      SELECT 'did' as kind, LTRIM(RTRIM(c.did_number)) as val
+      FROM calls c ${scopeAnd} c.did_number IS NOT NULL AND LTRIM(RTRIM(c.did_number)) <> ''
+      GROUP BY LTRIM(RTRIM(c.did_number))
+      UNION ALL
+      SELECT 'flow' as kind, LTRIM(RTRIM(c.call_flow_name)) as val
+      FROM calls c ${scopeAnd} c.call_flow_name IS NOT NULL AND LTRIM(RTRIM(c.call_flow_name)) <> ''
+      GROUP BY LTRIM(RTRIM(c.call_flow_name))
+      UNION ALL
+      SELECT 'status' as kind, LOWER(LTRIM(RTRIM(c.status))) as val
+      FROM calls c ${scopeAnd} c.status IS NOT NULL AND LTRIM(RTRIM(c.status)) <> ''
+      GROUP BY LOWER(LTRIM(RTRIM(c.status)))
+      UNION ALL
+      SELECT 'note' as kind, LTRIM(RTRIM(c.outcome)) as val
+      FROM calls c ${scopeAnd} c.outcome IS NOT NULL AND LTRIM(RTRIM(c.outcome)) <> ''
+      GROUP BY LTRIM(RTRIM(c.outcome))
+      UNION ALL
+      SELECT 'tag' as kind, LTRIM(RTRIM(c.call_tag)) as val
+      FROM calls c ${scopeAnd} c.call_tag IS NOT NULL AND LTRIM(RTRIM(c.call_tag)) <> ''
+      GROUP BY LTRIM(RTRIM(c.call_tag))
+    `);
+
+    const grouped = { dids: [] as string[], flows: [] as string[], statuses: [] as string[], noteStatuses: [] as string[], tags: [] as string[] };
+    for (const row of optsRes.recordset || []) {
+      if (row.kind === 'did') grouped.dids.push(row.val);
+      else if (row.kind === 'flow') grouped.flows.push(row.val);
+      else if (row.kind === 'status') grouped.statuses.push(row.val);
+      else if (row.kind === 'note') grouped.noteStatuses.push(row.val);
+      else if (row.kind === 'tag') grouped.tags.push(row.val);
+    }
+    grouped.dids.sort((a, b) => a.localeCompare(b));
+    grouped.flows.sort((a, b) => a.localeCompare(b));
+    grouped.statuses.sort((a, b) => a.localeCompare(b));
+    grouped.noteStatuses.sort((a, b) => a.localeCompare(b));
+    grouped.tags.sort((a, b) => a.localeCompare(b));
+
+    filterOptionsCache.set(cacheKey, { expiresAt: Date.now() + 30000, payload: grouped });
+    sendSuccess(res, grouped);
   } catch (err: any) {
     sendError(res, err.message, 500);
   }
@@ -1055,6 +1055,7 @@ function buildCallHistoryFilter(req: Request, isAdmin: boolean) {
 // Shared call history handler for GET /calls and GET /calls/history
 const handleGetCallHistory = async (req: Request, res: Response) => {
   if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
+  try {
   await ensureCallsColumns();
   const { page, limit } = getPaginationParams(req.query);
   const offset = (page - 1) * limit;
@@ -1077,19 +1078,26 @@ const handleGetCallHistory = async (req: Request, res: Response) => {
     baseWhere.push(MISSED_STATUS_SQL);
   }
   const baseWhereClause = baseWhere.length > 0 ? `WHERE ${baseWhere.join(' AND ')}` : '';
+  const hasExtraFilters = whereClause !== baseWhereClause;
 
   const countRequest = pool.request();
-  const baseCountRequest = pool.request();
   const request = pool.request();
   for (const p of params) {
     countRequest.input(p.name, p.type, p.value);
     request.input(p.name, p.type, p.value);
   }
-  for (const bp of baseParams) {
-    baseCountRequest.input(bp.name, bp.type, bp.value);
-  }
+  request.input('limit', sql.Int, limit);
+  request.input('offset', sql.Int, offset);
 
-  const [countResult, baseCountResult] = await Promise.all([
+  const baseCountPromise = hasExtraFilters
+    ? (() => {
+        const baseCountRequest = pool.request();
+        for (const bp of baseParams) baseCountRequest.input(bp.name, bp.type, bp.value);
+        return baseCountRequest.query<{ total: number }>(`SELECT COUNT(1) as total FROM calls c ${baseWhereClause}`);
+      })()
+    : Promise.resolve(null);
+
+  const [countResult, baseCountResult, dataResult] = await Promise.all([
     countRequest.query<{
       total: number;
       answeredCount: number;
@@ -1115,39 +1123,35 @@ const handleGetCallHistory = async (req: Request, res: Response) => {
       LEFT JOIN customers cu ON c.customer_id = cu.id
       ${whereClause}
     `),
-    baseCountRequest.query<{ total: number }>(`SELECT COUNT(1) as total FROM calls c ${baseWhereClause}`),
+    baseCountPromise,
+    request.query(`
+      SELECT c.*,
+        ISNULL(NULLIF(c.total_duration, 0), ISNULL(c.ivr_duration, 0) + ISNULL(c.ring_duration, 0) + ISNULL(c.duration, 0)) as computed_total_duration,
+        NULLIF(LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))), '') as agent_name,
+        u.ivr_extension as agent_extension,
+        LTRIM(RTRIM(CONCAT(l.first_name, ' ', ISNULL(l.last_name, '')))) as lead_name,
+        l.email as lead_email,
+        LTRIM(RTRIM(CONCAT(cu.first_name, ' ', ISNULL(cu.last_name, '')))) as customer_name,
+        cu.email as customer_email,
+        CASE
+          WHEN cu.id IS NOT NULL THEN LTRIM(RTRIM(CONCAT(cu.first_name, ' ', ISNULL(cu.last_name, ''))))
+          WHEN l.id IS NOT NULL THEN LTRIM(RTRIM(CONCAT(l.first_name, ' ', ISNULL(l.last_name, ''))))
+          ELSE NULL
+        END as contact_name,
+        CASE
+          WHEN cu.id IS NOT NULL THEN cu.email
+          WHEN l.id IS NOT NULL THEN l.email
+          ELSE NULL
+        END as contact_email
+      FROM calls c
+      LEFT JOIN users u ON c.assigned_to = u.id
+      LEFT JOIN leads l ON c.lead_id = l.id
+      LEFT JOIN customers cu ON c.customer_id = cu.id
+      ${whereClause}
+      ORDER BY c.initiated_at DESC
+      OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY
+    `),
   ]);
-
-  request.input('limit', sql.Int, limit);
-  request.input('offset', sql.Int, offset);
-
-  const dataResult = await request.query(`
-    SELECT c.*,
-      ISNULL(NULLIF(c.total_duration, 0), ISNULL(c.ivr_duration, 0) + ISNULL(c.ring_duration, 0) + ISNULL(c.duration, 0)) as computed_total_duration,
-      NULLIF(LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))), '') as agent_name,
-      u.ivr_extension as agent_extension,
-      LTRIM(RTRIM(CONCAT(l.first_name, ' ', ISNULL(l.last_name, '')))) as lead_name,
-      l.email as lead_email,
-      LTRIM(RTRIM(CONCAT(cu.first_name, ' ', ISNULL(cu.last_name, '')))) as customer_name,
-      cu.email as customer_email,
-      CASE
-        WHEN cu.id IS NOT NULL THEN LTRIM(RTRIM(CONCAT(cu.first_name, ' ', ISNULL(cu.last_name, ''))))
-        WHEN l.id IS NOT NULL THEN LTRIM(RTRIM(CONCAT(l.first_name, ' ', ISNULL(l.last_name, ''))))
-        ELSE NULL
-      END as contact_name,
-      CASE
-        WHEN cu.id IS NOT NULL THEN cu.email
-        WHEN l.id IS NOT NULL THEN l.email
-        ELSE NULL
-      END as contact_email
-    FROM calls c
-    LEFT JOIN users u ON c.assigned_to = u.id
-    LEFT JOIN leads l ON c.lead_id = l.id
-    LEFT JOIN customers cu ON c.customer_id = cu.id
-    ${whereClause}
-    ORDER BY c.initiated_at DESC
-    OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY
-  `);
 
   const pageRows = dataResult.recordset || [];
   const uniqueLast10 = Array.from(
@@ -1182,58 +1186,62 @@ const handleGetCallHistory = async (req: Request, res: Response) => {
     return `WITH PagePhones(p) AS (${selects.join(' UNION ALL ')})`;
   };
 
-  try {
-    const blockedPromise = pool
-      .request()
-      .query<{ phone: string }>('SELECT phone FROM ivr_blocked_numbers WHERE is_active = 1');
+  if (pageRows.length > 0) {
+    try {
+      const blockedPromise = pool
+        .request()
+        .query<{ phone: string }>('SELECT phone FROM ivr_blocked_numbers WHERE is_active = 1');
 
-    const countPhonesPromise =
-      uniqueLast10.length > 0
-        ? (() => {
-            const r = pool.request();
-            const cte = buildPhoneValuesCte(r, uniqueLast10);
-            return r.query<{ p: string; cnt: number }>(`
-              ${cte}
-              SELECT pp.p, COUNT(c.id) as cnt
-              FROM PagePhones pp
-              JOIN calls c ON (c.caller_number LIKE '%' + pp.p OR c.customer_number LIKE '%' + pp.p)
-              GROUP BY pp.p
-            `);
-          })()
-        : Promise.resolve({ recordset: [] as Array<{ p: string; cnt: number }> });
+      const countPhonesPromise =
+        uniqueLast10.length > 0
+          ? (() => {
+              const r = pool.request();
+              const cte = buildPhoneValuesCte(r, uniqueLast10);
+              return r.query<{ p: string; cnt: number }>(`
+                ${cte}
+                SELECT pp.p, COUNT(c.id) as cnt
+                FROM PagePhones pp
+                JOIN calls c ON (c.caller_number LIKE '%' + pp.p OR c.customer_number LIKE '%' + pp.p)
+                GROUP BY pp.p
+              `);
+            })()
+          : Promise.resolve({ recordset: [] as Array<{ p: string; cnt: number }> });
 
-    const contactLookupPromise =
-      missingContactLast10.length > 0
-        ? (() => {
-            const r = pool.request();
-            const cte = buildPhoneValuesCte(r, missingContactLast10);
-            return r.query<{ p: string; type: string; id: string; full_name: string; email: string }>(`
-              ${cte}
-              SELECT pp.p, m.type, m.id, m.full_name, m.email
-              FROM PagePhones pp
-              CROSS APPLY (
-                SELECT TOP 1 type, id, full_name, email FROM (
-                  SELECT 'Customer' as type, id, LTRIM(RTRIM(CONCAT(first_name, ' ', ISNULL(last_name, '')))) as full_name, email
-                  FROM customers WHERE deleted_at IS NULL AND phone LIKE '%' + pp.p
-                  UNION ALL
-                  SELECT 'Lead' as type, id, LTRIM(RTRIM(CONCAT(first_name, ' ', ISNULL(last_name, '')))) as full_name, email
-                  FROM leads WHERE deleted_at IS NULL AND phone LIKE '%' + pp.p
-                ) u
-              ) m
-            `);
-          })()
-        : Promise.resolve({ recordset: [] as Array<{ p: string; type: string; id: string; full_name: string; email: string }> });
+      const contactLookupPromise =
+        missingContactLast10.length > 0
+          ? (() => {
+              const r = pool.request();
+              const cte = buildPhoneValuesCte(r, missingContactLast10);
+              return r.query<{ p: string; type: string; id: string; full_name: string; email: string }>(`
+                ${cte}
+                SELECT pp.p, m.type, m.id, m.full_name, m.email
+                FROM PagePhones pp
+                CROSS APPLY (
+                  SELECT TOP 1 type, id, full_name, email FROM (
+                    SELECT 'Customer' as type, id, LTRIM(RTRIM(CONCAT(first_name, ' ', ISNULL(last_name, '')))) as full_name, email
+                    FROM customers WHERE deleted_at IS NULL AND phone LIKE '%' + pp.p
+                    UNION ALL
+                    SELECT 'Lead' as type, id, LTRIM(RTRIM(CONCAT(first_name, ' ', ISNULL(last_name, '')))) as full_name, email
+                    FROM leads WHERE deleted_at IS NULL AND phone LIKE '%' + pp.p
+                  ) u
+                ) m
+              `);
+            })()
+          : Promise.resolve({ recordset: [] as Array<{ p: string; type: string; id: string; full_name: string; email: string }> });
 
-    const [blockedRes, countPhonesRes, contactLookupRes] = await Promise.all([
-      blockedPromise,
-      countPhonesPromise,
-      contactLookupPromise,
-    ]);
+      const [blockedRes, countPhonesRes, contactLookupRes] = await Promise.all([
+        blockedPromise,
+        countPhonesPromise,
+        contactLookupPromise,
+      ]);
 
-    blockedLast10Set = new Set(blockedRes.recordset.map((b) => getLast10(b.phone)).filter((d) => d.length >= 7));
-    for (const row of countPhonesRes.recordset) countByPhone.set(row.p, Number(row.cnt || 0));
-    for (const row of contactLookupRes.recordset) contactByPhone.set(row.p, row);
-  } catch {}
+      blockedLast10Set = new Set(blockedRes.recordset.map((b) => getLast10(b.phone)).filter((d) => d.length >= 7));
+      for (const row of countPhonesRes.recordset) countByPhone.set(row.p, Number(row.cnt || 0));
+      for (const row of contactLookupRes.recordset) contactByPhone.set(row.p, row);
+    } catch (enrichErr: any) {
+      logger.debug('Call row enrichment warning', { error: enrichErr?.message });
+    }
+  }
 
   const enrichedCalls = pageRows.map((row: any) => {
     const totalDuration = row.total_duration > 0 ? row.total_duration : row.computed_total_duration;
@@ -1301,7 +1309,7 @@ const handleGetCallHistory = async (req: Request, res: Response) => {
     answerDurationSeconds: 0,
   };
   const totalMatching = Number(statsRow.total || 0);
-  const baselineTotal = Number(baseCountResult.recordset[0]?.total || 0);
+  const baselineTotal = baseCountResult ? Number(baseCountResult.recordset[0]?.total || 0) : totalMatching;
   const pctOf = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 1000) / 10 : 0);
 
   const summary = {
@@ -1334,6 +1342,10 @@ const handleGetCallHistory = async (req: Request, res: Response) => {
     'Success',
     { summary }
   );
+  } catch (err: any) {
+    logger.error('Failed to load call history', { error: err?.message, stack: err?.stack });
+    sendError(res, err?.message || 'Failed to load call logs', 500);
+  }
 };
 
 router.get('/', requirePermission('calling', 'history', 'view'), handleGetCallHistory);
