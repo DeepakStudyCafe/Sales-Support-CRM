@@ -214,6 +214,9 @@ export function IvrPortalSettingsTabs({
       setSmtpConfigs(data.smtpConfigs || []);
       setFlows(flowRes.data?.data || []);
       setIvrContacts(contactRes.data?.data || []);
+      if (data.schemaError) {
+        toast.warning(`Database schema warning: ${data.schemaError}`);
+      }
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to load IVR settings');
     } finally {

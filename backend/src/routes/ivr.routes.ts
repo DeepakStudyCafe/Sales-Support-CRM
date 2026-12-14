@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { getPool, sql } from '../config/database';
 import { env } from '../config/environment';
-import { ensureIvrSchema, getCallsColumnSupport } from '../config/ivrSchema';
+import { ensureIvrSchema, getCallsColumnSupport, getLastIvrSchemaError } from '../config/ivrSchema';
 import { sendSuccess, sendError } from '../utils/response';
 import { requirePermission } from '../middleware/permission.middleware';
 import { ivrService } from '../integrations/ivr.service';
@@ -24,6 +24,28 @@ const toJsonStr = (val: unknown, fallback: string | null = null): string | null 
   if (val === undefined || val === null || val === '') return fallback;
   return typeof val === 'string' ? val : JSON.stringify(val);
 };
+
+async function safeIvrQuery<T = any>(
+  pool: ReturnType<typeof getPool>,
+  querySql: string,
+  fallback: T[] = []
+): Promise<{ rows: T[]; error?: string }> {
+  try {
+    const r = await pool.request().query<T>(querySql);
+    return { rows: r.recordset || [] };
+  } catch (err: any) {
+    if (/Invalid object name/i.test(String(err?.message || ''))) {
+      await ensureIvrSchema(true);
+      try {
+        const retry = await pool.request().query<T>(querySql);
+        return { rows: retry.recordset || [] };
+      } catch (retryErr: any) {
+        return { rows: fallback, error: retryErr?.message };
+      }
+    }
+    return { rows: fallback, error: err?.message };
+  }
+}
 
 // =========================================================================
 // 1. DID NUMBERS & OPERATING HOURS
@@ -2163,10 +2185,17 @@ router.get('/note-statuses', requirePermission('calling', 'history', 'view'), as
     await ensureIvrSchema();
     const pool = getPool();
     const [nsRes, tagRes] = await Promise.all([
-      pool.request().query("SELECT id, status_name, ask_datetime, sort_order FROM ivr_note_statuses WHERE is_active = 1 AND LOWER(LTRIM(RTRIM(status_name))) <> 'new' ORDER BY sort_order ASC, status_name ASC"),
-      pool.request().query('SELECT id, tag_name, color FROM ivr_call_tags WHERE is_active = 1 ORDER BY tag_name ASC'),
+      safeIvrQuery(pool, "SELECT id, status_name, ask_datetime, sort_order FROM ivr_note_statuses WHERE is_active = 1 AND LOWER(LTRIM(RTRIM(status_name))) <> 'new' ORDER BY sort_order ASC, status_name ASC"),
+      safeIvrQuery(pool, 'SELECT id, tag_name, color FROM ivr_call_tags WHERE is_active = 1 ORDER BY tag_name ASC'),
     ]);
-    sendSuccess(res, { noteStatuses: nsRes.recordset || [], callTags: tagRes.recordset || [] });
+    let noteStatuses = nsRes.rows;
+    if (noteStatuses.length === 0) {
+      const remote = await ivrService.getNoteStatuses().catch(() => []);
+      noteStatuses = remote
+        .filter((r) => r.name && r.name.toLowerCase() !== 'new')
+        .map((r, i) => ({ id: r.id || `remote-${i}`, status_name: r.name, ask_datetime: true, sort_order: i + 1 }));
+    }
+    sendSuccess(res, { noteStatuses, callTags: tagRes.rows });
   } catch (err: any) {
     sendError(res, err.message, 500);
   }
@@ -2178,21 +2207,21 @@ router.get('/portal-settings', requirePermission('calling', 'ivr-settings', 'vie
     await ensureIvrSchema();
     const pool = getPool();
     const [settRes, nsRes, tagRes, flowMapRes, acaRes, ipRes, permRes, varRes, smtpRes, apiCreds, portalCreds] = await Promise.all([
-      pool.request().query<{ key: string; value: string }>("SELECT [key], [value] FROM settings WHERE category = 'ivr_rules'"),
-      pool.request().query("SELECT * FROM ivr_note_statuses WHERE LOWER(LTRIM(RTRIM(status_name))) <> 'new' ORDER BY sort_order ASC, status_name ASC"),
-      pool.request().query('SELECT * FROM ivr_call_tags ORDER BY tag_name ASC'),
-      pool.request().query('SELECT * FROM ivr_flow_tag_mappings ORDER BY flow_name ASC'),
-      pool.request().query('SELECT * FROM ivr_after_call_actions ORDER BY created_at DESC'),
-      pool.request().query('SELECT * FROM ivr_allowed_ips ORDER BY created_at DESC'),
-      pool.request().query('SELECT * FROM ivr_permission_groups ORDER BY group_name ASC'),
-      pool.request().query('SELECT * FROM ivr_variables ORDER BY var_scope ASC, var_key ASC'),
-      pool.request().query('SELECT * FROM ivr_smtp_configs ORDER BY created_at DESC'),
+      safeIvrQuery<{ key: string; value: string }>(pool, "SELECT [key], [value] FROM settings WHERE category = 'ivr_rules'"),
+      safeIvrQuery(pool, "SELECT * FROM ivr_note_statuses WHERE LOWER(LTRIM(RTRIM(status_name))) <> 'new' ORDER BY sort_order ASC, status_name ASC"),
+      safeIvrQuery(pool, 'SELECT * FROM ivr_call_tags ORDER BY tag_name ASC'),
+      safeIvrQuery(pool, 'SELECT * FROM ivr_flow_tag_mappings ORDER BY flow_name ASC'),
+      safeIvrQuery(pool, 'SELECT * FROM ivr_after_call_actions ORDER BY created_at DESC'),
+      safeIvrQuery(pool, 'SELECT * FROM ivr_allowed_ips ORDER BY created_at DESC'),
+      safeIvrQuery(pool, 'SELECT * FROM ivr_permission_groups ORDER BY group_name ASC'),
+      safeIvrQuery(pool, 'SELECT * FROM ivr_variables ORDER BY var_scope ASC, var_key ASC'),
+      safeIvrQuery(pool, 'SELECT * FROM ivr_smtp_configs ORDER BY created_at DESC'),
       ivrService.getCredentials(),
       ivrPortalSyncService.getCredentials(),
     ]);
 
     const rawMap = new Map<string, string>();
-    for (const r of settRes.recordset || []) rawMap.set(r.key, r.value);
+    for (const r of settRes.rows) rawMap.set(r.key, r.value);
     const parseJson = (k: string, fallback: any) => {
       try {
         return rawMap.get(k) ? JSON.parse(rawMap.get(k)!) : fallback;
@@ -2201,19 +2230,48 @@ router.get('/portal-settings', requirePermission('calling', 'ivr-settings', 'vie
       }
     };
 
+    const tableErrors = [nsRes.error, tagRes.error, flowMapRes.error, acaRes.error, ipRes.error, permRes.error, varRes.error, smtpRes.error].filter(Boolean);
+    let noteStatuses = nsRes.rows;
+    let callTags = tagRes.rows;
+    let flowTagMappings = flowMapRes.rows;
+    let analysisPrompt = rawMap.get('ivr_analysis_prompt') || '';
+    let notifications = parseJson('ivr_notifications_json', {});
+    let dailyReport = parseJson('ivr_daily_report_json', {});
+    let dedicatedAgent = parseJson('ivr_dedicated_agent_json', {});
+
+    // Live fallback directly from IVR if local DB tables are missing/empty on restricted DB
+    if (noteStatuses.length === 0) {
+      const snap = await ivrPortalSyncService.fetchPortalSettingsSnapshot().catch(() => null);
+      if (snap) {
+        noteStatuses = snap.noteStatuses.map((s, idx) => ({ id: s.externalId || `live-${idx}`, status_name: s.statusName, ask_datetime: s.askDatetime, sort_order: idx + 1 }));
+        if (callTags.length === 0) callTags = snap.callTags.map((t, idx) => ({ id: t.externalId || `tag-${idx}`, tag_name: t.tagName, color: 'fuchsia' }));
+        if (flowTagMappings.length === 0) flowTagMappings = snap.flowTagMappings.map((f) => ({ flow_name: f.flowName, missed_tag: f.missedTag, connected_tag: f.connectedTag, ivr_managed_tag: f.managedTag }));
+        if (!analysisPrompt && snap.analysisPrompt) analysisPrompt = snap.analysisPrompt;
+        if (!Object.keys(notifications).length) notifications = snap.notifications;
+        if (!Object.keys(dailyReport).length) dailyReport = snap.dailyReport;
+        if (!Object.keys(dedicatedAgent).length) dedicatedAgent = snap.dedicatedAgent;
+      } else {
+        const remote = await ivrService.getNoteStatuses().catch(() => []);
+        noteStatuses = remote
+          .filter((r) => r.name && r.name.toLowerCase() !== 'new')
+          .map((r, i) => ({ id: r.id || `remote-${i}`, status_name: r.name, ask_datetime: true, sort_order: i + 1 }));
+      }
+    }
+
     const rawTok = apiCreds.token || '';
     const maskedToken = rawTok
       ? `${rawTok.slice(0, 4)}${'*'.repeat(Math.max(4, rawTok.length - 8))}${rawTok.slice(-4)}`
       : '';
 
     sendSuccess(res, {
+      schemaError: tableErrors[0] || getLastIvrSchemaError() || null,
       rules: {
         allowAllIps: rawMap.get('ivr_allow_all_ips') !== 'false',
-        notifications: parseJson('ivr_notifications_json', {}),
-        dailyReport: parseJson('ivr_daily_report_json', {}),
-        dedicatedAgent: parseJson('ivr_dedicated_agent_json', {}),
+        notifications,
+        dailyReport,
+        dedicatedAgent,
         mohEnabled: rawMap.get('ivr_moh_enabled') === 'true',
-        analysisPrompt: rawMap.get('ivr_analysis_prompt') || '',
+        analysisPrompt,
       },
       gateway: {
         apiBaseUrl: apiCreds.baseUrl,
@@ -2225,14 +2283,14 @@ router.get('/portal-settings', requirePermission('calling', 'ivr-settings', 'vie
         portalEmail: portalCreds.email,
         portalConfigured: portalCreds.configured,
       },
-      noteStatuses: nsRes.recordset || [],
-      callTags: tagRes.recordset || [],
-      flowTagMappings: flowMapRes.recordset || [],
-      afterCallActions: acaRes.recordset || [],
-      allowedIps: ipRes.recordset || [],
-      permissionGroups: permRes.recordset || [],
-      variables: varRes.recordset || [],
-      smtpConfigs: smtpRes.recordset || [],
+      noteStatuses,
+      callTags,
+      flowTagMappings,
+      afterCallActions: acaRes.rows,
+      allowedIps: ipRes.rows,
+      permissionGroups: permRes.rows,
+      variables: varRes.rows,
+      smtpConfigs: smtpRes.rows,
     });
   } catch (err: any) {
     sendError(res, err.message, 500);
@@ -2594,33 +2652,48 @@ router.delete('/smtp-configs/:id', requirePermission('calling', 'ivr-settings', 
 // Sync Note Statuses live from IVR Portal + /api/get_call_status
 router.post('/note-statuses/sync', requirePermission('calling', 'ivr-settings', 'edit'), async (_req: Request, res: Response) => {
   try {
-    await ensureIvrSchema();
+    await ensureIvrSchema(true);
     const pool = getPool();
-    await pool.request().query("DELETE FROM ivr_note_statuses WHERE LOWER(LTRIM(RTRIM(status_name))) = 'new'");
     const portalSnap = await ivrPortalSyncService.fetchPortalSettingsSnapshot().catch(() => null);
     const itemsToSync = portalSnap?.noteStatuses?.length
       ? portalSnap.noteStatuses
-      : (await ivrService.getNoteStatuses()).map((r) => ({ statusName: r.name, askDatetime: true }));
+      : (await ivrService.getNoteStatuses().catch(() => [])).map((r) => ({ statusName: r.name, askDatetime: true }));
 
     let synced = 0;
-    for (let i = 0; i < itemsToSync.length; i++) {
-      const name = String(itemsToSync[i].statusName || '').trim();
-      if (!name || name.toLowerCase() === 'new') continue;
-      await pool
-        .request()
-        .input('status_name', sql.NVarChar, name)
-        .input('ask_datetime', sql.Bit, itemsToSync[i].askDatetime ? 1 : 0)
-        .input('sort_order', sql.Int, i + 1)
-        .query(`
-          IF EXISTS (SELECT 1 FROM ivr_note_statuses WHERE status_name = @status_name)
-            UPDATE ivr_note_statuses SET ask_datetime = @ask_datetime, sort_order = @sort_order, is_active = 1 WHERE status_name = @status_name
-          ELSE
-            INSERT INTO ivr_note_statuses (status_name, ask_datetime, sort_order) VALUES (@status_name, @ask_datetime, @sort_order)
-        `);
-      synced++;
+    let dbWarning: string | undefined;
+    try {
+      await pool.request().query("DELETE FROM ivr_note_statuses WHERE LOWER(LTRIM(RTRIM(status_name))) = 'new'");
+      for (let i = 0; i < itemsToSync.length; i++) {
+        const name = String(itemsToSync[i].statusName || '').trim();
+        if (!name || name.toLowerCase() === 'new') continue;
+        await pool
+          .request()
+          .input('status_name', sql.NVarChar, name)
+          .input('ask_datetime', sql.Bit, itemsToSync[i].askDatetime ? 1 : 0)
+          .input('sort_order', sql.Int, i + 1)
+          .query(`
+            IF EXISTS (SELECT 1 FROM ivr_note_statuses WHERE status_name = @status_name)
+              UPDATE ivr_note_statuses SET ask_datetime = @ask_datetime, sort_order = @sort_order, is_active = 1 WHERE status_name = @status_name
+            ELSE
+              INSERT INTO ivr_note_statuses (status_name, ask_datetime, sort_order) VALUES (@status_name, @ask_datetime, @sort_order)
+          `);
+        synced++;
+      }
+      const allRes = await pool.request().query("SELECT * FROM ivr_note_statuses WHERE LOWER(LTRIM(RTRIM(status_name))) <> 'new' ORDER BY sort_order ASC, status_name ASC");
+      sendSuccess(res, { synced, items: allRes.recordset }, `Synced ${synced} note statuses from IVR`);
+      return;
+    } catch (dbErr: any) {
+      dbWarning = dbErr?.message;
     }
-    const allRes = await pool.request().query("SELECT * FROM ivr_note_statuses WHERE LOWER(LTRIM(RTRIM(status_name))) <> 'new' ORDER BY sort_order ASC, status_name ASC");
-    sendSuccess(res, { synced, items: allRes.recordset }, `Synced ${synced} note statuses from IVR`);
+
+    const fallbackItems = itemsToSync
+      .filter((x) => x.statusName && x.statusName.toLowerCase() !== 'new')
+      .map((x, idx) => ({ id: `remote-${idx}`, status_name: x.statusName, ask_datetime: x.askDatetime, sort_order: idx + 1 }));
+    sendSuccess(
+      res,
+      { synced: fallbackItems.length, items: fallbackItems, persisted: false, warning: dbWarning },
+      dbWarning ? `Loaded ${fallbackItems.length} live note statuses from IVR (DB save skipped: ${dbWarning})` : `Loaded ${fallbackItems.length} note statuses`
+    );
   } catch (err: any) {
     sendError(res, err.message, 500);
   }
@@ -2765,8 +2838,8 @@ router.get('/voicebots', requirePermission('calling', 'ivr-settings', 'view'), a
 router.get('/contacts', requirePermission('calling', 'ivr-settings', 'view'), async (_req: Request, res: Response) => {
   try {
     await ensureIvrSchema();
-    const r = await getPool().request().query('SELECT * FROM ivr_contacts ORDER BY created_at DESC');
-    sendSuccess(res, r.recordset || []);
+    const resContacts = await safeIvrQuery(getPool(), 'SELECT * FROM ivr_contacts ORDER BY created_at DESC');
+    sendSuccess(res, resContacts.rows);
   } catch (err: any) {
     sendError(res, err.message, 500);
   }

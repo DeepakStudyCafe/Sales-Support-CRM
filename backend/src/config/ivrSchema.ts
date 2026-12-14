@@ -3,17 +3,24 @@ import { logger } from '../utils/logger';
 
 let initialized = false;
 let initPromise: Promise<void> | null = null;
+let lastSchemaError: string | null = null;
+
+export function getLastIvrSchemaError(): string | null {
+  return lastSchemaError;
+}
 
 /**
  * Ensures all IVR enhancement columns and tables exist idempotently.
  */
-export async function ensureIvrSchema(): Promise<void> {
+export async function ensureIvrSchema(force = false): Promise<void> {
+  if (force) initialized = false;
   if (initialized) return;
   if (initPromise) return initPromise;
 
   initPromise = (async () => {
     try {
       const pool = getPool();
+      lastSchemaError = null;
 
     const ddlStatements = [
       // Lead batch column compatibility
@@ -393,11 +400,16 @@ export async function ensureIvrSchema(): Promise<void> {
         await pool.request().query(stmt);
       } catch (stmtErr: any) {
         ddlErrors++;
-        logger.warn('IVR schema DDL warning', { error: stmtErr?.message });
+        lastSchemaError = stmtErr?.message || 'DDL statement failed';
+        logger.warn('IVR schema DDL warning', { error: lastSchemaError });
       }
     }
 
-    await ensureDefaultOrgStructure(pool);
+    try {
+      await ensureDefaultOrgStructure(pool);
+    } catch (orgErr: any) {
+      logger.warn('Org structure check warning', { error: orgErr?.message });
+    }
     await seedRealIvrPortalRulesIfEmpty(pool);
 
     const verifyRes = await pool.request().query<Record<string, number | null>>(`
@@ -413,14 +425,18 @@ export async function ensureIvrSchema(): Promise<void> {
         OBJECT_ID('ivr_contacts', 'U') AS cn
     `);
     const vRow = verifyRes.recordset[0] || {};
-    const allPresent = ['ns', 'ct', 'fm', 'ac', 'ip', 'pg', 'vr', 'sm', 'cn'].every((k) => Boolean(vRow[k]));
-    initialized = ddlErrors === 0 && allPresent;
+    const missingTables = ['ns', 'ct', 'fm', 'ac', 'ip', 'pg', 'vr', 'sm', 'cn'].filter((k) => !vRow[k]);
+    initialized = ddlErrors === 0 && missingTables.length === 0;
+    if (!initialized && !lastSchemaError && missingTables.length > 0) {
+      lastSchemaError = `Missing IVR tables: ${missingTables.join(', ')}`;
+    }
     logger.info(
       initialized
         ? '✅ IVR schema enhancements verified/applied successfully'
         : '⚠️ IVR schema initialized with warnings (will re-verify on next query)'
     );
   } catch (err: any) {
+    lastSchemaError = err?.message || 'Schema initialization error';
     logger.warn('⚠️ IVR schema initialization deferred/warning', { error: err.message });
   } finally {
     initPromise = null;
