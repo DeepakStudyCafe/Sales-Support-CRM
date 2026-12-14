@@ -597,28 +597,31 @@ export async function seedRealIvrPortalRulesIfEmpty(existingPool?: ReturnType<ty
       IF NOT EXISTS (SELECT 1 FROM ivr_note_statuses)
       BEGIN
         INSERT INTO ivr_note_statuses (status_name, ask_datetime, sort_order) VALUES
-          ('New', 0, 1),
-          ('Demo', 1, 2),
-          ('Intetrested', 1, 3),
-          ('Automationcafe enquiry', 1, 4),
-          ('Studycafe enquiry', 1, 5),
-          ('Sales enquiry', 1, 6),
-          ('Technical enquiry', 1, 7),
-          ('Non Technical enquiry', 1, 8),
-          ('other enquiry', 1, 9),
-          ('renewal enquiry', 1, 10),
-          ('GST Enquiry', 1, 11),
-          ('Tally Enquiry', 1, 12),
-          ('ITR Enquiry', 1, 13),
-          ('Whatsapp Enquiry', 0, 14),
-          ('PMG Enquiry', 1, 15),
-          ('Live AI Training/ Demo Session for Automationcafe', 1, 16),
-          ('Class How to Automate Your CA Practice With AI', 0, 17),
-          ('Class Accountant With AI', 1, 18),
-          ('Other Class Zoom Link', 1, 19),
-          ('GSTR 1', 1, 20),
-          ('GSTR 3b', 1, 21),
-          ('GSTR 9 & 9c', 0, 22);
+          ('Demo', 1, 1),
+          ('Intetrested', 1, 2),
+          ('Automationcafe enquiry', 1, 3),
+          ('Studycafe enquiry', 1, 4),
+          ('Sales enquiry', 1, 5),
+          ('Technical enquiry', 1, 6),
+          ('Non Technical enquiry', 1, 7),
+          ('other enquiry', 1, 8),
+          ('renewal enquiry', 1, 9),
+          ('GST Enquiry', 1, 10),
+          ('Tally Enquiry', 1, 11),
+          ('ITR Enquiry', 1, 12),
+          ('Whatsapp Enquiry', 0, 13),
+          ('PMG Enquiry', 1, 14),
+          ('Live AI Training/ Demo Session for Automationcafe', 1, 15),
+          ('Class How to Automate Your CA Practice With AI', 0, 16),
+          ('Class Accountant With AI', 1, 17),
+          ('Other Class Zoom Link', 1, 18),
+          ('GSTR 1', 1, 19),
+          ('GSTR 3b', 1, 20),
+          ('GSTR 9 & 9c', 0, 21);
+      END
+      ELSE
+      BEGIN
+        DELETE FROM ivr_note_statuses WHERE LOWER(LTRIM(RTRIM(status_name))) = 'new';
       END
 
       IF NOT EXISTS (SELECT 1 FROM ivr_call_tags)

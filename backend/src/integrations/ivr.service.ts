@@ -36,8 +36,10 @@ export interface CallLogEntry {
   callTag?: string;
   noteStatus?: string;
   notes?: string;
+  followupAt?: string;
   transcript?: string;
   dialedExtensions?: string[];
+  portalDialedAgents?: Array<{ agentName: string; answered: boolean }>;
   agentAttended?: boolean;
   customerAttended?: boolean;
 }

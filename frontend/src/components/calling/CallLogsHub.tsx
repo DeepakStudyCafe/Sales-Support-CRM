@@ -677,6 +677,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
           : [];
     const isMissed = ['missed', 'no-answer', 'no_answer', 'no answer', 'unanswered', 'busy', 'cancelled', 'canceled'].includes(rawStatus);
     const isFailed = rawStatus === 'failed';
+    const isManagedByIvr = rawStatus === 'managedbyivr' || rawStatus === 'managed_by_ivr';
     const isAnswered = ['answered', 'completed'].includes(rawStatus);
 
     // Click2Call dual status (Agent <name> Answered Client Answered / Missed)
@@ -711,7 +712,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
     }
 
     // Inbound / Missed / Mixed view: Call ANSWERED by ..., Call Missed by ..., or Call Managed by IVR
-    if (isMissed && agents.length === 0) {
+    if (isManagedByIvr || (isMissed && agents.length === 0)) {
       return (
         <span className="text-xs text-foreground">
           Call <span className="font-medium text-amber-500">Managed by IVR</span>
@@ -1529,29 +1530,26 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
                       <td className="py-2.5 px-3 whitespace-nowrap">
                         <div className="flex items-center gap-1.5">
                           {c.call_flow_name ? (
-                            <Badge variant="outline" className="bg-violet-50 text-violet-700 border-violet-200 text-[10px] font-medium">
+                            <span className="text-xs font-medium text-foreground">
                               {c.call_flow_name}
-                            </Badge>
+                            </span>
                           ) : (
                             <span className="text-muted-foreground">-</span>
                           )}
                           <button
                             type="button"
                             onClick={() => openFlowDetails(c)}
-                            className="text-slate-400 hover:text-indigo-600 p-0.5 rounded"
+                            className="text-slate-400 hover:text-indigo-600 p-0.5 rounded shrink-0"
                             title="View IVR Flow Details"
                           >
                             <Eye className="h-3.5 w-3.5" />
                           </button>
+                          {c.dtmf_input && (
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-mono">
+                              DTMF {c.dtmf_input}
+                            </span>
+                          )}
                         </div>
-                        {(c.did_number || c.dtmf_input) && (
-                          <div className="flex items-center gap-1.5 mt-0.5 text-[11px] font-mono text-muted-foreground">
-                            {c.did_number && <span>{c.did_number}</span>}
-                            {c.dtmf_input && (
-                              <span className="px-1 rounded bg-slate-100 text-slate-700 text-[10px]">DTMF {c.dtmf_input}</span>
-                            )}
-                          </div>
-                        )}
                       </td>
 
                       {/* 3. Status */}
@@ -1790,7 +1788,14 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
               )}
             </div>
             <div>
-              <label className="font-medium block mb-1">Follow-up Date & Time (Optional)</label>
+              <label className="font-medium block mb-1">
+                Follow-up Date & Time{' '}
+                {portalNoteStatuses.find((ns) => ns.status_name === noteForm.outcome)?.ask_datetime ? (
+                  <span className="text-primary font-normal">(Prompted by IVR Status)</span>
+                ) : (
+                  <span className="text-muted-foreground font-normal">(Optional)</span>
+                )}
+              </label>
               <Input
                 type="datetime-local"
                 className="h-9 text-xs"

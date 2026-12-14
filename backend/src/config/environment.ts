@@ -38,6 +38,9 @@ const environmentSchema = z.object({
   IVR_ALLOWED_NUMBERS: z.string().optional().default(''),
   IVR_WEBHOOK_SECRET: z.string().optional().default(''),
   IVR_ALLOW_DRY_RUN: z.string().optional().default('false'),
+  IVR_PORTAL_URL: z.string().optional().default(''),
+  IVR_PORTAL_EMAIL: z.string().optional().default(''),
+  IVR_PORTAL_PASSWORD: z.string().optional().default(''),
 
   // Email
   SMTP_HOST: z.string().optional().default('smtp.gmail.com'),
