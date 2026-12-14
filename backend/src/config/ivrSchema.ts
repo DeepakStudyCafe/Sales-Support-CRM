@@ -400,13 +400,21 @@ export async function ensureIvrSchema(): Promise<void> {
     await ensureDefaultOrgStructure(pool);
     await seedRealIvrPortalRulesIfEmpty(pool);
 
-    const verifyRes = await pool.request().query<{ n: number | null; c: number | null }>(`
+    const verifyRes = await pool.request().query<Record<string, number | null>>(`
       SELECT
-        OBJECT_ID('ivr_note_statuses', 'U') AS n,
-        OBJECT_ID('ivr_contacts', 'U') AS c
+        OBJECT_ID('ivr_note_statuses', 'U') AS ns,
+        OBJECT_ID('ivr_call_tags', 'U') AS ct,
+        OBJECT_ID('ivr_flow_tag_mappings', 'U') AS fm,
+        OBJECT_ID('ivr_after_call_actions', 'U') AS ac,
+        OBJECT_ID('ivr_allowed_ips', 'U') AS ip,
+        OBJECT_ID('ivr_permission_groups', 'U') AS pg,
+        OBJECT_ID('ivr_variables', 'U') AS vr,
+        OBJECT_ID('ivr_smtp_configs', 'U') AS sm,
+        OBJECT_ID('ivr_contacts', 'U') AS cn
     `);
-    const vRow = verifyRes.recordset[0];
-    initialized = ddlErrors === 0 && Boolean(vRow?.n) && Boolean(vRow?.c);
+    const vRow = verifyRes.recordset[0] || {};
+    const allPresent = ['ns', 'ct', 'fm', 'ac', 'ip', 'pg', 'vr', 'sm', 'cn'].every((k) => Boolean(vRow[k]));
+    initialized = ddlErrors === 0 && allPresent;
     logger.info(
       initialized
         ? '✅ IVR schema enhancements verified/applied successfully'

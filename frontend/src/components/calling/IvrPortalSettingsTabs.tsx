@@ -253,6 +253,9 @@ export function IvrPortalSettingsTabs({
       toast.success(res.data?.message || 'Synced all settings directly from IVR Solutions');
       await loadAll();
     } catch (err: any) {
+      if (err?.response?.status === 400) {
+        setActiveSection('api-token');
+      }
       toast.error(err?.response?.data?.message || 'Portal sync failed');
     } finally {
       setSyncingAll(false);

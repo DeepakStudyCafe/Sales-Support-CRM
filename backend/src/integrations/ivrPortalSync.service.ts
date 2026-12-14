@@ -377,14 +377,15 @@ class IVRPortalSyncService {
     endpoint: string,
     searchByDate: string,
     maxRows = 1500
-  ): Promise<any[]> {
+  ): Promise<{ rows: any[]; timedOut: boolean }> {
     const auth = await this.authenticate();
-    if (!auth) return [];
+    if (!auth) return { rows: [], timedOut: false };
 
     const allRows: any[] = [];
     const pageSize = 100;
     let start = 0;
     let draw = 1;
+    let timedOut = false;
 
     while (allRows.length < maxRows) {
       const params = new URLSearchParams({
@@ -404,7 +405,7 @@ class IVRPortalSyncService {
           },
           maxRedirects: 0,
           validateStatus: () => true,
-          timeout: 30000,
+          timeout: 20000,
         });
 
         if (res.status === 302 || res.status === 303 || res.status === 401 || typeof res.data === 'string') {
@@ -418,10 +419,11 @@ class IVRPortalSyncService {
             },
             maxRedirects: 0,
             validateStatus: () => true,
-            timeout: 30000,
+            timeout: 20000,
           });
         }
       } catch (pageErr: any) {
+        timedOut = true;
         logger.warn('IVR portal ajax page fetch interrupted', {
           endpoint,
           searchByDate,
@@ -446,7 +448,7 @@ class IVRPortalSyncService {
       draw += 1;
     }
 
-    return allRows;
+    return { rows: allRows, timedOut };
   }
 
   private parseRow(row: any, direction: 'inbound' | 'outbound'): PortalCallEnrichment | null {
@@ -559,6 +561,7 @@ class IVRPortalSyncService {
 
     let totalIn = 0;
     let totalOut = 0;
+    let consecutiveTimeouts = 0;
 
     try {
       // Process most recent date slices first so recent calls are always prioritized
@@ -568,21 +571,28 @@ class IVRPortalSyncService {
         const remaining = maxRows - result.size;
 
         // Sequential fetch prevents CodeIgniter ci_session lock contention across concurrent requests
-        const inRows = await this.fetchAjaxTable('/call_logs/ajaxdata', dateRange, remaining);
-        for (const row of inRows) {
+        const inRes = await this.fetchAjaxTable('/call_logs/ajaxdata', dateRange, remaining);
+        for (const row of inRes.rows) {
           const parsed = this.parseRow(row, 'inbound');
           if (parsed) result.set(parsed.recordId, parsed);
         }
-        totalIn += inRows.length;
+        totalIn += inRes.rows.length;
 
-        const outRows = await this.fetchAjaxTable('/call_logs/ajaxdata_outgoing', dateRange, remaining);
-        for (const row of outRows) {
+        const outRes = await this.fetchAjaxTable('/call_logs/ajaxdata_outgoing', dateRange, remaining);
+        for (const row of outRes.rows) {
           const parsed = this.parseRow(row, 'outbound');
           if (parsed && !result.has(parsed.recordId)) {
             result.set(parsed.recordId, parsed);
           }
         }
-        totalOut += outRows.length;
+        totalOut += outRes.rows.length;
+
+        if (inRes.timedOut && outRes.timedOut) {
+          consecutiveTimeouts += 1;
+          if (consecutiveTimeouts >= 2) break;
+        } else {
+          consecutiveTimeouts = 0;
+        }
       }
 
       logger.info('IVR portal call log enrichment fetched', {
