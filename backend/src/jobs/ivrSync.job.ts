@@ -285,6 +285,7 @@ export async function syncIvrCallLogs(options?: {
     'customer_number',
     'outcome',
     'notes',
+    'initiated_at',
     cols.call_flow_name ? 'call_flow_name' : null,
     cols.ivr_duration ? 'ivr_duration' : null,
     cols.ring_duration ? 'ring_duration' : null,
@@ -320,6 +321,7 @@ export async function syncIvrCallLogs(options?: {
       customer_number: string | null;
       outcome: string | null;
       notes: string | null;
+      initiated_at?: Date | null;
       call_flow_name?: string | null;
       ivr_duration?: number | null;
       ring_duration?: number | null;
@@ -482,6 +484,11 @@ export async function syncIvrCallLogs(options?: {
     });
   }
 
+  const incomingCallIds = new Set<string>(
+    combinedLogs.map((l) => String(l.callId || '').trim()).filter(Boolean)
+  );
+  const adoptedExistingIds = new Set<string>();
+
   const pendingUpdates: Array<() => Promise<void>> = [];
   const pendingInserts: Array<{
     ivr_call_id: string;
@@ -568,13 +575,42 @@ export async function syncIvrCallLogs(options?: {
           ? new Date(initiatedAt.getTime() + totalDuration * 1000)
           : null;
 
-    const existingRow = existingMap.get(String(ivrCallId));
+    let existingRow = existingMap.get(String(ivrCallId));
+    let adoptedWebhookId = false;
+
+    // Adopt orphan webhook rows (non-recordid ivr_call_id or missing call_flow_name) matching same phone+direction within ±120s
+    if (!existingRow && customerPhone.length >= 7) {
+      const targetL10 = last10(customerPhone);
+      const targetDir = log.direction || 'outbound';
+      const targetMs = initiatedAt.getTime();
+      for (const candidate of existingMap.values()) {
+        if (!candidate.id || adoptedExistingIds.has(candidate.id)) continue;
+        if (candidate.direction !== targetDir) continue;
+        if (incomingCallIds.has(String(candidate.ivr_call_id || ''))) continue;
+        const candPhone = last10(
+          targetDir === 'outbound' ? candidate.customer_number || candidate.caller_number : candidate.caller_number || candidate.customer_number
+        );
+        if (candPhone !== targetL10) continue;
+        const candMs = candidate.initiated_at ? new Date(candidate.initiated_at).getTime() : 0;
+        if (!candMs || Math.abs(candMs - targetMs) > 120_000) continue;
+        const hasNoFlow = !candidate.call_flow_name;
+        const isTempCallId = /[^0-9]/.test(String(candidate.ivr_call_id || '')) || String(candidate.ivr_call_id || '').length >= 10;
+        if (hasNoFlow || isTempCallId) {
+          existingRow = candidate;
+          adoptedWebhookId = true;
+          adoptedExistingIds.add(candidate.id);
+          existingMap.set(String(ivrCallId), candidate);
+          break;
+        }
+      }
+    }
 
     if (existingRow) {
       const nextDirection = log.direction || 'outbound';
       const incomingNote = log.notes ? String(log.notes).trim() : null;
       const incomingOutcome = log.noteStatus ? String(log.noteStatus).trim() : null;
       const unchanged =
+        !adoptedWebhookId &&
         existingRow.direction === nextDirection &&
         (existingRow.status || '').toLowerCase() === callStatus &&
         Number(existingRow.duration || 0) === answerDuration &&
@@ -602,6 +638,7 @@ export async function syncIvrCallLogs(options?: {
 
       pendingUpdates.push(async () => {
         const updateSets = [
+          adoptedWebhookId ? 'ivr_call_id = @ivr_call_id' : null,
           'direction = @direction',
           "caller_number = CASE WHEN caller_number LIKE 'u%' THEN ISNULL(@caller_number, caller_number) ELSE COALESCE(NULLIF(caller_number, ''), @caller_number) END",
           "customer_number = CASE WHEN customer_number LIKE 'u%' THEN ISNULL(@customer_number, customer_number) ELSE COALESCE(NULLIF(customer_number, ''), @customer_number) END",
@@ -612,11 +649,11 @@ export async function syncIvrCallLogs(options?: {
             WHEN recording_url LIKE '%/' THEN NULL
             ELSE recording_url
           END`,
-          "outcome = COALESCE(NULLIF(NULLIF(outcome, ''), 'New'), NULLIF(@outcome, ''))",
-          "notes = COALESCE(NULLIF(notes, ''), NULLIF(@notes, ''))",
+          "outcome = COALESCE(NULLIF(@outcome, ''), NULLIF(NULLIF(outcome, ''), 'New'))",
+          "notes = COALESCE(NULLIF(@notes, ''), NULLIF(notes, ''))",
           'assigned_to = COALESCE(@assigned_to, assigned_to)',
           'ended_at = COALESCE(ended_at, @ended_at)',
-        ];
+        ].filter(Boolean) as string[];
         const optionalUpdates: Array<{ col: keyof CallsColumnSupport; type: any; value: any; expr: string }> = [
           { col: 'call_type', type: sql.NVarChar, value: log.callType || (nextDirection === 'inbound' ? 'Incoming' : 'Outgoing'), expr: "call_type = COALESCE(NULLIF(@call_type, ''), call_type)" },
           { col: 'ivr_duration', type: sql.Int, value: ivrDuration, expr: 'ivr_duration = CASE WHEN @ivr_duration > 0 THEN @ivr_duration ELSE ivr_duration END' },
@@ -636,6 +673,7 @@ export async function syncIvrCallLogs(options?: {
         const reqDb = pool
           .request()
           .input('id', sql.UniqueIdentifier, existingRow.id)
+          .input('ivr_call_id', sql.NVarChar, String(ivrCallId))
           .input('direction', sql.NVarChar, nextDirection)
           .input('caller_number', sql.NVarChar, log.callerNumber || log.agentExtension || null)
           .input('customer_number', sql.NVarChar, log.customerNumber || customerPhone || null)
@@ -778,6 +816,38 @@ export async function syncIvrCallLogs(options?: {
     );
   }
   const insertedCount = pendingInserts.length;
+
+  // Clean up any pre-existing orphan webhook shells (non-numeric ivr_call_id, no flow, no notes) superseded by canonical recordid rows
+  if (cols.call_flow_name) {
+    try {
+      await pool
+        .request()
+        .input('fromDt', sql.DateTime2, new Date(`${fromDate}T00:00:00Z`))
+        .query(`
+          DELETE dup
+          FROM calls dup
+          WHERE dup.initiated_at >= @fromDt
+            AND (dup.ivr_call_id LIKE '%[^0-9]%' OR LEN(ISNULL(dup.ivr_call_id, '')) >= 10)
+            AND (dup.call_flow_name IS NULL OR LTRIM(RTRIM(dup.call_flow_name)) = '')
+            AND (dup.recording_url IS NULL OR LTRIM(RTRIM(dup.recording_url)) = '')
+            AND (dup.outcome IS NULL OR LTRIM(RTRIM(dup.outcome)) = '')
+            AND (dup.notes IS NULL OR LTRIM(RTRIM(dup.notes)) = '')
+            AND EXISTS (
+              SELECT 1 FROM calls canon
+              WHERE canon.id <> dup.id
+                AND canon.direction = dup.direction
+                AND canon.call_flow_name IS NOT NULL
+                AND canon.ivr_call_id NOT LIKE '%[^0-9]%'
+                AND LEN(canon.ivr_call_id) < 10
+                AND LEN(ISNULL(dup.caller_number, '')) >= 7
+                AND RIGHT(REPLACE(REPLACE(canon.caller_number, '+', ''), ' ', ''), 10) = RIGHT(REPLACE(REPLACE(dup.caller_number, '+', ''), ' ', ''), 10)
+                AND ABS(DATEDIFF(second, canon.initiated_at, dup.initiated_at)) <= 180
+            )
+        `);
+    } catch {
+      // Non-fatal cleanup guard
+    }
+  }
 
   return {
     syncedCount: insertedCount + updatedCount,

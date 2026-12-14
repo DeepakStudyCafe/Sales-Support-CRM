@@ -1951,7 +1951,7 @@ export const handleWebhook = async (req: Request, res: Response) => {
   const callerNumber = direction === 'outbound' ? (extNo || did || p.caller_no || '').toString().trim() : rawClient;
   const customerNumber = direction === 'outbound' ? rawClient : (did || p.to || '').toString().trim();
   const contactLookupPhone = direction === 'outbound' ? customerNumber : callerNumber;
-  const ivrCallId = p.call_id ?? p.recordid ?? p.logid ?? p.unique_id ?? p.CallId ?? null;
+  const ivrCallId = p.recordid ?? p.logid ?? p.call_id ?? p.unique_id ?? p.CallId ?? null;
   const customId = p.custom_id ? String(p.custom_id).trim() : null;
   const duration = typeof p.duration === 'number'
     ? p.duration
@@ -2065,6 +2065,28 @@ export const handleWebhook = async (req: Request, res: Response) => {
         .input('ivr_call_id', sql.NVarChar, String(ivrCallId))
         .query<{ id: string; assigned_to: string; status: string }>('SELECT id, assigned_to, status FROM calls WHERE ivr_call_id = @ivr_call_id');
       existingRow = byProviderId.recordset[0];
+    }
+
+    // Correlate webhook events that arrive with a sip/temp call_id when the canonical recordid row already exists within ±180s
+    if (!existingRow && contactLookupPhone) {
+      const l10Phone = getLast10(contactLookupPhone);
+      if (l10Phone.length >= 7) {
+        const byPhoneWindow = await pool
+          .request()
+          .input('p10', sql.NVarChar, `%${l10Phone}`)
+          .input('dir', sql.NVarChar, direction)
+          .input('initAt', sql.DateTime2, initiatedAt)
+          .query<{ id: string; assigned_to: string; status: string }>(`
+            SELECT TOP 1 id, assigned_to, status
+            FROM calls
+            WHERE direction = @dir
+              AND (caller_number LIKE @p10 OR customer_number LIKE @p10)
+              AND ABS(DATEDIFF(second, initiated_at, @initAt)) <= 180
+            ORDER BY CASE WHEN ivr_call_id NOT LIKE '%[^0-9]%' THEN 0 ELSE 1 END ASC,
+                     ABS(DATEDIFF(second, initiated_at, @initAt)) ASC
+          `);
+        existingRow = byPhoneWindow.recordset[0];
+      }
     }
 
     const cols = await getCallsColumnSupport();
