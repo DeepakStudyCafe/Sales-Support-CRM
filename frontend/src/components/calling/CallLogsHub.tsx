@@ -158,6 +158,15 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
 
   const meta = MODE_META[resolvedMode];
   const { socket } = useSocket();
+  const isMountedRef = React.useRef(true);
+  const foregroundSeqRef = React.useRef(0);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const [calls, setCalls] = useState<any[]>([]);
   const [summary, setSummary] = useState<CallSummaryStats>(EMPTY_SUMMARY);
@@ -206,8 +215,6 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
   const [timelineModalOpen, setTimelineModalOpen] = useState(false);
   const [timelineData, setTimelineData] = useState<any>(null);
 
-  const fetchSeqRef = React.useRef(0);
-
   useEffect(() => {
     const t = setTimeout(() => {
       setDebouncedSearch(search);
@@ -250,7 +257,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
   }, [resolvedMode]);
 
   const fetchData = useCallback(async (silent = false) => {
-    const seq = ++fetchSeqRef.current;
+    const seq = silent ? foregroundSeqRef.current : ++foregroundSeqRef.current;
     if (!silent) {
       setIsLoading(true);
       setFetchError(null);
@@ -274,17 +281,22 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
       else if (resolvedMode === 'outbound') params.direction = 'outbound';
       else if (resolvedMode === 'missed') params.missedOnly = 'true';
 
-      const res = await api.get('/calls/history', { params });
-      if (seq !== fetchSeqRef.current) return;
+      const res = await api.get('/calls/history', { params, timeout: 25000 });
+      if (!isMountedRef.current) return;
+      if (!silent && seq !== foregroundSeqRef.current) return;
       if (res.data?.success) {
         setCalls(res.data.data || []);
         if (res.data.pagination) setPagination((prev) => ({ ...prev, ...res.data.pagination }));
         if (res.data.meta?.summary) setSummary(res.data.meta.summary);
         else setSummary(EMPTY_SUMMARY);
         setFetchError(null);
+      } else if (!silent) {
+        setFetchError(res.data?.message || 'Failed to load call records');
+        setCalls([]);
       }
     } catch (err: any) {
-      if (seq !== fetchSeqRef.current) return;
+      if (!isMountedRef.current) return;
+      if (!silent && seq !== foregroundSeqRef.current) return;
       const msg = err?.displayMessage || err?.response?.data?.message || 'Failed to load call records';
       if (!silent) {
         setFetchError(msg);
@@ -293,7 +305,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
         toast.error(msg);
       }
     } finally {
-      if (seq === fetchSeqRef.current) {
+      if (isMountedRef.current && !silent && seq === foregroundSeqRef.current) {
         setIsLoading(false);
       }
     }
@@ -651,7 +663,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
   };
 
   return (
-    <div className="space-y-5 pb-10">
+    <div className="space-y-4">
       <PageHeader
         title={meta.title}
         subtitle={meta.subtitle}
@@ -984,7 +996,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
 
       {/* Data Table Container (Clean Single-Row Sticky Indigo Header + Integrated Pagination) */}
       <div className="rounded-xl border border-border bg-card shadow-sm overflow-hidden">
-        <div className="max-h-[calc(100vh-300px)] overflow-auto">
+        <div className="min-h-[460px] max-h-[calc(100vh-215px)] overflow-auto">
           <table className="w-full text-left text-xs font-sans border-collapse">
             <thead className="sticky top-0 z-20 bg-indigo-50/95 dark:bg-slate-900/95 backdrop-blur-xs shadow-[0_1px_0_0_hsl(var(--border))]">
               <tr className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">

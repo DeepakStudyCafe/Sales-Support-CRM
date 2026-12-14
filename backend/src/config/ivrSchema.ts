@@ -258,18 +258,24 @@ export async function ensureIvrSchema(): Promise<void> {
       );`,
     ];
 
+    let ddlErrors = 0;
     for (const stmt of ddlStatements) {
       try {
         await pool.request().query(stmt);
       } catch (stmtErr: any) {
+        ddlErrors++;
         logger.warn('IVR schema DDL warning', { error: stmtErr?.message });
       }
     }
 
     await ensureDefaultOrgStructure(pool);
 
-    initialized = true;
-    logger.info('✅ IVR schema enhancements verified/applied successfully');
+    initialized = ddlErrors === 0;
+    logger.info(
+      initialized
+        ? '✅ IVR schema enhancements verified/applied successfully'
+        : '⚠️ IVR schema initialized with warnings (will re-verify on next query)'
+    );
   } catch (err: any) {
     logger.warn('⚠️ IVR schema initialization deferred/warning', { error: err.message });
   }
@@ -281,14 +287,23 @@ let callsColumnsVerified = false;
  * Fast, idempotent guard guaranteeing newer `calls` columns exist even if startup DDL was deferred.
  */
 export async function ensureCallsColumns(): Promise<void> {
-  if (callsColumnsVerified || initialized) return;
+  if (callsColumnsVerified) return;
   try {
     const pool = getPool();
     await pool.request().query(`
       IF COL_LENGTH('calls', 'total_duration') IS NULL ALTER TABLE calls ADD total_duration INT DEFAULT 0;
       IF COL_LENGTH('calls', 'dialed_agents_json') IS NULL ALTER TABLE calls ADD dialed_agents_json NVARCHAR(MAX) NULL;
     `);
-    callsColumnsVerified = true;
+    const check = await pool.request().query<{ ok: number }>(`
+      SELECT CASE
+        WHEN COL_LENGTH('calls', 'total_duration') IS NOT NULL
+         AND COL_LENGTH('calls', 'dialed_agents_json') IS NOT NULL
+        THEN 1 ELSE 0
+      END AS ok
+    `);
+    if (check.recordset[0]?.ok === 1) {
+      callsColumnsVerified = true;
+    }
   } catch (err: any) {
     logger.warn('Deferred calls column check warning', { error: err?.message });
   }
