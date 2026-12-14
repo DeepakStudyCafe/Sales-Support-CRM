@@ -1,8 +1,12 @@
 "use client";
 
-import React from 'react';
-import { CallLogsHub } from '@/components/calling/CallLogsHub';
+import { useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 
-export default function IncomingCallTrackerPage() {
-  return <CallLogsHub initialTab="tracker" />;
+export default function IncomingCallTrackerRedirectPage() {
+  const router = useRouter();
+  useEffect(() => {
+    router.replace('/calling/inbound');
+  }, [router]);
+  return null;
 }

@@ -26,13 +26,16 @@ import {
   ShieldAlert,
   History,
   Trash2,
+  Edit3,
 } from 'lucide-react';
 import api from '@/services/api';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 
 export default function AllUsersPage() {
+  const router = useRouter();
   const { user: currentUser } = useAuth();
   const isSuperAdmin = currentUser?.roleName === 'Super Admin';
   const [activeTab, setActiveTab] = useState<'all' | 'teams' | 'roles' | 'history'>('all');
@@ -270,13 +273,32 @@ export default function AllUsersPage() {
       cell: (row) => {
         if (row.role_name === 'Super Admin') return null;
         return (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" className="h-8 w-8">
-                <MoreVertical className="h-4 w-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
+          <div className="flex items-center gap-1">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8 text-indigo-600 hover:text-indigo-700 hover:bg-indigo-50 dark:hover:bg-indigo-950/50"
+              title="Edit User"
+              onClick={() => {
+                const role = (row.role_name || '').toLowerCase();
+                const target =
+                  role === 'admin'
+                    ? `/users/create-admin?edit=${row.id}`
+                    : role === 'sales'
+                    ? `/users/create-sales?edit=${row.id}`
+                    : `/users/create-support?edit=${row.id}`;
+                router.push(target);
+              }}
+            >
+              <Edit3 className="h-4 w-4" />
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon" className="h-8 w-8">
+                  <MoreVertical className="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
               <DropdownMenuItem onClick={() => initiateResetPassword(row)} className="gap-2 cursor-pointer">
                 <KeyRound className="h-4 w-4 text-primary" /> Reset Password
               </DropdownMenuItem>
@@ -307,6 +329,7 @@ export default function AllUsersPage() {
               )}
             </DropdownMenuContent>
           </DropdownMenu>
+          </div>
         );
       },
     },

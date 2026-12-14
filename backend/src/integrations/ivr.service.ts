@@ -20,6 +20,9 @@ export interface CallLogEntry {
   attendedBy?: string;
   did: string;
   duration?: number;
+  ivrDuration?: number;
+  ringDuration?: number;
+  totalDuration?: number;
   status?: string;
   startTime?: string;
   endTime?: string;
@@ -27,6 +30,14 @@ export interface CallLogEntry {
   direction: 'inbound' | 'outbound';
   callType?: string;
   dtmfInput?: string;
+  callFlowName?: string;
+  disconnectedBy?: string;
+  diversionNumber?: string;
+  callTag?: string;
+  noteStatus?: string;
+  notes?: string;
+  transcript?: string;
+  dialedExtensions?: string[];
 }
 
 export interface DialerStatusChangeResult {
@@ -177,29 +188,98 @@ export class IVRService {
     }
   }
 
+  private parseIntNonNeg(val: unknown): number {
+    if (typeof val === 'number') return Number.isFinite(val) && val >= 0 ? Math.trunc(val) : 0;
+    const parsed = parseInt(String(val ?? '0'), 10);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+  }
+
   private mapRawLog(log: Record<string, any>, fallbackDirection: 'inbound' | 'outbound' = 'outbound'): CallLogEntry {
     const rawType = String(log.call_type || log.type || log.direction || fallbackDirection).toLowerCase();
-    const direction: 'inbound' | 'outbound' = rawType.includes('in') ? 'inbound' : 'outbound';
-    const rawDur = log.call_duration ?? log.duration ?? log.answer_duration ?? log.total_duration ?? 0;
+    const isOutboundType =
+      rawType.includes('out') || rawType.includes('ctc') || rawType.includes('click') || rawType.includes('dial');
+    const isInboundType = !isOutboundType && (rawType === 'inbound' || rawType === 'incoming' || rawType.startsWith('in'));
+    const direction: 'inbound' | 'outbound' = isOutboundType ? 'outbound' : isInboundType ? 'inbound' : fallbackDirection;
+    const answerDur = this.parseIntNonNeg(log.answer_duration ?? log.call_duration ?? log.duration ?? 0);
+    const ivrDur = this.parseIntNonNeg(log.ivr_duration ?? log.ivr_dur ?? log.ivr_time ?? 0);
+    const ringDur = this.parseIntNonNeg(log.ring_duration ?? log.ring_dur ?? log.ring_time ?? 0);
+    const rawTotalDur = this.parseIntNonNeg(log.total_duration ?? 0);
+    const totalDur = rawTotalDur > 0 ? rawTotalDur : answerDur + ivrDur + ringDur;
+
+    const rawClient = String(log.client_no || log.customer_no || log.phone || log.to || '').trim();
+    const rawOutgoingExt = String(log.outgoing_ext || '').trim();
+    const sipUserMatch = rawClient.match(/^u(\d{3,10})$/i);
+    const isSipOutboundSwap =
+      direction === 'outbound' && Boolean(sipUserMatch) && rawOutgoingExt.replace(/\D/g, '').length >= 7;
+
+    const sipExt = isSipOutboundSwap && sipUserMatch ? sipUserMatch[1] : '';
+    const attendedBy = isSipOutboundSwap ? sipExt : String(log.attended_by || log.agent_name || '').trim();
     const rawRec = String(log.recording_url || log.recording || log.record_file || '').trim();
     const recordingUrl = rawRec && !/\/$/i.test(rawRec) ? rawRec : '';
 
+    const rawStatus = String(
+      log.call_status || log.status || log.disposition || log.customer_call_status || log.agent_call_status || ''
+    )
+      .trim()
+      .toLowerCase();
+    let status = rawStatus;
+    if (!status) {
+      status = answerDur > 0 || attendedBy ? 'completed' : 'missed';
+    } else if (['no answer', 'no-answer', 'no_answer', 'unanswered'].includes(status)) {
+      status = 'missed';
+    }
+
+    const dialedSet: string[] = [];
+    const pushDialed = (val: unknown) => {
+      const s = String(val || '').trim();
+      if (!s) return;
+      const d = s.replace(/\D/g, '');
+      const key = d.length >= 10 ? d.slice(-10) : s.toLowerCase();
+      if (!dialedSet.some((existing) => {
+        const ed = existing.replace(/\D/g, '');
+        return (ed.length >= 10 ? ed.slice(-10) : existing.toLowerCase()) === key;
+      })) {
+        dialedSet.push(s);
+      }
+    };
+    if (isSipOutboundSwap) {
+      pushDialed(sipExt);
+    } else {
+      for (let i = 1; i <= 5; i++) {
+        pushDialed(log[`extn_${i}_phone`] || log[`extn_${i}`]);
+      }
+      pushDialed(log.agent_no || log.agent_phone || log.outgoing_ext || log.ext_no || log.agent_ext);
+    }
+
     return {
       callId: String(log.recordid || log.call_id || log.logid || log.unique_id || log.id || ''),
-      callerNumber: String(log.caller_no || log.client_no || log.from || log.caller || log.agent_no || ''),
-      customerNumber: String(log.client_no || log.customer_no || log.phone || log.to || ''),
-      agentExtension: String(log.ext_no || log.agent_ext || log.outgoing_ext || '').trim(),
+      callerNumber: isSipOutboundSwap
+        ? sipExt
+        : String(log.caller_no || log.client_no || log.from || log.caller || log.agent_no || '').trim(),
+      customerNumber: isSipOutboundSwap ? rawOutgoingExt : rawClient,
+      agentExtension: isSipOutboundSwap ? sipExt : String(log.ext_no || log.agent_ext || rawOutgoingExt || '').trim(),
       agentNumber: String(log.agent_no || log.agent_phone || '').trim(),
-      attendedBy: String(log.attended_by || log.agent_name || '').trim(),
-      did: String(log.did_no || log.did || ''),
-      duration: typeof rawDur === 'number' ? rawDur : parseInt(String(rawDur || '0'), 10) || 0,
-      status: String(log.call_status || log.status || 'completed'),
+      attendedBy,
+      did: String(log.did_no || log.did || '').trim(),
+      duration: answerDur,
+      ivrDuration: ivrDur,
+      ringDuration: ringDur,
+      totalDuration: totalDur,
+      status,
       startTime: String(log.call_time || log.start_time || log.created_at || ''),
       endTime: String(log.end_time || ''),
       recordingUrl,
       direction,
       callType: String(log.call_type || ''),
       dtmfInput: log.dtmf_input ? String(log.dtmf_input) : undefined,
+      callFlowName: String(log.last_flow || log.call_flow || log.call_flow_name || log.flow_name || log.route_name || log.ivr_flow || '').trim() || undefined,
+      disconnectedBy: String(log.disconnected_by || log.hangup_by || log.disconnect_by || log.terminated_by || log.ended_by || '').trim() || undefined,
+      diversionNumber: String(log.diversion_number || log.diversion_no || log.diversion || log.forwarded_to || '').trim() || undefined,
+      callTag: String(log.call_tag || log.tag || '').trim() || undefined,
+      noteStatus: String(log.note_status || log.outcome || log.disposition_status || '').trim() || undefined,
+      notes: String(log.notes || log.note || log.comment || log.remarks || '').trim() || undefined,
+      transcript: String(log.transcript || log.call_transcript || log.transcript_text || '').trim() || undefined,
+      dialedExtensions: dialedSet,
     };
   }
 

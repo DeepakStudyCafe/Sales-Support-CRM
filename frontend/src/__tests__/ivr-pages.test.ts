@@ -12,6 +12,11 @@ describe('IVR Frontend Routes & Sidebar Integrity', () => {
 
     const hrefMatches = [...(callingBlockMatch?.[1] || '').matchAll(/href:\s*'([^']+)'/g)].map((m) => m[1]);
     expect(hrefMatches.length).toBeGreaterThanOrEqual(10);
+    expect(hrefMatches).toContain('/calling/inbound');
+    expect(hrefMatches).toContain('/calling/outbound');
+    expect(hrefMatches).toContain('/calling/missed');
+    expect(hrefMatches).toContain('/calling/history');
+    expect(hrefMatches).not.toContain('/calling/callers');
 
     for (const href of hrefMatches) {
       const cleanPath = href.replace(/^\//, '');

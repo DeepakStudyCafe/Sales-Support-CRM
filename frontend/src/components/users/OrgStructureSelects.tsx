@@ -117,6 +117,7 @@ export function OrgStructureSelects({
           )}
         </div>
         <Select
+          key={`dept-${departments.length}-${departmentId || 'none'}`}
           value={departmentId || undefined}
           onValueChange={handleDepartmentChange}
           disabled={isLoading}
@@ -161,6 +162,7 @@ export function OrgStructureSelects({
           )}
         </div>
         <Select
+          key={`team-${visibleTeams.length}-${teamId || 'none'}`}
           value={teamId || undefined}
           onValueChange={handleTeamChange}
           disabled={isLoading}

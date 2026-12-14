@@ -10,7 +10,7 @@ import { emitToRole, emitToUser } from '../events/socket.server';
 import { parseDateFrom, parseDateTo } from '../utils/date';
 import { logger } from '../utils/logger';
 import { env } from '../config/environment';
-import { syncIvrCallLogs, resolveCallAgentUserId, SyncAgentCandidate } from '../jobs/ivrSync.job';
+import { syncIvrCallLogs, resolveCallAgentUserId, resolveDialedAgents, SyncAgentCandidate, DialedAgentStatus, IvrProviderAgent } from '../jobs/ivrSync.job';
 import { z } from 'zod';
 
 const router = Router();
@@ -538,6 +538,26 @@ router.patch('/:callId/note', requirePermission('calling', 'history', 'view'), a
   }
 });
 
+// Update / save call transcript text
+router.patch('/:callId/transcript', requirePermission('calling', 'history', 'view'), async (req: Request, res: Response) => {
+  if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
+  if (!isUuid(req.params.callId)) { sendError(res, 'Invalid call ID', 400); return; }
+  const transcript = typeof req.body?.transcript === 'string' ? req.body.transcript.trim() : '';
+  const pool = getPool();
+
+  try {
+    await pool
+      .request()
+      .input('id', sql.UniqueIdentifier, req.params.callId)
+      .input('transcript', sql.NVarChar, transcript || null)
+      .query('UPDATE calls SET transcript = @transcript WHERE id = @id');
+
+    sendSuccess(res, { transcript }, 'Call transcript updated');
+  } catch (err: any) {
+    sendError(res, err.message, 500);
+  }
+});
+
 // Generate / store structured call analysis
 router.post('/:callId/analyze', requirePermission('calling', 'history', 'view'), async (req: Request, res: Response) => {
   if (!isUuid(req.params.callId)) { sendError(res, 'Invalid call ID', 400); return; }
@@ -580,6 +600,76 @@ router.post('/:callId/analyze', requirePermission('calling', 'history', 'view'),
       .query('UPDATE calls SET analysis_json = @analysis_json WHERE id = @id');
 
     sendSuccess(res, analysis, 'Call analysis generated');
+  } catch (err: any) {
+    sendError(res, err.message, 500);
+  }
+});
+
+// Distinct dropdown filter options for Call Logs filters (real DB values only)
+router.get('/filter-options', requirePermission('calling', 'history', 'view'), async (req: Request, res: Response) => {
+  const pool = getPool();
+  const isAdmin = req.user ? ['Super Admin', 'Admin'].includes(req.user.roleName) : true;
+  const scopeWhere: string[] = [];
+  const bindScope = (r: ReturnType<typeof pool.request>) => {
+    if (!isAdmin && req.user) {
+      if (req.query.direction === 'outbound') {
+        r.input('user_id', sql.UniqueIdentifier, req.user.userId);
+      } else {
+        r.input('user_id', sql.UniqueIdentifier, req.user.userId);
+      }
+    }
+    if (req.query.direction) r.input('direction', sql.NVarChar, String(req.query.direction));
+    return r;
+  };
+  if (!isAdmin && req.user) {
+    if (req.query.direction === 'outbound') scopeWhere.push('(c.assigned_to = @user_id OR c.assigned_to IS NULL)');
+    else scopeWhere.push("(c.assigned_to = @user_id OR c.assigned_to IS NULL OR c.direction = 'inbound')");
+  }
+  if (req.query.direction) scopeWhere.push('c.direction = @direction');
+  if (req.query.missedOnly === 'true') scopeWhere.push(MISSED_STATUS_SQL);
+  const scopeAnd = scopeWhere.length > 0 ? `WHERE ${scopeWhere.join(' AND ')} AND ` : 'WHERE ';
+
+  try {
+    const [didRes, flowRes, statusRes, noteRes, tagRes] = await Promise.all([
+      bindScope(pool.request()).query<{ val: string }>(`
+        SELECT DISTINCT LTRIM(RTRIM(c.did_number)) as val
+        FROM calls c
+        ${scopeAnd} c.did_number IS NOT NULL AND LTRIM(RTRIM(c.did_number)) <> ''
+        ORDER BY val
+      `),
+      bindScope(pool.request()).query<{ val: string }>(`
+        SELECT DISTINCT LTRIM(RTRIM(c.call_flow_name)) as val
+        FROM calls c
+        ${scopeAnd} c.call_flow_name IS NOT NULL AND LTRIM(RTRIM(c.call_flow_name)) <> ''
+        ORDER BY val
+      `),
+      bindScope(pool.request()).query<{ val: string }>(`
+        SELECT DISTINCT LOWER(LTRIM(RTRIM(c.status))) as val
+        FROM calls c
+        ${scopeAnd} c.status IS NOT NULL AND LTRIM(RTRIM(c.status)) <> ''
+        ORDER BY val
+      `),
+      bindScope(pool.request()).query<{ val: string }>(`
+        SELECT DISTINCT LTRIM(RTRIM(c.outcome)) as val
+        FROM calls c
+        ${scopeAnd} c.outcome IS NOT NULL AND LTRIM(RTRIM(c.outcome)) <> ''
+        ORDER BY val
+      `),
+      bindScope(pool.request()).query<{ val: string }>(`
+        SELECT DISTINCT LTRIM(RTRIM(c.call_tag)) as val
+        FROM calls c
+        ${scopeAnd} c.call_tag IS NOT NULL AND LTRIM(RTRIM(c.call_tag)) <> ''
+        ORDER BY val
+      `),
+    ]);
+
+    sendSuccess(res, {
+      dids: didRes.recordset.map((r) => r.val),
+      flows: flowRes.recordset.map((r) => r.val),
+      statuses: statusRes.recordset.map((r) => r.val),
+      noteStatuses: noteRes.recordset.map((r) => r.val),
+      tags: tagRes.recordset.map((r) => r.val),
+    });
   } catch (err: any) {
     sendError(res, err.message, 500);
   }
@@ -821,31 +911,37 @@ router.get('/callers/:phone/timeline', requirePermission('calling', 'history', '
   }
 });
 
-// Shared call history handler for GET /calls and GET /calls/history
-const handleGetCallHistory = async (req: Request, res: Response) => {
-  if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
-  const { page, limit } = getPaginationParams(req.query);
-  const offset = (page - 1) * limit;
-  const pool = getPool();
-  const request = pool.request();
-  const isAdmin = ['Super Admin', 'Admin'].includes(req.user.roleName);
-  const where: string[] = [];
+const MISSED_STATUS_SQL =
+  "(LOWER(ISNULL(c.status, '')) IN ('missed', 'no-answer', 'no_answer', 'no answer', 'unanswered', 'busy', 'cancelled', 'canceled') OR (c.direction = 'inbound' AND ISNULL(c.duration, 0) = 0 AND LOWER(ISNULL(c.status, '')) NOT IN ('ringing', 'initiated', 'in-progress', 'active', 'live')))";
 
-  if (!isAdmin) {
+const BLOCKED_CALL_EXISTS_SQL =
+  "EXISTS (SELECT 1 FROM ivr_blocked_numbers b WHERE b.is_active = 1 AND RIGHT(REPLACE(REPLACE(b.phone, '+', ''), ' ', ''), 10) = RIGHT(REPLACE(REPLACE(CASE WHEN c.direction = 'outbound' THEN ISNULL(c.customer_number, c.caller_number) ELSE ISNULL(c.caller_number, c.customer_number) END, '+', ''), ' ', ''), 10))";
+
+function buildCallHistoryFilter(req: Request, isAdmin: boolean) {
+  const where: string[] = [];
+  const params: Array<{ name: string; type: any; value: any }> = [];
+
+  if (!isAdmin && req.user) {
     if (req.query.direction === 'outbound') {
       where.push('(c.assigned_to = @user_id OR c.assigned_to IS NULL)');
-      request.input('user_id', sql.UniqueIdentifier, req.user.userId);
     } else {
       where.push("(c.assigned_to = @user_id OR c.assigned_to IS NULL OR c.direction = 'inbound')");
-      request.input('user_id', sql.UniqueIdentifier, req.user.userId);
     }
+    params.push({ name: 'user_id', type: sql.UniqueIdentifier, value: req.user.userId });
   }
   if (req.query.search) {
     where.push(`(
       c.customer_number LIKE @search OR
       c.caller_number LIKE @search OR
       c.did_number LIKE @search OR
+      c.diversion_number LIKE @search OR
       c.call_flow_name LIKE @search OR
+      c.call_tag LIKE @search OR
+      c.notes LIKE @search OR
+      c.transcript LIKE @search OR
+      c.dialed_agents_json LIKE @search OR
+      u.first_name LIKE @search OR
+      u.last_name LIKE @search OR
       l.first_name LIKE @search OR
       l.last_name LIKE @search OR
       l.email LIKE @search OR
@@ -853,11 +949,11 @@ const handleGetCallHistory = async (req: Request, res: Response) => {
       cu.last_name LIKE @search OR
       cu.email LIKE @search
     )`);
-    request.input('search', sql.NVarChar, `%${req.query.search}%`);
+    params.push({ name: 'search', type: sql.NVarChar, value: `%${req.query.search}%` });
   }
   if (req.query.direction) {
     where.push('c.direction = @direction');
-    request.input('direction', sql.NVarChar, req.query.direction as string);
+    params.push({ name: 'direction', type: sql.NVarChar, value: String(req.query.direction) });
   }
   if (req.query.callType) {
     const ct = String(req.query.callType);
@@ -865,16 +961,33 @@ const handleGetCallHistory = async (req: Request, res: Response) => {
       where.push("c.call_type IN ('Click2Call', 'CTC', 'click_to_call')");
     } else {
       where.push('c.call_type = @call_type');
-      request.input('call_type', sql.NVarChar, ct);
+      params.push({ name: 'call_type', type: sql.NVarChar, value: ct });
     }
   }
   if (req.query.did) {
     where.push('c.did_number = @did_number');
-    request.input('did_number', sql.NVarChar, req.query.did as string);
+    params.push({ name: 'did_number', type: sql.NVarChar, value: String(req.query.did) });
+  }
+  if (req.query.missedOnly === 'true') {
+    where.push(MISSED_STATUS_SQL);
+  }
+  if (req.query.flow) {
+    const flowVal = String(req.query.flow);
+    if (flowVal === '__direct__') {
+      where.push("(c.call_flow_name IS NULL OR LTRIM(RTRIM(c.call_flow_name)) = '')");
+    } else {
+      where.push('c.call_flow_name = @call_flow_name');
+      params.push({ name: 'call_flow_name', type: sql.NVarChar, value: flowVal });
+    }
   }
   if (req.query.status) {
-    where.push('c.status = @status');
-    request.input('status', sql.NVarChar, req.query.status as string);
+    const st = String(req.query.status).toLowerCase();
+    if (st === 'missed') {
+      where.push(MISSED_STATUS_SQL);
+    } else {
+      where.push('LOWER(c.status) = LOWER(@status)');
+      params.push({ name: 'status', type: sql.NVarChar, value: st });
+    }
   }
   if (req.query.noteStatus) {
     const ns = String(req.query.noteStatus);
@@ -884,56 +997,122 @@ const handleGetCallHistory = async (req: Request, res: Response) => {
       where.push("((c.notes IS NULL OR LTRIM(RTRIM(c.notes)) = '') AND (c.outcome IS NULL OR LTRIM(RTRIM(c.outcome)) = ''))");
     } else {
       where.push('c.outcome = @outcome');
-      request.input('outcome', sql.NVarChar, ns);
+      params.push({ name: 'outcome', type: sql.NVarChar, value: ns });
     }
   }
-  if (req.query.callTag) {
-    where.push('c.call_tag = @call_tag');
-    request.input('call_tag', sql.NVarChar, req.query.callTag as string);
+  const tagParam = req.query.tag || req.query.callTag;
+  if (tagParam) {
+    const tagVal = String(tagParam);
+    if (tagVal === '__blocked__') {
+      where.push(BLOCKED_CALL_EXISTS_SQL);
+    } else {
+      where.push('c.call_tag = @call_tag');
+      params.push({ name: 'call_tag', type: sql.NVarChar, value: tagVal });
+    }
+  }
+  if (req.query.quickFilter) {
+    const qf = String(req.query.quickFilter);
+    if (qf === 'with_recording') where.push("c.recording_url IS NOT NULL AND LTRIM(RTRIM(c.recording_url)) <> ''");
+    else if (qf === 'with_transcript') where.push("c.transcript IS NOT NULL AND LTRIM(RTRIM(c.transcript)) <> ''");
+    else if (qf === 'with_analysis') where.push("c.analysis_json IS NOT NULL AND LTRIM(RTRIM(c.analysis_json)) <> ''");
+    else if (qf === 'blocked') where.push(BLOCKED_CALL_EXISTS_SQL);
+    else if (qf === 'attended') where.push("(ISNULL(c.duration, 0) > 0 OR LOWER(ISNULL(c.status, '')) IN ('answered', 'completed'))");
+    else if (qf === 'unattended') where.push('ISNULL(c.duration, 0) = 0');
+    else if (qf === 'inbound' || qf === 'outbound') {
+      where.push('c.direction = @qf_direction');
+      params.push({ name: 'qf_direction', type: sql.NVarChar, value: qf });
+    } else if (qf === 'Click2Call') {
+      where.push("c.call_type IN ('Click2Call', 'CTC', 'click_to_call')");
+    } else if (qf === 'Dialer') {
+      where.push("c.call_type = 'Dialer'");
+    }
   }
   if (req.query.hasRecording === 'true') {
     where.push("c.recording_url IS NOT NULL AND LTRIM(RTRIM(c.recording_url)) <> ''");
   }
   if (req.query.dateFrom) {
     where.push('c.initiated_at >= @date_from');
-    request.input('date_from', sql.DateTime2, parseDateFrom(req.query.dateFrom));
+    params.push({ name: 'date_from', type: sql.DateTime2, value: parseDateFrom(req.query.dateFrom) });
   }
   if (req.query.dateTo) {
     where.push('c.initiated_at <= @date_to');
-    request.input('date_to', sql.DateTime2, parseDateTo(req.query.dateTo));
+    params.push({ name: 'date_to', type: sql.DateTime2, value: parseDateTo(req.query.dateTo) });
   }
 
-  const whereClause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+  return { whereClause: where.length > 0 ? `WHERE ${where.join(' AND ')}` : '', params };
+}
+
+// Shared call history handler for GET /calls and GET /calls/history
+const handleGetCallHistory = async (req: Request, res: Response) => {
+  if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
+  const { page, limit } = getPaginationParams(req.query);
+  const offset = (page - 1) * limit;
+  const pool = getPool();
+  const isAdmin = ['Super Admin', 'Admin'].includes(req.user.roleName);
+  const { whereClause, params } = buildCallHistoryFilter(req, isAdmin);
+
+  const baseWhere: string[] = [];
+  const baseParams: Array<{ name: string; type: any; value: any }> = [];
+  if (!isAdmin && req.user) {
+    if (req.query.direction === 'outbound') baseWhere.push('(c.assigned_to = @user_id OR c.assigned_to IS NULL)');
+    else baseWhere.push("(c.assigned_to = @user_id OR c.assigned_to IS NULL OR c.direction = 'inbound')");
+    baseParams.push({ name: 'user_id', type: sql.UniqueIdentifier, value: req.user.userId });
+  }
+  if (req.query.direction) {
+    baseWhere.push('c.direction = @direction');
+    baseParams.push({ name: 'direction', type: sql.NVarChar, value: String(req.query.direction) });
+  }
+  if (req.query.missedOnly === 'true') {
+    baseWhere.push(MISSED_STATUS_SQL);
+  }
+  const baseWhereClause = baseWhere.length > 0 ? `WHERE ${baseWhere.join(' AND ')}` : '';
 
   const countRequest = pool.request();
-  if (!isAdmin) countRequest.input('user_id', sql.UniqueIdentifier, req.user.userId);
-  if (req.query.search) countRequest.input('search', sql.NVarChar, `%${req.query.search}%`);
-  if (req.query.direction) countRequest.input('direction', sql.NVarChar, req.query.direction as string);
-  if (req.query.callType && !['CTC', 'Click2Call'].includes(String(req.query.callType))) {
-    countRequest.input('call_type', sql.NVarChar, req.query.callType as string);
+  const baseCountRequest = pool.request();
+  const request = pool.request();
+  for (const p of params) {
+    countRequest.input(p.name, p.type, p.value);
+    request.input(p.name, p.type, p.value);
   }
-  if (req.query.did) countRequest.input('did_number', sql.NVarChar, req.query.did as string);
-  if (req.query.status) countRequest.input('status', sql.NVarChar, req.query.status as string);
-  if (req.query.noteStatus && !['with_notes', 'missing_notes'].includes(String(req.query.noteStatus))) {
-    countRequest.input('outcome', sql.NVarChar, req.query.noteStatus as string);
+  for (const bp of baseParams) {
+    baseCountRequest.input(bp.name, bp.type, bp.value);
   }
-  if (req.query.callTag) countRequest.input('call_tag', sql.NVarChar, req.query.callTag as string);
-  if (req.query.dateFrom) countRequest.input('date_from', sql.DateTime2, parseDateFrom(req.query.dateFrom));
-  if (req.query.dateTo) countRequest.input('date_to', sql.DateTime2, parseDateTo(req.query.dateTo));
 
-  const countResult = await countRequest.query<{ total: number }>(`
-    SELECT COUNT(1) as total
-    FROM calls c
-    LEFT JOIN leads l ON c.lead_id = l.id
-    LEFT JOIN customers cu ON c.customer_id = cu.id
-    ${whereClause}
-  `);
+  const [countResult, baseCountResult] = await Promise.all([
+    countRequest.query<{
+      total: number;
+      answeredCount: number;
+      missedCount: number;
+      recordingCount: number;
+      notedCount: number;
+      transcriptCount: number;
+      totalDurationSeconds: number;
+      answerDurationSeconds: number;
+    }>(`
+      SELECT
+        COUNT(1) as total,
+        ISNULL(SUM(CASE WHEN (LOWER(ISNULL(c.status, '')) IN ('answered', 'completed') OR ISNULL(c.duration, 0) > 0) AND NOT ${MISSED_STATUS_SQL} THEN 1 ELSE 0 END), 0) as answeredCount,
+        ISNULL(SUM(CASE WHEN ${MISSED_STATUS_SQL} THEN 1 ELSE 0 END), 0) as missedCount,
+        ISNULL(SUM(CASE WHEN c.recording_url IS NOT NULL AND LTRIM(RTRIM(c.recording_url)) <> '' THEN 1 ELSE 0 END), 0) as recordingCount,
+        ISNULL(SUM(CASE WHEN (c.notes IS NOT NULL AND LTRIM(RTRIM(c.notes)) <> '') OR (c.outcome IS NOT NULL AND LTRIM(RTRIM(c.outcome)) <> '') THEN 1 ELSE 0 END), 0) as notedCount,
+        ISNULL(SUM(CASE WHEN c.transcript IS NOT NULL AND LTRIM(RTRIM(c.transcript)) <> '' THEN 1 ELSE 0 END), 0) as transcriptCount,
+        ISNULL(SUM(ISNULL(NULLIF(c.total_duration, 0), ISNULL(c.ivr_duration, 0) + ISNULL(c.ring_duration, 0) + ISNULL(c.duration, 0))), 0) as totalDurationSeconds,
+        ISNULL(SUM(ISNULL(c.duration, 0)), 0) as answerDurationSeconds
+      FROM calls c
+      LEFT JOIN users u ON c.assigned_to = u.id
+      LEFT JOIN leads l ON c.lead_id = l.id
+      LEFT JOIN customers cu ON c.customer_id = cu.id
+      ${whereClause}
+    `),
+    baseCountRequest.query<{ total: number }>(`SELECT COUNT(1) as total FROM calls c ${baseWhereClause}`),
+  ]);
 
   request.input('limit', sql.Int, limit);
   request.input('offset', sql.Int, offset);
 
   const dataResult = await request.query(`
     SELECT c.*,
+      ISNULL(NULLIF(c.total_duration, 0), ISNULL(c.ivr_duration, 0) + ISNULL(c.ring_duration, 0) + ISNULL(c.duration, 0)) as computed_total_duration,
       NULLIF(LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))), '') as agent_name,
       u.ivr_extension as agent_extension,
       LTRIM(RTRIM(CONCAT(l.first_name, ' ', ISNULL(l.last_name, '')))) as lead_name,
@@ -959,54 +1138,139 @@ const handleGetCallHistory = async (req: Request, res: Response) => {
     OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY
   `);
 
+  let blockedLast10Set = new Set<string>();
+  try {
+    const blockedRes = await pool.request().query<{ phone: string }>('SELECT phone FROM ivr_blocked_numbers WHERE is_active = 1');
+    blockedLast10Set = new Set(blockedRes.recordset.map((b) => getLast10(b.phone)).filter((d) => d.length >= 7));
+  } catch {}
+
   const enrichedCalls = await Promise.all(
     dataResult.recordset.map(async (row: any) => {
-      if (row.contact_name && row.contact_email) return row;
-
+      const totalDuration = row.total_duration > 0 ? row.total_duration : row.computed_total_duration;
       const rawPhone =
         row.direction === 'outbound'
           ? row.customer_number || row.caller_number || ''
           : row.caller_number || row.customer_number || '';
       const last10 = getLast10(rawPhone);
+      const isBlocked = Boolean(last10 && blockedLast10Set.has(last10));
 
-      if (!last10 || last10.length < 7) return row;
+      let callerCallCount = 0;
+      let resolvedContact = {
+        resolved_customer_id: row.customer_id,
+        resolved_lead_id: row.lead_id,
+        contact_name: row.contact_name,
+        contact_email: row.contact_email,
+        customer_name: row.customer_name,
+        customer_email: row.customer_email,
+        lead_name: row.lead_name,
+        lead_email: row.lead_email,
+      };
 
-      try {
-        const matchRes = await pool
-          .request()
-          .input('last10', sql.NVarChar, `%${last10}`)
-          .query(`
-            SELECT TOP 1 'Customer' as type, id, LTRIM(RTRIM(CONCAT(first_name, ' ', ISNULL(last_name, '')))) as full_name, email
-            FROM customers WHERE deleted_at IS NULL AND phone LIKE @last10
-            UNION ALL
-            SELECT TOP 1 'Lead' as type, id, LTRIM(RTRIM(CONCAT(first_name, ' ', ISNULL(last_name, '')))) as full_name, email
-            FROM leads WHERE deleted_at IS NULL AND phone LIKE @last10
-          `);
-        const matched = matchRes.recordset[0];
-        if (matched) {
-          return {
-            ...row,
-            resolved_customer_id: matched.type === 'Customer' ? matched.id : row.customer_id,
-            resolved_lead_id: matched.type === 'Lead' ? matched.id : row.lead_id,
-            contact_name: row.contact_name || matched.full_name,
-            contact_email: row.contact_email || matched.email,
-            customer_name: matched.type === 'Customer' && !row.customer_name ? matched.full_name : row.customer_name,
-            customer_email: matched.type === 'Customer' && !row.customer_email ? matched.email : row.customer_email,
-            lead_name: matched.type === 'Lead' && !row.lead_name ? matched.full_name : row.lead_name,
-            lead_email: matched.type === 'Lead' && !row.lead_email ? matched.email : row.lead_email,
-          };
-        }
-      } catch {}
-      return row;
+      if (last10 && last10.length >= 7) {
+        try {
+          const [cntRes, matchRes] = await Promise.all([
+            pool
+              .request()
+              .input('last10', sql.NVarChar, `%${last10}`)
+              .query<{ cnt: number }>('SELECT COUNT(1) as cnt FROM calls WHERE caller_number LIKE @last10 OR customer_number LIKE @last10'),
+            !row.contact_name || !row.contact_email
+              ? pool
+                  .request()
+                  .input('last10', sql.NVarChar, `%${last10}`)
+                  .query(`
+                    SELECT TOP 1 'Customer' as type, id, LTRIM(RTRIM(CONCAT(first_name, ' ', ISNULL(last_name, '')))) as full_name, email
+                    FROM customers WHERE deleted_at IS NULL AND phone LIKE @last10
+                    UNION ALL
+                    SELECT TOP 1 'Lead' as type, id, LTRIM(RTRIM(CONCAT(first_name, ' ', ISNULL(last_name, '')))) as full_name, email
+                    FROM leads WHERE deleted_at IS NULL AND phone LIKE @last10
+                  `)
+              : Promise.resolve({ recordset: [] as any[] }),
+          ]);
+
+          callerCallCount = cntRes.recordset[0]?.cnt ?? 0;
+          const matched = matchRes.recordset[0];
+          if (matched) {
+            resolvedContact = {
+              resolved_customer_id: matched.type === 'Customer' ? matched.id : row.customer_id,
+              resolved_lead_id: matched.type === 'Lead' ? matched.id : row.lead_id,
+              contact_name: row.contact_name || matched.full_name,
+              contact_email: row.contact_email || matched.email,
+              customer_name: matched.type === 'Customer' && !row.customer_name ? matched.full_name : row.customer_name,
+              customer_email: matched.type === 'Customer' && !row.customer_email ? matched.email : row.customer_email,
+              lead_name: matched.type === 'Lead' && !row.lead_name ? matched.full_name : row.lead_name,
+              lead_email: matched.type === 'Lead' && !row.lead_email ? matched.email : row.lead_email,
+            };
+          }
+        } catch {}
+      }
+
+      let dialedAgents: DialedAgentStatus[] = [];
+      if (row.dialed_agents_json) {
+        try {
+          const parsed = JSON.parse(row.dialed_agents_json);
+          if (Array.isArray(parsed)) dialedAgents = parsed;
+        } catch {}
+      }
+      if (dialedAgents.length === 0 && row.agent_name) {
+        const isAns = ['answered', 'completed'].includes(String(row.status || '').toLowerCase());
+        dialedAgents = [{ name: row.agent_name, ext: row.agent_extension || undefined, answered: isAns }];
+      }
+
+      return {
+        ...row,
+        total_duration: totalDuration,
+        is_blocked: isBlocked,
+        caller_call_count: callerCallCount,
+        dialed_agents: dialedAgents,
+        ...resolvedContact,
+      };
     })
   );
 
-  sendPaginated(res, enrichedCalls, {
-    page,
-    limit,
-    total: countResult.recordset[0]?.total ?? 0,
-    totalPages: Math.ceil((countResult.recordset[0]?.total ?? 0) / limit),
-  });
+  const statsRow = countResult.recordset[0] || {
+    total: 0,
+    answeredCount: 0,
+    missedCount: 0,
+    recordingCount: 0,
+    notedCount: 0,
+    transcriptCount: 0,
+    totalDurationSeconds: 0,
+    answerDurationSeconds: 0,
+  };
+  const totalMatching = Number(statsRow.total || 0);
+  const baselineTotal = Number(baseCountResult.recordset[0]?.total || 0);
+  const pctOf = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 1000) / 10 : 0);
+
+  const summary = {
+    filteredTotal: totalMatching,
+    baselineTotal,
+    filteredSharePct: pctOf(totalMatching, baselineTotal),
+    answeredCount: Number(statsRow.answeredCount || 0),
+    answeredPct: pctOf(Number(statsRow.answeredCount || 0), totalMatching),
+    missedCount: Number(statsRow.missedCount || 0),
+    missedPct: pctOf(Number(statsRow.missedCount || 0), totalMatching),
+    recordingCount: Number(statsRow.recordingCount || 0),
+    recordingPct: pctOf(Number(statsRow.recordingCount || 0), totalMatching),
+    notedCount: Number(statsRow.notedCount || 0),
+    notedPct: pctOf(Number(statsRow.notedCount || 0), totalMatching),
+    transcriptCount: Number(statsRow.transcriptCount || 0),
+    totalDurationSeconds: Number(statsRow.totalDurationSeconds || 0),
+    answerDurationSeconds: Number(statsRow.answerDurationSeconds || 0),
+    avgAnswerSeconds: totalMatching > 0 ? Math.round(Number(statsRow.answerDurationSeconds || 0) / totalMatching) : 0,
+  };
+
+  sendPaginated(
+    res,
+    enrichedCalls,
+    {
+      page,
+      limit,
+      total: totalMatching,
+      totalPages: Math.ceil(totalMatching / limit),
+    },
+    'Success',
+    { summary }
+  );
 };
 
 router.get('/', requirePermission('calling', 'history', 'view'), handleGetCallHistory);
@@ -1261,17 +1525,23 @@ export const handleWebhook = async (req: Request, res: Response) => {
   const customId = p.custom_id ? String(p.custom_id).trim() : null;
   const duration = typeof p.duration === 'number'
     ? p.duration
-    : parseInt(String(p.duration ?? p.call_duration ?? '0'), 10) || 0;
-  const ivrDuration = parseInt(String(p.ivr_duration ?? '0'), 10) || 0;
-  const ringDuration = parseInt(String(p.ring_duration ?? '0'), 10) || 0;
+    : parseInt(String(p.answer_duration ?? p.duration ?? p.call_duration ?? '0'), 10) || 0;
+  const ivrDuration = parseInt(String(p.ivr_duration ?? p.ivr_dur ?? p.ivr_time ?? '0'), 10) || 0;
+  const ringDuration = parseInt(String(p.ring_duration ?? p.ring_dur ?? p.ring_time ?? '0'), 10) || 0;
+  const rawTotalDuration = parseInt(String(p.total_duration ?? '0'), 10) || 0;
+  const totalDuration = rawTotalDuration > 0 ? rawTotalDuration : ivrDuration + ringDuration + duration;
   const rawRec = String(p.recording_url || p.recording || p.record_file || '').trim();
   const recordingUrl = rawRec && !/\/$/i.test(rawRec) ? rawRec : null;
   const status = inferWebhookCallStatus(p, duration);
   const callType = (p.call_type || (direction === 'inbound' ? 'Incoming' : 'Outgoing')).toString();
   const dtmfInput = p.dtmf_input || p.dtmf || null;
-  const disconnectedBy = p.disconnected_by || null;
-  const callFlowName = p.call_flow || p.last_flow || null;
-  const diversionNumber = p.diversion_number ? String(p.diversion_number).trim() : null;
+  const disconnectedBy = (p.disconnected_by || p.hangup_by || p.disconnect_by || p.terminated_by || '').toString().trim() || null;
+  const callFlowName = (p.last_flow || p.call_flow || p.call_flow_name || p.flow_name || p.route_name || '').toString().trim() || null;
+  const diversionNumber = (p.diversion_number || p.diversion_no || p.diversion || p.forwarded_to || '').toString().trim() || null;
+  const webhookTranscript = (p.transcript || p.call_transcript || p.transcript_text || '').toString().trim() || null;
+  const webhookTag = (p.call_tag || p.tag || '').toString().trim() || null;
+  const webhookOutcome = (p.note_status || p.outcome || '').toString().trim() || null;
+  const webhookNotes = (p.notes || p.note || p.remarks || '').toString().trim() || null;
   const rawCallTime = p.call_time || p.start_time;
   const initiatedAt = rawCallTime && !isNaN(new Date(String(rawCallTime)).getTime()) ? new Date(String(rawCallTime)) : new Date();
 
@@ -1299,13 +1569,25 @@ export const handleWebhook = async (req: Request, res: Response) => {
 
   try {
     // Match assigned agent across extension, 3-digit suffix, attended_by (phone/name/ext), and agent phone
+    const webhookDialedExts: string[] = [];
+    for (let i = 1; i <= 5; i++) {
+      const val = String(p[`extn_${i}_phone`] || p[`extn_${i}`] || '').trim();
+      if (val && !webhookDialedExts.includes(val)) webhookDialedExts.push(val);
+    }
+    if (extNo && !webhookDialedExts.includes(extNo)) webhookDialedExts.push(extNo);
+    if (agentPhone && !webhookDialedExts.includes(agentPhone)) webhookDialedExts.push(agentPhone);
+
     let matchedAgentId: string | null = null;
     let matchedAgentName: string | null = null;
     let matchedAgentExt: string | null = extNo || null;
-    if (extNo || attendedBy || agentPhone) {
-      const usersRes = await pool.request().query<SyncAgentCandidate>(
-        'SELECT id, first_name, last_name, phone, ivr_agent_id, ivr_extension FROM users WHERE deleted_at IS NULL AND is_active = 1'
-      );
+    let dialedAgentsJson: string | null = null;
+    if (extNo || attendedBy || agentPhone || webhookDialedExts.length > 0) {
+      const [usersRes, ivrAgents] = await Promise.all([
+        pool.request().query<SyncAgentCandidate>(
+          'SELECT id, first_name, last_name, phone, ivr_agent_id, ivr_extension FROM users WHERE deleted_at IS NULL AND is_active = 1'
+        ),
+        ivrService.getAgents().catch(() => [] as IvrProviderAgent[]),
+      ]);
       const users = usersRes.recordset || [];
       matchedAgentId = resolveCallAgentUserId({ agentExtension: extNo, agentNumber: agentPhone, attendedBy }, users);
       if (matchedAgentId) {
@@ -1314,6 +1596,20 @@ export const handleWebhook = async (req: Request, res: Response) => {
           matchedAgentName = `${matchedUser.first_name || ''} ${matchedUser.last_name || ''}`.trim() || null;
           matchedAgentExt = matchedUser.ivr_extension || matchedAgentExt;
         }
+      }
+      const resolvedDialed = resolveDialedAgents(
+        {
+          dialedExtensions: webhookDialedExts,
+          attendedBy,
+          agentExtension: extNo,
+          agentNumber: agentPhone,
+          status,
+        },
+        users,
+        ivrAgents
+      );
+      if (resolvedDialed.length > 0) {
+        dialedAgentsJson = JSON.stringify(resolvedDialed);
       }
     }
 
@@ -1359,11 +1655,17 @@ export const handleWebhook = async (req: Request, res: Response) => {
         .input('duration', sql.Int, duration)
         .input('ivr_duration', sql.Int, ivrDuration)
         .input('ring_duration', sql.Int, ringDuration)
+        .input('total_duration', sql.Int, totalDuration)
         .input('recording_url', sql.NVarChar, recordingUrl)
         .input('dtmf_input', sql.NVarChar, dtmfInput)
         .input('disconnected_by', sql.NVarChar, disconnectedBy)
         .input('call_flow_name', sql.NVarChar, callFlowName)
         .input('diversion_number', sql.NVarChar, diversionNumber)
+        .input('transcript', sql.NVarChar, webhookTranscript)
+        .input('call_tag', sql.NVarChar, webhookTag)
+        .input('outcome', sql.NVarChar, webhookOutcome)
+        .input('notes', sql.NVarChar, webhookNotes)
+        .input('dialed_agents_json', sql.NVarChar, dialedAgentsJson)
         .input('assigned_to', sql.UniqueIdentifier, matchedAgentId || existingRow.assigned_to || null)
         .input('ended_at', sql.DateTime2, endedAt)
         .query(`
@@ -1378,11 +1680,17 @@ export const handleWebhook = async (req: Request, res: Response) => {
               duration = CASE WHEN @duration > 0 THEN @duration ELSE duration END,
               ivr_duration = CASE WHEN @ivr_duration > 0 THEN @ivr_duration ELSE ivr_duration END,
               ring_duration = CASE WHEN @ring_duration > 0 THEN @ring_duration ELSE ring_duration END,
+              total_duration = CASE WHEN @total_duration > 0 THEN @total_duration ELSE total_duration END,
               recording_url = ISNULL(@recording_url, recording_url),
               dtmf_input = ISNULL(@dtmf_input, dtmf_input),
               disconnected_by = ISNULL(@disconnected_by, disconnected_by),
               call_flow_name = ISNULL(@call_flow_name, call_flow_name),
               diversion_number = ISNULL(@diversion_number, diversion_number),
+              transcript = ISNULL(@transcript, transcript),
+              call_tag = COALESCE(NULLIF(call_tag, ''), @call_tag),
+              outcome = COALESCE(NULLIF(outcome, ''), @outcome),
+              notes = COALESCE(NULLIF(notes, ''), @notes),
+              dialed_agents_json = COALESCE(@dialed_agents_json, dialed_agents_json),
               assigned_to = COALESCE(@assigned_to, assigned_to),
               ended_at = ISNULL(@ended_at, ended_at)
           WHERE id = @id
@@ -1473,21 +1781,26 @@ export const handleWebhook = async (req: Request, res: Response) => {
       .input('duration', sql.Int, duration)
       .input('ivr_duration', sql.Int, ivrDuration)
       .input('ring_duration', sql.Int, ringDuration)
+      .input('total_duration', sql.Int, totalDuration)
       .input('recording_url', sql.NVarChar, recordingUrl)
       .input('dtmf_input', sql.NVarChar, dtmfInput)
       .input('disconnected_by', sql.NVarChar, disconnectedBy)
       .input('call_flow_name', sql.NVarChar, callFlowName)
       .input('diversion_number', sql.NVarChar, diversionNumber)
-      .input('call_tag', sql.NVarChar, isBlocked ? 'Blocked' : null)
+      .input('transcript', sql.NVarChar, webhookTranscript)
+      .input('call_tag', sql.NVarChar, isBlocked ? 'Blocked' : webhookTag)
+      .input('outcome', sql.NVarChar, webhookOutcome)
+      .input('notes', sql.NVarChar, webhookNotes)
+      .input('dialed_agents_json', sql.NVarChar, dialedAgentsJson)
       .input('lead_id', sql.UniqueIdentifier, match?.type === 'lead' ? match.id : null)
       .input('customer_id', sql.UniqueIdentifier, match?.type === 'customer' ? match.id : null)
       .input('assigned_to', sql.UniqueIdentifier, matchedAgentId)
       .input('initiated_at', sql.DateTime2, initiatedAt)
       .input('ended_at', sql.DateTime2, insertEndedAt)
       .query<{ id: string }>(`
-        INSERT INTO calls (ivr_call_id, caller_number, customer_number, did_number, direction, call_type, status, duration, ivr_duration, ring_duration, recording_url, dtmf_input, disconnected_by, call_flow_name, diversion_number, call_tag, lead_id, customer_id, assigned_to, initiated_at, ended_at)
+        INSERT INTO calls (ivr_call_id, caller_number, customer_number, did_number, direction, call_type, status, duration, ivr_duration, ring_duration, total_duration, recording_url, dtmf_input, disconnected_by, call_flow_name, diversion_number, transcript, dialed_agents_json, call_tag, outcome, notes, lead_id, customer_id, assigned_to, initiated_at, ended_at)
         OUTPUT INSERTED.id
-        VALUES (@ivr_call_id, @caller_number, @customer_number, @did_number, @direction, @call_type, @status, @duration, @ivr_duration, @ring_duration, @recording_url, @dtmf_input, @disconnected_by, @call_flow_name, @diversion_number, @call_tag, @lead_id, @customer_id, @assigned_to, @initiated_at, @ended_at)
+        VALUES (@ivr_call_id, @caller_number, @customer_number, @did_number, @direction, @call_type, @status, @duration, @ivr_duration, @ring_duration, @total_duration, @recording_url, @dtmf_input, @disconnected_by, @call_flow_name, @diversion_number, @transcript, @dialed_agents_json, @call_tag, @outcome, @notes, @lead_id, @customer_id, @assigned_to, @initiated_at, @ended_at)
       `);
 
     processedWebhookEvents.set(dedupHash, nowTs + WEBHOOK_DEDUP_TTL_MS);

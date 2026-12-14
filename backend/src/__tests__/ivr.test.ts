@@ -10,7 +10,7 @@ import crypto from 'crypto';
 import { IVRService } from '../integrations/ivr.service';
 import { matchProviderAgentToCrmUsers } from '../routes/ivr.routes';
 import { isDestinationAllowedByConfig, verifyWebhookSignatureOrSecret, inferWebhookCallStatus } from '../routes/calls.routes';
-import { resolveCallAgentUserId } from '../jobs/ivrSync.job';
+import { resolveCallAgentUserId, resolveDialedAgents } from '../jobs/ivrSync.job';
 import {
   isWithinCallingWindow,
   enqueueCampaignDialJob,
@@ -527,5 +527,130 @@ describe('IVR Solutions Telephony Service', () => {
       )
     ).toBe('missed');
     expect(inferWebhookCallStatus({ recordid: '123', client_no: '+919876543210' }, 0)).toBe('ringing');
+  });
+
+  it('should extract full IVR duration breakdown, flow, diversion, transcript, and missed fallback from getCallLogs', async () => {
+    const service = new IVRService();
+    jest.spyOn(service, 'getCredentials').mockResolvedValue({
+      token: 'valid_token_123',
+      baseUrl: 'https://api.ivrsolutions.in',
+      did: '+918048799844',
+    });
+
+    jest.spyOn(axios, 'post').mockResolvedValue({
+      status: 200,
+      data: [
+        {
+          recordid: '20238777',
+          call_type: 'incoming',
+          did_no: '+918048799844',
+          client_no: '+919657181808',
+          ivr_duration: '12',
+          ring_duration: '8',
+          call_duration: '360',
+          last_flow: 'Sales Queue',
+          disconnected_by: 'customer',
+          diversion_number: '9625080264',
+          call_tag: 'Priority',
+          note_status: 'Interested',
+          notes: 'Follow up tomorrow',
+          transcript: 'Customer inquired about pricing.',
+          attended_by: '09773844877',
+        },
+        {
+          recordid: '20236598',
+          call_type: 'incoming',
+          did_no: '+918048799844',
+          client_no: '+919322860051',
+          call_duration: '0',
+          attended_by: '',
+        },
+        {
+          recordid: '20239999',
+          call_type: 'outgoing',
+          did_no: '+918048799844',
+          client_no: '+919988776655',
+          call_duration: '45',
+          call_status: 'answered',
+        },
+      ],
+    });
+
+    const logs = await service.getCallLogs({ fromDate: '2026-12-01', toDate: '2026-12-07' });
+    expect(logs).toHaveLength(3);
+    expect(logs[0]).toMatchObject({
+      ivrDuration: 12,
+      ringDuration: 8,
+      duration: 360,
+      totalDuration: 380,
+      callFlowName: 'Sales Queue',
+      disconnectedBy: 'customer',
+      diversionNumber: '9625080264',
+      callTag: 'Priority',
+      noteStatus: 'Interested',
+      notes: 'Follow up tomorrow',
+      transcript: 'Customer inquired about pricing.',
+      status: 'completed',
+    });
+    expect(logs[1].status).toBe('missed');
+    expect(logs[2].direction).toBe('outbound');
+    expect(logs[2].status).toBe('answered');
+  });
+
+  it('should resolve dialed agents with answered vs missed flags accurately', () => {
+    const ivrAgents = [
+      { agent_id: 7032, ext_no: '1989104', name: 'Isha', phone: '9218192466' },
+      { agent_id: 7030, ext_no: '1989102', name: 'Rahul patel', phone: '9958890577' },
+      { agent_id: 7031, ext_no: '1989103', name: 'Siddhant', phone: '9773844877' },
+    ];
+    const answeredList = resolveDialedAgents(
+      { dialedExtensions: ['09218192466', '09958890577', '09773844877'], attendedBy: '09773844877', status: 'answered' },
+      [],
+      ivrAgents
+    );
+    expect(answeredList).toEqual([
+      { name: 'Isha', phone: '9218192466', ext: '1989104', answered: false },
+      { name: 'Rahul patel', phone: '9958890577', ext: '1989102', answered: false },
+      { name: 'Siddhant', phone: '9773844877', ext: '1989103', answered: true },
+    ]);
+
+    const ivrManagedList = resolveDialedAgents({ dialedExtensions: [], attendedBy: '', status: 'missed' }, [], ivrAgents);
+    expect(ivrManagedList).toEqual([]);
+  });
+
+  it('should swap u-prefixed SIP extension and outgoing destination phone on outbound CDRs', async () => {
+    const service = new IVRService();
+    jest.spyOn(service, 'getCredentials').mockResolvedValue({
+      token: 'valid_token_123',
+      baseUrl: 'https://api.ivrsolutions.in',
+      did: '+918044475918',
+    });
+
+    jest.spyOn(axios, 'post').mockResolvedValue({
+      status: 200,
+      data: [
+        {
+          recordid: '20571300',
+          call_type: 'outgoing',
+          did_no: '+918044475918',
+          client_no: 'u1989104',
+          outgoing_ext: '08800881571',
+          attended_by: '08800881571',
+          call_status: 'answered',
+          call_duration: '6',
+        },
+      ],
+    });
+
+    const logs = await service.getCallLogs({ fromDate: '2026-12-14', toDate: '2026-12-14' });
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({
+      direction: 'outbound',
+      callerNumber: '1989104',
+      customerNumber: '08800881571',
+      agentExtension: '1989104',
+      attendedBy: '1989104',
+      dialedExtensions: ['1989104'],
+    });
   });
 });
