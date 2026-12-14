@@ -330,7 +330,7 @@ export async function syncIvrCallLogs(options?: {
       call_tag?: string | null;
       followup_at?: Date | null;
       dialed_agents_json?: string | null;
-    }>(`SELECT ${existingSelectCols} FROM calls WHERE ivr_call_id IS NOT NULL`),
+    }>(`SELECT ${existingSelectCols} FROM calls WHERE ivr_call_id IS NOT NULL OR initiated_at >= DATEADD(day, -30, GETUTCDATE())`),
     pool.request().query<{ id: string; phone: string }>('SELECT id, phone FROM customers WHERE deleted_at IS NULL AND phone IS NOT NULL'),
     pool.request().query<{ id: string; phone: string }>('SELECT id, phone FROM leads WHERE deleted_at IS NULL AND phone IS NOT NULL'),
   ]);
@@ -373,8 +373,9 @@ export async function syncIvrCallLogs(options?: {
       // Non-fatal if ivr_provider_agents DDL not yet applied on restricted DB
     }
   }
-  const existingMap = new Map<string, (typeof existingRes.recordset)[number]>();
-  for (const row of existingRes.recordset || []) {
+  const existingRowsList = existingRes.recordset || [];
+  const existingMap = new Map<string, (typeof existingRowsList)[number]>();
+  for (const row of existingRowsList) {
     if (row.ivr_call_id) existingMap.set(String(row.ivr_call_id), row);
   }
   const contactMap = new Map<string, { type: 'customer' | 'lead'; id: string }>();
@@ -583,7 +584,7 @@ export async function syncIvrCallLogs(options?: {
       const targetL10 = last10(customerPhone);
       const targetDir = log.direction || 'outbound';
       const targetMs = initiatedAt.getTime();
-      for (const candidate of existingMap.values()) {
+      for (const candidate of existingRowsList) {
         if (!candidate.id || adoptedExistingIds.has(candidate.id)) continue;
         if (candidate.direction !== targetDir) continue;
         if (incomingCallIds.has(String(candidate.ivr_call_id || ''))) continue;
@@ -825,14 +826,13 @@ export async function syncIvrCallLogs(options?: {
       const toMs = new Date(`${toDate}T23:59:59Z`).getTime();
       const orphanIdsToDelete: string[] = [];
 
-      for (const candidate of existingMap.values()) {
+      for (const candidate of existingRowsList) {
         if (!candidate.id) continue;
         if (incomingCallIds.has(String(candidate.ivr_call_id || ''))) continue;
         if (candidate.call_flow_name && String(candidate.call_flow_name).trim() !== '') continue;
         if (candidate.outcome && String(candidate.outcome).trim() !== '' && String(candidate.outcome).toLowerCase() !== 'new') continue;
         if (candidate.notes && String(candidate.notes).trim() !== '') continue;
         if (Number(candidate.ivr_duration || 0) > 0 || Number(candidate.ring_duration || 0) > 0) continue;
-        if (candidate.disconnected_by && String(candidate.disconnected_by).trim() !== '') continue;
 
         const candMs = candidate.initiated_at ? new Date(candidate.initiated_at).getTime() : 0;
         if (!candMs || candMs < fromMs || candMs > toMs) continue;
@@ -845,7 +845,7 @@ export async function syncIvrCallLogs(options?: {
         if (candPhone10.length < 7) continue;
 
         const hasCanonicalSibling = Array.from(existingMap.values()).some((canon) => {
-          if (!canon.id || canon.id === candidate.id) return false;
+          if (canon.id && canon.id === candidate.id) return false;
           if (!incomingCallIds.has(String(canon.ivr_call_id || ''))) return false;
           if (canon.direction !== candidate.direction) return false;
           const canonPhone10 = last10(
