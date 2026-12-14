@@ -722,4 +722,68 @@ describe('IVR Solutions Telephony Service', () => {
     expect(fullFilter.whereClause).toContain('c.call_flow_name LIKE @search');
     expect(fullFilter.whereClause).toContain('c.transcript LIKE @search');
   });
+
+  it('should preserve Click2Call dual agent/customer attendance flags in resolveDialedAgents', () => {
+    const ivrAgents = [{ agent_id: 7434, ext_no: '1989105', name: 'Chanchal', phone: '9217708811' }];
+    const c2cList = resolveDialedAgents(
+      {
+        dialedExtensions: ['09217708811'],
+        agentNumber: '09217708811',
+        callType: 'Click2Call',
+        status: 'missed',
+        agentAttended: true,
+        customerAttended: false,
+      },
+      [],
+      ivrAgents
+    );
+    expect(c2cList).toEqual([
+      {
+        name: 'Chanchal',
+        phone: '9217708811',
+        ext: '1989105',
+        answered: true,
+        customerAnswered: false,
+        isClick2Call: true,
+      },
+    ]);
+  });
+
+  it('should extract call_logs when falling back to /v1/all_call_logs snapshot format', async () => {
+    const service = new IVRService();
+    jest.spyOn(service, 'getCredentials').mockResolvedValue({
+      token: 'valid_token_123',
+      baseUrl: 'https://api.ivrsolutions.in',
+      did: '+918048799844',
+    });
+
+    const postSpy = jest.spyOn(axios, 'post');
+    postSpy.mockRejectedValueOnce(new Error('timeout of 35000ms exceeded'));
+    postSpy.mockResolvedValueOnce({
+      status: 200,
+      data: {
+        status: 200,
+        call_logs: [
+          {
+            recordid: '20592149',
+            call_type: 'incoming',
+            did_no: '+918048799844',
+            client_no: '+919995342722',
+            extn_1_phone: '09217708811',
+            attended_by: '09217708811',
+            call_duration: '36',
+          },
+        ],
+      },
+    });
+
+    const logs = await service.getCallLogs({ fromDate: '2026-12-14', toDate: '2026-12-14' });
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({
+      callId: '20592149',
+      direction: 'inbound',
+      attendedBy: '09217708811',
+      duration: 36,
+    });
+  });
 });

@@ -38,6 +38,8 @@ export interface CallLogEntry {
   notes?: string;
   transcript?: string;
   dialedExtensions?: string[];
+  agentAttended?: boolean;
+  customerAttended?: boolean;
 }
 
 export interface DialerStatusChangeResult {
@@ -251,6 +253,23 @@ export class IVRService {
       pushDialed(log.agent_no || log.agent_phone || log.outgoing_ext || log.ext_no || log.agent_ext);
     }
 
+    const agentAttendedRaw = log.agent_attended;
+    const customerAttendedRaw = log.customer_attended;
+    const agentCallStatusLower = String(log.agent_call_status || '').trim().toLowerCase();
+    const customerCallStatusLower = String(log.customer_call_status || '').trim().toLowerCase();
+    const agentAttended =
+      agentAttendedRaw !== undefined
+        ? String(agentAttendedRaw) === '1' || agentAttendedRaw === true
+        : agentCallStatusLower
+          ? ['answered', 'completed'].includes(agentCallStatusLower)
+          : undefined;
+    const customerAttended =
+      customerAttendedRaw !== undefined
+        ? String(customerAttendedRaw) === '1' || customerAttendedRaw === true
+        : customerCallStatusLower
+          ? ['answered', 'completed'].includes(customerCallStatusLower)
+          : undefined;
+
     return {
       callId: String(log.recordid || log.call_id || log.logid || log.unique_id || log.id || ''),
       callerNumber: isSipOutboundSwap
@@ -280,12 +299,15 @@ export class IVRService {
       notes: String(log.notes || log.note || log.comment || log.remarks || '').trim() || undefined,
       transcript: String(log.transcript || log.call_transcript || log.transcript_text || '').trim() || undefined,
       dialedExtensions: dialedSet,
+      agentAttended,
+      customerAttended,
     };
   }
 
   private extractArray(data: any): any[] {
     if (Array.isArray(data)) return data;
     if (Array.isArray(data?.data)) return data.data;
+    if (Array.isArray(data?.call_logs)) return data.call_logs;
     if (Array.isArray(data?.data?.dids)) return data.data.dids;
     if (Array.isArray(data?.records)) return data.records;
     if (Array.isArray(data?.agents)) return data.agents;
@@ -294,6 +316,8 @@ export class IVRService {
     if (Array.isArray(data?.audios)) return data.audios;
     if (Array.isArray(data?.dialers)) return data.dialers;
     if (Array.isArray(data?.templates)) return data.templates;
+    if (Array.isArray(data?.click_to_call_logs)) return data.click_to_call_logs;
+    if (Array.isArray(data?.dialer_logs)) return data.dialer_logs;
     return [];
   }
 
@@ -589,6 +613,40 @@ export class IVRService {
   }
 
   /**
+   * Fetch fast multi-channel snapshot from POST /v1/all_call_logs (returns latest CDR, Click2Call, Dialer in ~1s).
+   */
+  async getAllCallLogsSnapshot(params: {
+    fromDate: string;
+    toDate: string;
+  }): Promise<{ cdr: CallLogEntry[]; ctc: CallLogEntry[]; dialer: CallLogEntry[] }> {
+    const creds = await this.getCredentials();
+    if (!creds.token) return { cdr: [], ctc: [], dialer: [] };
+    try {
+      const response = await axios.post(
+        `${creds.baseUrl}/v1/all_call_logs`,
+        {
+          token: creds.token,
+          from_date: params.fromDate,
+          to_date: params.toDate,
+        },
+        { headers: this.getHeaders(creds.token), timeout: 25000 }
+      );
+      const d = response.data || {};
+      const cdrRaw = Array.isArray(d.call_logs) ? d.call_logs : [];
+      const ctcRaw = Array.isArray(d.click_to_call_logs) ? d.click_to_call_logs : [];
+      const dialerRaw = Array.isArray(d.dialer_logs) ? d.dialer_logs : [];
+      return {
+        cdr: cdrRaw.map((log: any) => this.mapRawLog(log, 'inbound')),
+        ctc: ctcRaw.map((log: any) => ({ ...this.mapRawLog(log, 'outbound'), callType: 'Click2Call' })),
+        dialer: dialerRaw.map((log: any) => ({ ...this.mapRawLog(log, 'outbound'), callType: 'Dialer' })),
+      };
+    } catch (err: any) {
+      logger.debug('Snapshot all_call_logs warning', { error: err.message });
+      return { cdr: [], ctc: [], dialer: [] };
+    }
+  }
+
+  /**
    * Fetch Call Logs & Recordings (CDR)
    * Endpoint: POST /api/call_logs (and fallback /v1/all_call_logs)
    */
@@ -613,11 +671,11 @@ export class IVRService {
     let rawLogs: any[] = [];
 
     try {
-      const response = await axios.post(`${creds.baseUrl}/api/call_logs`, requestData, { headers, timeout: 15000 });
+      const response = await axios.post(`${creds.baseUrl}/api/call_logs`, requestData, { headers, timeout: 35000 });
       rawLogs = this.extractArray(response.data);
     } catch {
       try {
-        const response = await axios.post(`${creds.baseUrl}/v1/all_call_logs`, requestData, { headers, timeout: 15000 });
+        const response = await axios.post(`${creds.baseUrl}/v1/all_call_logs`, requestData, { headers, timeout: 25000 });
         rawLogs = this.extractArray(response.data);
       } catch (err: any) {
         logger.debug('Call logs fetch warning', { error: err.message });

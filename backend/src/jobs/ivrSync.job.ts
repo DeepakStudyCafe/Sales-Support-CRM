@@ -25,6 +25,8 @@ export interface DialedAgentStatus {
   phone?: string;
   ext?: string;
   answered: boolean;
+  customerAnswered?: boolean;
+  isClick2Call?: boolean;
 }
 
 const digitsOnly = (v?: string | null): string => String(v || '').replace(/\D/g, '');
@@ -81,11 +83,15 @@ export function resolveDialedAgents(
     agentExtension?: string | null;
     agentNumber?: string | null;
     status?: string | null;
+    callType?: string | null;
+    agentAttended?: boolean;
+    customerAttended?: boolean;
   },
   users: SyncAgentCandidate[],
   ivrAgents: IvrProviderAgent[] = []
 ): DialedAgentStatus[] {
   const isAnsweredCall = ['answered', 'completed'].includes(String(params.status || '').toLowerCase());
+  const isClick2Call = ['click2call', 'ctc', 'click_to_call'].includes(String(params.callType || '').toLowerCase());
   const attendedRaw = String(params.attendedBy || '').trim();
   const attendedResolved = attendedRaw ? resolveAgentDisplay(attendedRaw, users, ivrAgents) : null;
 
@@ -99,26 +105,41 @@ export function resolveDialedAgents(
     const s = String(item || '').trim();
     if (!s) continue;
     const resolved = resolveAgentDisplay(s, users, ivrAgents);
-    const matchesAttended = Boolean(
-      isAnsweredCall &&
-        attendedResolved &&
-        (resolved.key === attendedResolved.key || normName(resolved.name) === normName(attendedResolved.name))
-    );
+    const agentAnsweredFlag =
+      isClick2Call && params.agentAttended !== undefined
+        ? Boolean(params.agentAttended)
+        : Boolean(
+            isAnsweredCall &&
+              attendedResolved &&
+              (resolved.key === attendedResolved.key || normName(resolved.name) === normName(attendedResolved.name))
+          );
+    const extraC2cFields = isClick2Call
+      ? {
+          isClick2Call: true,
+          customerAnswered: params.customerAttended !== undefined ? Boolean(params.customerAttended) : isAnsweredCall,
+        }
+      : {};
+
     const existing = byKey.get(resolved.key);
     if (existing) {
-      if (matchesAttended) existing.answered = true;
+      if (agentAnsweredFlag) existing.answered = true;
+      if (isClick2Call) {
+        existing.isClick2Call = true;
+        existing.customerAnswered = extraC2cFields.customerAnswered;
+      }
     } else {
       byKey.set(resolved.key, {
         name: resolved.name,
         phone: resolved.phone,
         ext: resolved.ext,
-        answered: matchesAttended,
+        answered: agentAnsweredFlag,
+        ...extraC2cFields,
       });
     }
   }
 
   const result = Array.from(byKey.values());
-  if (isAnsweredCall && !attendedResolved && result.length === 1) {
+  if (!isClick2Call && isAnsweredCall && !attendedResolved && result.length === 1) {
     result[0].answered = true;
   }
   return result;
@@ -264,7 +285,8 @@ export async function syncIvrCallLogs(options?: {
     cols.dialed_agents_json ? 'dialed_agents_json' : null,
   ].filter(Boolean).join(', ');
 
-  const [callLogs, ctcLogs, dialerLogs, usersRes, ivrAgents, existingRes, customersRes, leadsRes] = await Promise.all([
+  const [snapshotLogs, callLogs, ctcLogs, dialerLogs, usersRes, ivrAgents, existingRes, customersRes, leadsRes] = await Promise.all([
+    ivrService.getAllCallLogsSnapshot({ fromDate, toDate }),
     fetchCompleteCdrLogs(fromDate, toDate, fullHistory),
     ivrService.getCTCLogs({ fromDate, toDate }),
     ivrService.getDialerLogs({ fromDate, toDate }),
@@ -290,6 +312,43 @@ export async function syncIvrCallLogs(options?: {
   ]);
 
   const users = usersRes.recordset || [];
+
+  // Keep local ivr_provider_agents table in sync with all live IVR portal agents
+  if (ivrAgents.length > 0) {
+    try {
+      for (const ag of ivrAgents) {
+        const agentIdStr = String(ag.agent_id ?? '').trim();
+        if (!agentIdStr) continue;
+        const extStr = String(ag.ext_no ?? '').trim() || null;
+        const nameStr = String(ag.name ?? '').trim() || `Agent ${extStr || agentIdStr}`;
+        const phoneStr = String(ag.phone ?? '').trim() || null;
+        const didStr = String((ag as any).did_num ?? '').trim() || null;
+        const matchedUserId = resolveCallAgentUserId({ agentExtension: extStr || '', agentNumber: phoneStr || undefined }, users);
+        await pool
+          .request()
+          .input('agent_id', sql.NVarChar, agentIdStr)
+          .input('ext_no', sql.NVarChar, extStr)
+          .input('name', sql.NVarChar, nameStr)
+          .input('phone', sql.NVarChar, phoneStr)
+          .input('did_number', sql.NVarChar, didStr)
+          .input('user_id', sql.UniqueIdentifier, matchedUserId)
+          .query(`
+            IF OBJECT_ID('ivr_provider_agents', 'U') IS NOT NULL
+            BEGIN
+              MERGE ivr_provider_agents AS t
+              USING (SELECT @agent_id AS agent_id) AS s ON t.agent_id = s.agent_id
+              WHEN MATCHED THEN
+                UPDATE SET ext_no = ISNULL(@ext_no, ext_no), name = @name, phone = ISNULL(@phone, phone), did_number = ISNULL(@did_number, did_number), user_id = COALESCE(@user_id, user_id), updated_at = GETUTCDATE()
+              WHEN NOT MATCHED THEN
+                INSERT (agent_id, ext_no, name, phone, did_number, user_id)
+                VALUES (@agent_id, @ext_no, @name, @phone, @did_number, @user_id);
+            END
+          `);
+      }
+    } catch {
+      // Non-fatal if ivr_provider_agents DDL not yet applied on restricted DB
+    }
+  }
   const existingMap = new Map<string, (typeof existingRes.recordset)[number]>();
   for (const row of existingRes.recordset || []) {
     if (row.ivr_call_id) existingMap.set(String(row.ivr_call_id), row);
@@ -304,7 +363,14 @@ export async function syncIvrCallLogs(options?: {
     if (p10) contactMap.set(p10, { type: 'customer', id: c.id });
   }
 
-  const combinedLogs = [...callLogs, ...ctcLogs, ...dialerLogs];
+  // Deduplicate merged channels while preferring specialized C2C/Dialer logs over generic CDR rows
+  const dedupedLogMap = new Map<string, CallLogEntry>();
+  for (const entry of [...snapshotLogs.cdr, ...callLogs, ...snapshotLogs.ctc, ...ctcLogs, ...snapshotLogs.dialer, ...dialerLogs]) {
+    if (!entry.customerNumber && !entry.callerNumber) continue;
+    const key = entry.callId ? `${entry.callType || entry.direction}:${entry.callId}` : `${entry.direction}-${entry.customerNumber}-${entry.startTime}`;
+    dedupedLogMap.set(key, entry);
+  }
+  const combinedLogs = Array.from(dedupedLogMap.values());
   const pendingUpdates: Array<() => Promise<void>> = [];
   const pendingInserts: Array<{
     ivr_call_id: string;
@@ -349,6 +415,9 @@ export async function syncIvrCallLogs(options?: {
         agentExtension: log.agentExtension,
         agentNumber: log.agentNumber,
         status: callStatus,
+        callType: log.callType,
+        agentAttended: log.agentAttended,
+        customerAttended: log.customerAttended,
       },
       users,
       ivrAgents

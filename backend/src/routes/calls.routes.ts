@@ -27,8 +27,189 @@ const processedWebhookEvents = new Map<string, number>();
 const WEBHOOK_DEDUP_TTL_MS = 15 * 60 * 1000;
 const WEBHOOK_REPLAY_WINDOW_MS = 5 * 60 * 1000;
 
-// Short-lived cache (30s) for /calls/filter-options per direction/scope
+// Short-lived cache (30s) for /calls/filter-options and (60s) for merged agent directory
 const filterOptionsCache = new Map<string, { expiresAt: number; payload: any }>();
+let agentDirectoryCache: { expiresAt: number; directory: MergedAgentDirectory } | null = null;
+
+interface AgentDirectoryEntry {
+  name: string;
+  ext?: string;
+  phone?: string;
+  userId?: string;
+  agentId?: string;
+  email?: string;
+  didNumber?: string;
+  isOnline?: boolean;
+}
+
+interface MergedAgentDirectory {
+  list: AgentDirectoryEntry[];
+  byUserId: Map<string, AgentDirectoryEntry>;
+  byExt: Map<string, AgentDirectoryEntry>;
+  byPhone10: Map<string, AgentDirectoryEntry>;
+}
+
+const getLast10Digits = (val?: string | null): string => {
+  const digits = String(val || '').replace(/\D/g, '');
+  return digits.length >= 10 ? digits.slice(-10) : digits;
+};
+
+/**
+ * Load unified IVR agent lookup directory across live IVR provider agents, `ivr_provider_agents`, and CRM `users`.
+ */
+async function getMergedAgentDirectory(pool: ReturnType<typeof getPool>): Promise<MergedAgentDirectory> {
+  if (agentDirectoryCache && agentDirectoryCache.expiresAt > Date.now()) {
+    return agentDirectoryCache.directory;
+  }
+
+  const [usersRes, providerRowsRes, liveProviderAgents] = await Promise.all([
+    pool.request().query<{
+      id: string;
+      first_name: string | null;
+      last_name: string | null;
+      email: string | null;
+      phone: string | null;
+      ivr_extension: string | null;
+      ivr_agent_id: string | null;
+      is_active: boolean;
+    }>('SELECT id, first_name, last_name, email, phone, ivr_extension, ivr_agent_id, is_active FROM users WHERE deleted_at IS NULL'),
+    pool.request().query<any>(`
+      IF OBJECT_ID('ivr_provider_agents', 'U') IS NOT NULL
+        SELECT agent_id, ext_no, name, phone, email, did_number, user_id, is_online FROM ivr_provider_agents
+      ELSE
+        SELECT TOP 0 CAST(NULL AS NVARCHAR(50)) AS agent_id
+    `).catch(() => ({ recordset: [] as any[] })),
+    ivrService.getAgents().catch(() => [] as IvrProviderAgent[]),
+  ]);
+
+  const byUserId = new Map<string, AgentDirectoryEntry>();
+  const byExt = new Map<string, AgentDirectoryEntry>();
+  const byPhone10 = new Map<string, AgentDirectoryEntry>();
+  const listMap = new Map<string, AgentDirectoryEntry>();
+
+  const registerEntry = (entry: AgentDirectoryEntry) => {
+    const ext = entry.ext ? String(entry.ext).trim() : '';
+    const p10 = getLast10Digits(entry.phone);
+    const dedupKey = ext || p10 || entry.userId || entry.name.toLowerCase();
+    if (entry.userId) {
+      const prev = byUserId.get(entry.userId);
+      byUserId.set(entry.userId, { ...prev, ...entry, name: entry.name || prev?.name || '' });
+    }
+    if (ext) {
+      const prev = byExt.get(ext);
+      byExt.set(ext, { ...prev, ...entry, userId: entry.userId || prev?.userId });
+    }
+    if (p10.length >= 7) {
+      const prev = byPhone10.get(p10);
+      byPhone10.set(p10, { ...prev, ...entry, userId: entry.userId || prev?.userId });
+    }
+    if (entry.name && (ext || entry.agentId)) {
+      const prev = listMap.get(dedupKey);
+      listMap.set(dedupKey, { ...prev, ...entry, userId: entry.userId || prev?.userId });
+    }
+  };
+
+  // Index CRM users first, then overlay exact IVR Solutions provider names so IVR extensions map accurately
+  for (const u of usersRes.recordset || []) {
+    const name = `${u.first_name || ''} ${u.last_name || ''}`.trim();
+    if (!name) continue;
+    registerEntry({
+      name,
+      ext: u.ivr_extension?.trim() || undefined,
+      phone: u.phone?.trim() || undefined,
+      userId: u.id,
+      agentId: u.ivr_agent_id?.trim() || undefined,
+      email: u.email || undefined,
+      isOnline: Boolean(u.is_active),
+    });
+  }
+
+  for (const r of providerRowsRes.recordset || []) {
+    if (!r.name) continue;
+    const ext = r.ext_no ? String(r.ext_no).trim() : undefined;
+    const p10 = getLast10Digits(r.phone);
+    const matchedUserId = r.user_id || (ext ? byExt.get(ext)?.userId : undefined) || (p10 ? byPhone10.get(p10)?.userId : undefined);
+    registerEntry({
+      name: String(r.name).trim(),
+      ext,
+      phone: r.phone ? String(r.phone).trim() : undefined,
+      agentId: r.agent_id ? String(r.agent_id).trim() : undefined,
+      email: r.email || undefined,
+      didNumber: r.did_number || undefined,
+      userId: matchedUserId,
+      isOnline: Boolean(r.is_online),
+    });
+  }
+
+  for (const pa of liveProviderAgents) {
+    const ext = String(pa.ext_no ?? '').trim() || undefined;
+    const phone = String(pa.phone ?? '').trim() || undefined;
+    const p10 = getLast10Digits(phone);
+    const matchedUserId = (ext ? byExt.get(ext)?.userId : undefined) || (p10 ? byPhone10.get(p10)?.userId : undefined);
+    const name = String(pa.name ?? '').trim();
+    if (!name) continue;
+    registerEntry({
+      name,
+      ext,
+      phone,
+      agentId: pa.agent_id ? String(pa.agent_id) : undefined,
+      didNumber: (pa as any).did_num || undefined,
+      userId: matchedUserId,
+      isOnline: true,
+    });
+  }
+
+  const list = Array.from(listMap.values());
+  list.sort((a, b) => a.name.localeCompare(b.name));
+  const directory = { list, byUserId, byExt, byPhone10 };
+  agentDirectoryCache = { expiresAt: Date.now() + 60000, directory };
+  return directory;
+}
+
+/** Resolve dialed_agents and primary agent_name reliably even when optional columns are absent on DB. */
+function resolveRowAgentInfo(row: any, directory: MergedAgentDirectory): {
+  dialedAgents: DialedAgentStatus[];
+  agentName: string | null;
+  agentExtension: string | null;
+} {
+  let dialedAgents: DialedAgentStatus[] = [];
+  if (row.dialed_agents_json) {
+    try {
+      const parsed = JSON.parse(row.dialed_agents_json);
+      if (Array.isArray(parsed)) dialedAgents = parsed;
+    } catch {}
+  }
+
+  const rawStatus = String(row.status || '').toLowerCase();
+  const isAns = ['answered', 'completed'].includes(rawStatus);
+
+  if (dialedAgents.length === 0) {
+    const extCandidate = String(row.agent_extension || (row.direction === 'outbound' ? row.caller_number : '') || '').trim();
+    const cleanExt = extCandidate.replace(/^u/i, '');
+    const p10Candidate = getLast10Digits(row.direction === 'outbound' ? row.caller_number : '');
+    const dirMatch =
+      (cleanExt ? directory.byExt.get(cleanExt) : undefined) ||
+      (p10Candidate.length >= 7 ? directory.byPhone10.get(p10Candidate) : undefined) ||
+      (row.assigned_to ? directory.byUserId.get(String(row.assigned_to)) : undefined);
+
+    if (dirMatch?.name) {
+      dialedAgents = [{ name: dirMatch.name, ext: dirMatch.ext || cleanExt || undefined, phone: dirMatch.phone, answered: isAns }];
+    } else if (row.agent_name) {
+      dialedAgents = [{ name: String(row.agent_name).trim(), ext: row.agent_extension || undefined, answered: isAns }];
+    }
+  }
+
+  const answeredNames = dialedAgents.filter((a) => a.answered).map((a) => a.name).filter(Boolean);
+  const allNames = dialedAgents.map((a) => a.name).filter(Boolean);
+  const agentName = answeredNames.length > 0
+    ? answeredNames.join(', ')
+    : allNames.length > 0
+      ? allNames.join(', ')
+      : (row.agent_name || null);
+  const agentExtension = dialedAgents.find((a) => a.ext)?.ext || row.agent_extension || null;
+
+  return { dialedAgents, agentName, agentExtension };
+}
 
 export function clearCallSafetyCachesForTest(): void {
   inFlightCallLocks.clear();
@@ -625,6 +806,78 @@ router.post('/:callId/analyze', requirePermission('calling', 'history', 'view'),
   }
 });
 
+// Read-only Flow Details & Step Timeline for an individual call (Eye icon on Call Logs)
+router.get('/:callId/flow-details', requirePermission('calling', 'history', 'view'), async (req: Request, res: Response) => {
+  if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
+  if (!isUuid(req.params.callId)) { sendError(res, 'Invalid call ID', 400); return; }
+  const pool = getPool();
+
+  try {
+    const callRes = await pool
+      .request()
+      .input('id', sql.UniqueIdentifier, req.params.callId)
+      .query<any>(`
+        SELECT c.*,
+          NULLIF(LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))), '') as agent_name,
+          u.ivr_extension as agent_extension
+        FROM calls c
+        LEFT JOIN users u ON c.assigned_to = u.id
+        WHERE c.id = @id
+      `);
+
+    const call = callRes.recordset[0];
+    if (!call) {
+      sendError(res, 'Call record not found', 404);
+      return;
+    }
+
+    const directory = await getMergedAgentDirectory(pool);
+    const { dialedAgents, agentName } = resolveRowAgentInfo(call, directory);
+
+    const steps: Array<{ step: string; timestamp: string | null; detail?: string }> = [];
+    const initTs = call.initiated_at ? new Date(call.initiated_at).toISOString() : null;
+    if (call.did_number) {
+      steps.push({ step: `Received on DID ${call.did_number}`, timestamp: initTs });
+    }
+    if (call.call_flow_name) {
+      steps.push({
+        step: `Entered Flow: ${call.call_flow_name}`,
+        timestamp: initTs,
+        detail: call.dtmf_input ? `DTMF Input: ${call.dtmf_input}` : undefined,
+      });
+    }
+    if (dialedAgents.length > 0) {
+      steps.push({
+        step: `Dialed Agents: ${dialedAgents.map((a) => `${a.name}${a.answered ? ' (Answered)' : ' (Missed)'}`).join(', ')}`,
+        timestamp: call.answered_at ? new Date(call.answered_at).toISOString() : initTs,
+      });
+    } else if (call.direction === 'inbound') {
+      steps.push({ step: 'Managed by IVR Flow', timestamp: initTs });
+    }
+    if (call.ended_at || call.disconnected_by) {
+      steps.push({
+        step: call.disconnected_by ? `Disconnected by ${call.disconnected_by}` : `Call ${call.status || 'ended'}`,
+        timestamp: call.ended_at ? new Date(call.ended_at).toISOString() : initTs,
+      });
+    }
+
+    sendSuccess(res, {
+      id: call.id,
+      ivr_call_id: call.ivr_call_id,
+      did_number: call.did_number,
+      call_flow_name: call.call_flow_name,
+      dtmf_input: call.dtmf_input,
+      diversion_number: call.diversion_number,
+      disconnected_by: call.disconnected_by,
+      agent_name: agentName,
+      dialed_agents: dialedAgents,
+      steps,
+    });
+  } catch (err: any) {
+    sendError(res, err.message, 500);
+  }
+});
+
 // Distinct dropdown filter options for Call Logs filters (real DB values only, 30s cache)
 router.get('/filter-options', requirePermission('calling', 'history', 'view'), async (req: Request, res: Response) => {
   const cols = await getCallsColumnSupport();
@@ -665,9 +918,24 @@ router.get('/filter-options', requirePermission('calling', 'history', 'view'), a
       unionParts.push(`SELECT 'tag' as kind, LTRIM(RTRIM(c.call_tag)) as val FROM calls c ${scopeAnd} c.call_tag IS NOT NULL AND LTRIM(RTRIM(c.call_tag)) <> '' GROUP BY LTRIM(RTRIM(c.call_tag))`);
     }
 
-    const optsRes = await r.query<{ kind: string; val: string }>(unionParts.join('\nUNION ALL\n'));
+    const [optsRes, agentDirectory] = await Promise.all([
+      r.query<{ kind: string; val: string }>(unionParts.join('\nUNION ALL\n')),
+      getMergedAgentDirectory(pool),
+    ]);
 
-    const grouped = { dids: [] as string[], flows: [] as string[], statuses: [] as string[], noteStatuses: [] as string[], tags: [] as string[] };
+    const grouped = {
+      dids: [] as string[],
+      flows: [] as string[],
+      statuses: [] as string[],
+      noteStatuses: [] as string[],
+      tags: [] as string[],
+      agents: agentDirectory.list.map((a) => ({
+        name: a.name,
+        ext: a.ext || '',
+        phone: a.phone || '',
+        userId: a.userId || '',
+      })),
+    };
     for (const row of optsRes.recordset || []) {
       if (row.kind === 'did') grouped.dids.push(row.val);
       else if (row.kind === 'flow') grouped.flows.push(row.val);
@@ -724,23 +992,16 @@ router.get('/live', requirePermission('calling', 'history', 'view'), async (req:
       ORDER BY c.initiated_at DESC
     `);
 
-    // 3. Agent presence list
-    const agentsRes = await pool.request().query(`
-      SELECT
-        u.id,
-        CONCAT(u.first_name, ' ', u.last_name) as name,
-        u.email,
-        u.phone,
-        ISNULL(ia.extension, u.ivr_extension) as extension,
-        ISNULL(ia.is_active, u.is_active) as is_online,
-        r.name as role_name,
-        (SELECT TOP 1 c2.status FROM calls c2 WHERE c2.assigned_to = u.id AND c2.status IN ('initiated', 'ringing', 'in-progress') AND c2.initiated_at >= DATEADD(minute, -10, GETUTCDATE()) ORDER BY c2.initiated_at DESC) as active_call_status
-      FROM users u
-      JOIN roles r ON u.role_id = r.id
-      LEFT JOIN ivr_agents ia ON ia.user_id = u.id
-      WHERE u.deleted_at IS NULL AND u.is_active = 1
-      ORDER BY u.first_name
-    `);
+    // 3. Agent presence list merged across live IVR agents and CRM users
+    const directory = await getMergedAgentDirectory(pool);
+    const activeMap = new Map<string, string>();
+    for (const lc of liveCallsRes.recordset || []) {
+      const { dialedAgents } = resolveRowAgentInfo(lc, directory);
+      for (const a of dialedAgents) {
+        if (a.name) activeMap.set(a.name.toLowerCase(), lc.status || 'active');
+      }
+      if (lc.assigned_to) activeMap.set(String(lc.assigned_to), lc.status || 'active');
+    }
 
     // 4. Optional live status from IVR provider
     let providerLiveCalls: any[] = [];
@@ -749,16 +1010,32 @@ router.get('/live', requirePermission('calling', 'history', 'view'), async (req:
     } catch {}
 
     sendSuccess(res, {
-      liveCalls: liveCallsRes.recordset,
+      liveCalls: (liveCallsRes.recordset || []).map((row: any) => {
+        const info = resolveRowAgentInfo(row, directory);
+        return { ...row, agent_name: info.agentName, agent_extension: info.agentExtension, dialed_agents: info.dialedAgents };
+      }),
       providerLiveCalls,
-      recentCalls: recentCallsRes.recordset,
-      agents: agentsRes.recordset.map((a: any) => ({
-        ...a,
-        full_name: a.name,
-        agent_extension: a.extension,
-        ivr_online_status: a.active_call_status ? 'on call' : a.is_online ? 'online' : 'offline',
-        presence: a.active_call_status ? 'ON_CALL' : a.is_online ? 'IDLE' : 'OFFLINE',
-      })),
+      recentCalls: (recentCallsRes.recordset || []).map((row: any) => {
+        const info = resolveRowAgentInfo(row, directory);
+        return { ...row, agent_name: info.agentName, agent_extension: info.agentExtension, dialed_agents: info.dialedAgents };
+      }),
+      agents: directory.list.map((a) => {
+        const activeCallStatus = (a.userId ? activeMap.get(a.userId) : undefined) || activeMap.get(a.name.toLowerCase()) || null;
+        return {
+          id: a.userId || a.agentId || a.ext || a.name,
+          name: a.name,
+          full_name: a.name,
+          email: a.email || '',
+          phone: a.phone || '',
+          extension: a.ext || '',
+          agent_extension: a.ext || '',
+          did_number: a.didNumber || '',
+          is_online: Boolean(a.isOnline),
+          active_call_status: activeCallStatus,
+          ivr_online_status: activeCallStatus ? 'on call' : a.isOnline ? 'online' : 'offline',
+          presence: activeCallStatus ? 'ON_CALL' : a.isOnline ? 'IDLE' : 'OFFLINE',
+        };
+      }),
     });
   } catch (err: any) {
     sendError(res, err.message, 500);
@@ -1023,9 +1300,36 @@ export function buildCallHistoryFilter(req: Request, isAdmin: boolean, cols: Cal
     const st = String(req.query.status).toLowerCase();
     if (st === 'missed') {
       where.push(MISSED_STATUS_SQL);
+    } else if (st === 'managedbyivr' || st === 'managed_by_ivr') {
+      const noDialedAgentsExpr = cols.dialed_agents_json
+        ? "AND (c.dialed_agents_json IS NULL OR LTRIM(RTRIM(c.dialed_agents_json)) IN ('', '[]'))"
+        : '';
+      where.push(`(c.direction = 'inbound' AND ISNULL(c.duration, 0) = 0 AND c.assigned_to IS NULL ${noDialedAgentsExpr} AND LOWER(ISNULL(c.status, '')) NOT IN ('ringing', 'initiated', 'in-progress', 'active', 'live'))`);
     } else {
       where.push('LOWER(c.status) = LOWER(@status)');
       params.push({ name: 'status', type: sql.NVarChar, value: st });
+    }
+  }
+  if (req.query.agent) {
+    const agRaw = String(req.query.agent).trim();
+    if (agRaw) {
+      const agClauses: string[] = [
+        'c.caller_number = @agent_exact',
+        'c.caller_number = @agent_u',
+        "u.first_name LIKE @agent_like",
+        "CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')) LIKE @agent_like",
+      ];
+      params.push({ name: 'agent_exact', type: sql.NVarChar, value: agRaw });
+      params.push({ name: 'agent_u', type: sql.NVarChar, value: `u${agRaw}` });
+      params.push({ name: 'agent_like', type: sql.NVarChar, value: `%${agRaw}%` });
+      if (isUuid(agRaw)) {
+        agClauses.push('c.assigned_to = @agent_uid');
+        params.push({ name: 'agent_uid', type: sql.UniqueIdentifier, value: agRaw });
+      }
+      if (cols.dialed_agents_json) {
+        agClauses.push('c.dialed_agents_json LIKE @agent_like');
+      }
+      where.push(`(${agClauses.join(' OR ')})`);
     }
   }
   if (req.query.noteStatus) {
@@ -1129,7 +1433,7 @@ const handleGetCallHistory = async (req: Request, res: Response) => {
       })()
     : Promise.resolve(null);
 
-  const [countResult, baseCountResult, dataResult] = await Promise.all([
+  const [countResult, baseCountResult, dataResult, agentDirectory] = await Promise.all([
     countRequest.query<{
       total: number;
       answeredCount: number;
@@ -1183,6 +1487,7 @@ const handleGetCallHistory = async (req: Request, res: Response) => {
       ORDER BY c.initiated_at DESC
       OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY
     `),
+    getMergedAgentDirectory(pool),
   ]);
 
   const pageRows = dataResult.recordset || [];
@@ -1309,20 +1614,12 @@ const handleGetCallHistory = async (req: Request, res: Response) => {
           lead_email: row.lead_email,
         };
 
-    let dialedAgents: DialedAgentStatus[] = [];
-    if (row.dialed_agents_json) {
-      try {
-        const parsed = JSON.parse(row.dialed_agents_json);
-        if (Array.isArray(parsed)) dialedAgents = parsed;
-      } catch {}
-    }
-    if (dialedAgents.length === 0 && row.agent_name) {
-      const isAns = ['answered', 'completed'].includes(String(row.status || '').toLowerCase());
-      dialedAgents = [{ name: row.agent_name, ext: row.agent_extension || undefined, answered: isAns }];
-    }
+    const { dialedAgents, agentName, agentExtension } = resolveRowAgentInfo(row, agentDirectory);
 
     return {
       ...row,
+      agent_name: agentName,
+      agent_extension: agentExtension,
       total_duration: totalDuration,
       is_blocked: isBlocked,
       caller_call_count: callerCallCount,

@@ -256,6 +256,119 @@ export async function ensureIvrSchema(): Promise<void> {
         created_by UNIQUEIDENTIFIER NULL,
         created_at DATETIME2 DEFAULT GETUTCDATE()
       );`,
+
+      // IVR Provider Agents Directory (mirrors live /agents from IVRSolutions, linked optionally to CRM users)
+      `IF OBJECT_ID('ivr_provider_agents', 'U') IS NULL
+      CREATE TABLE ivr_provider_agents (
+        id UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+        agent_id NVARCHAR(50) NOT NULL UNIQUE,
+        ext_no NVARCHAR(50) NULL,
+        name NVARCHAR(200) NOT NULL,
+        phone NVARCHAR(50) NULL,
+        email NVARCHAR(200) NULL,
+        did_number NVARCHAR(50) NULL,
+        outgoing_dids_json NVARCHAR(MAX) NULL,
+        voip_protocol NVARCHAR(30) DEFAULT 'WebRTC',
+        dial_preference NVARCHAR(60) DEFAULT 'bothparallel',
+        connectivity_mode NVARCHAR(60) DEFAULT 'apps',
+        auto_answer NVARCHAR(30) DEFAULT 'no',
+        permission_group NVARCHAR(100) DEFAULT 'default',
+        is_enabled BIT DEFAULT 1,
+        is_online BIT DEFAULT 0,
+        user_id UNIQUEIDENTIFIER NULL,
+        schedule_json NVARCHAR(MAX) NULL,
+        updated_at DATETIME2 DEFAULT GETUTCDATE()
+      );`,
+
+      // Call Note Statuses (IVR /admin/settings -> Call Note Status)
+      `IF OBJECT_ID('ivr_note_statuses', 'U') IS NULL
+      CREATE TABLE ivr_note_statuses (
+        id UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+        status_name NVARCHAR(200) NOT NULL UNIQUE,
+        ask_datetime BIT DEFAULT 1,
+        sort_order INT DEFAULT 0,
+        is_active BIT DEFAULT 1,
+        created_at DATETIME2 DEFAULT GETUTCDATE()
+      );`,
+
+      // Call Tags & Flow-to-Tag Mappings (IVR /admin/settings -> Call Tags & Map call tags)
+      `IF OBJECT_ID('ivr_call_tags', 'U') IS NULL
+      CREATE TABLE ivr_call_tags (
+        id UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+        tag_name NVARCHAR(150) NOT NULL UNIQUE,
+        color NVARCHAR(30) DEFAULT 'indigo',
+        is_active BIT DEFAULT 1,
+        created_at DATETIME2 DEFAULT GETUTCDATE()
+      );`,
+
+      `IF OBJECT_ID('ivr_flow_tag_mappings', 'U') IS NULL
+      CREATE TABLE ivr_flow_tag_mappings (
+        id UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+        flow_name NVARCHAR(200) NOT NULL UNIQUE,
+        missed_tag NVARCHAR(150) NULL,
+        connected_tag NVARCHAR(150) NULL,
+        ivr_managed_tag NVARCHAR(150) NULL,
+        updated_at DATETIME2 DEFAULT GETUTCDATE()
+      );`,
+
+      // After Call Action Rules
+      `IF OBJECT_ID('ivr_after_call_actions', 'U') IS NULL
+      CREATE TABLE ivr_after_call_actions (
+        id UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+        channel NVARCHAR(50) NOT NULL,
+        trigger_event NVARCHAR(50) NOT NULL,
+        action_type NVARCHAR(80) NOT NULL,
+        filter_dids NVARCHAR(MAX) NULL,
+        filter_flows NVARCHAR(MAX) NULL,
+        filter_agents NVARCHAR(MAX) NULL,
+        config_json NVARCHAR(MAX) NULL,
+        is_active BIT DEFAULT 1,
+        created_at DATETIME2 DEFAULT GETUTCDATE()
+      );`,
+
+      // Allowed IP Addresses for Agents
+      `IF OBJECT_ID('ivr_allowed_ips', 'U') IS NULL
+      CREATE TABLE ivr_allowed_ips (
+        id UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+        label NVARCHAR(150) NOT NULL,
+        ip_address NVARCHAR(100) NOT NULL,
+        is_active BIT DEFAULT 1,
+        created_at DATETIME2 DEFAULT GETUTCDATE()
+      );`,
+
+      // Agent Permission Groups
+      `IF OBJECT_ID('ivr_permission_groups', 'U') IS NULL
+      CREATE TABLE ivr_permission_groups (
+        id UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+        group_name NVARCHAR(100) NOT NULL UNIQUE,
+        permissions_json NVARCHAR(MAX) NOT NULL,
+        updated_at DATETIME2 DEFAULT GETUTCDATE()
+      );`,
+
+      // IVR Variables (System + Company + Custom)
+      `IF OBJECT_ID('ivr_variables', 'U') IS NULL
+      CREATE TABLE ivr_variables (
+        id UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+        var_key NVARCHAR(150) NOT NULL UNIQUE,
+        var_scope NVARCHAR(30) DEFAULT 'custom',
+        default_value NVARCHAR(500) NULL,
+        description NVARCHAR(300) NULL,
+        created_at DATETIME2 DEFAULT GETUTCDATE()
+      );`,
+
+      // IVR SMTP Configurations
+      `IF OBJECT_ID('ivr_smtp_configs', 'U') IS NULL
+      CREATE TABLE ivr_smtp_configs (
+        id UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+        name NVARCHAR(150) NOT NULL,
+        host NVARCHAR(255) NOT NULL,
+        port INT DEFAULT 587,
+        username NVARCHAR(255) NOT NULL,
+        encryption NVARCHAR(20) DEFAULT 'tls',
+        from_email NVARCHAR(255) NULL,
+        is_active BIT DEFAULT 1,
+        created_at DATETIME2 DEFAULT GETUTCDATE()
+      );`,
     ];
 
     let ddlErrors = 0;
@@ -269,6 +382,7 @@ export async function ensureIvrSchema(): Promise<void> {
     }
 
     await ensureDefaultOrgStructure(pool);
+    await seedRealIvrPortalRulesIfEmpty(pool);
 
     initialized = ddlErrors === 0;
     logger.info(
@@ -452,4 +566,115 @@ export async function ensureDefaultOrgStructure(existingPool?: ReturnType<typeof
     END
   `);
   logger.info('✅ Initial CRM departments & teams initialized');
+}
+
+/**
+ * Seeds initial IVR portal rules, Note Statuses, Tags, Variables, Permission Groups, and Settings
+ * matching the live StudyCafe IVR Solutions account ONLY when those tables/keys are empty.
+ */
+export async function seedRealIvrPortalRulesIfEmpty(existingPool?: ReturnType<typeof getPool>): Promise<void> {
+  const pool = existingPool || getPool();
+  try {
+    await pool.request().query(`
+      IF NOT EXISTS (SELECT 1 FROM ivr_note_statuses)
+      BEGIN
+        INSERT INTO ivr_note_statuses (status_name, ask_datetime, sort_order) VALUES
+          ('New', 0, 1),
+          ('Demo', 1, 2),
+          ('Intetrested', 1, 3),
+          ('Automationcafe enquiry', 1, 4),
+          ('Studycafe enquiry', 1, 5),
+          ('Sales enquiry', 1, 6),
+          ('Technical enquiry', 1, 7),
+          ('Non Technical enquiry', 1, 8),
+          ('other enquiry', 1, 9),
+          ('renewal enquiry', 1, 10),
+          ('GST Enquiry', 1, 11),
+          ('Tally Enquiry', 1, 12),
+          ('ITR Enquiry', 1, 13),
+          ('Whatsapp Enquiry', 0, 14),
+          ('PMG Enquiry', 1, 15),
+          ('Live AI Training/ Demo Session for Automationcafe', 1, 16),
+          ('Class How to Automate Your CA Practice With AI', 0, 17),
+          ('Class Accountant With AI', 1, 18),
+          ('Other Class Zoom Link', 1, 19),
+          ('GSTR 1', 1, 20),
+          ('GSTR 3b', 1, 21),
+          ('GSTR 9 & 9c', 0, 22);
+      END
+
+      IF NOT EXISTS (SELECT 1 FROM ivr_call_tags)
+      BEGIN
+        INSERT INTO ivr_call_tags (tag_name, color) VALUES ('Demo', 'fuchsia');
+      END
+
+      IF NOT EXISTS (SELECT 1 FROM ivr_permission_groups)
+      BEGIN
+        INSERT INTO ivr_permission_groups (group_name, permissions_json) VALUES (
+          'default',
+          '{"numberMasking":false,"showLiveCall":true,"missedScope":"All","received":true,"managedByIvr":true,"showDialpad":true,"c2cShowLogs":true,"showIncomingCallTracker":true,"showOutgoingCall":true,"showOutgoingLogs":true,"showDialerCall":true,"showDialerLogs":true,"canRequestTranscripts":true,"showTranscripts":true,"canRequestAnalysis":true,"showAnalysis":true,"canExportCallLogs":true}'
+        );
+      END
+
+      IF NOT EXISTS (SELECT 1 FROM ivr_variables)
+      BEGIN
+        INSERT INTO ivr_variables (var_key, var_scope, default_value, description) VALUES
+          ('timestamp_uniq', 'system', '', 'Unique Unix timestamp per execution'),
+          ('isodatetime', 'system', '', 'Current ISO-8601 date-time'),
+          ('phone', 'system', '', 'Normalized caller phone number'),
+          ('date', 'system', '', 'Current IST date (YYYY-MM-DD)'),
+          ('date-5', 'system', '', 'Date 5 days prior'),
+          ('date+1', 'system', '', 'Next calendar day'),
+          ('ist_date_time', 'system', '', 'Formatted IST timestamp');
+      END
+    `);
+
+    const defaultSettings: Array<[string, string, string]> = [
+      ['ivr_allow_all_ips', 'true', 'Allow agents to log in from any IP address'],
+      [
+        'ivr_notifications_json',
+        JSON.stringify({
+          missed: { enabled: true, sendTo: 'Dept Agent', channel: 'Email' },
+          received: { enabled: false, sendTo: 'Related Agent', channel: 'Email' },
+          managed_by_ivr: { enabled: true, sendTo: 'Dept Agent', channel: 'Email' },
+          ai_conversation: { enabled: false, sendTo: 'All Agents', channel: 'Email' },
+        }),
+        'IVR event email/alert notification rules',
+      ],
+      [
+        'ivr_daily_report_json',
+        JSON.stringify({ enabled: true, sendTo: 'Only Admin', otherEmails: '' }),
+        'IVR automated daily summary report configuration',
+      ],
+      [
+        'ivr_dedicated_agent_json',
+        JSON.stringify({
+          enabled: false,
+          preferences: { addedByAdmin: 1, incomingCall: 1, outgoingCall: 1, clickToCall: 1 },
+        }),
+        'Dedicated (Sticky) Agent priority configuration',
+      ],
+      ['ivr_moh_enabled', 'false', 'Enable custom Music on Hold for incoming IVR queues'],
+      [
+        'ivr_analysis_prompt',
+        'Analyze this customer support / sales call transcript and return JSON with fields: Title, CallPurpose, CallNature, AgentPerformance { Score (1-10), Comments }, AgentAdvice, CustomerSentiment (Positive|Neutral|Negative), ActionItems (array), CallSummary, AdditionalObservations.',
+        'Default Call Analysis Prompt template',
+      ],
+    ];
+
+    for (const [k, v, desc] of defaultSettings) {
+      await pool
+        .request()
+        .input('key', k)
+        .input('value', v)
+        .input('desc', desc)
+        .query(`
+          IF NOT EXISTS (SELECT 1 FROM settings WHERE [key] = @key)
+            INSERT INTO settings (category, [key], value, data_type, description)
+            VALUES ('ivr_rules', @key, @value, 'string', @desc);
+        `);
+    }
+  } catch (err: any) {
+    logger.warn('IVR portal rules seed warning', { error: err?.message });
+  }
 }

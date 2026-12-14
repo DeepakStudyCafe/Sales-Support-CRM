@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { getPool, sql } from '../config/database';
+import { getCallsColumnSupport } from '../config/ivrSchema';
 import { sendSuccess, sendError } from '../utils/response';
 import { requirePermission } from '../middleware/permission.middleware';
 import { ivrService } from '../integrations/ivr.service';
@@ -1277,32 +1278,114 @@ router.post('/dial-by-text', requirePermission('calling', 'campaigns', 'create')
 router.get('/agents', requirePermission('calling', 'agents', 'manage'), async (_req: Request, res: Response) => {
   try {
     const pool = getPool();
-    const result = await pool.request().query(`
-      SELECT
-        u.id, u.first_name, u.last_name,
-        LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))) as full_name,
-        u.email, u.phone, u.is_active as user_active,
-        u.ivr_agent_id,
-        ISNULL(ia.extension, u.ivr_extension) as ivr_extension,
-        ISNULL(ia.extension, u.ivr_extension) as agent_extension,
-        r.name as role_name,
-        ia.id as ivr_agent_row_id, ia.did_number,
-        ISNULL(ia.is_active, 0) as is_online,
-        CASE WHEN ISNULL(ia.is_active, 0) = 1 THEN 'online' ELSE 'offline' END as ivr_online_status,
-        ISNULL(ias.timezone, 'Asia/Kolkata') as timezone,
-        ISNULL(ias.voip_protocol, 'WebRTC') as voip_protocol,
-        ISNULL(ias.routing_preference, 'parallel') as routing_preference,
-        ISNULL(ias.connectivity_mode, 'apps') as connectivity_mode,
-        ISNULL(ias.auto_answer, 'no') as auto_answer,
-        ias.schedule_json
-      FROM users u
-      JOIN roles r ON u.role_id = r.id
-      LEFT JOIN ivr_agents ia ON ia.user_id = u.id
-      LEFT JOIN ivr_agent_schedules ias ON ias.user_id = u.id
-      WHERE u.deleted_at IS NULL
-      ORDER BY u.first_name ASC
-    `);
-    sendSuccess(res, result.recordset);
+    const [crmRes, providerTableRes, liveProviderAgents] = await Promise.all([
+      pool.request().query(`
+        SELECT
+          u.id, u.first_name, u.last_name,
+          LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))) as full_name,
+          u.email, u.phone, u.is_active as user_active,
+          u.ivr_agent_id,
+          ISNULL(ia.extension, u.ivr_extension) as ivr_extension,
+          ISNULL(ia.extension, u.ivr_extension) as agent_extension,
+          r.name as role_name,
+          ia.id as ivr_agent_row_id, ia.did_number,
+          ISNULL(ia.is_active, 0) as is_online,
+          CASE WHEN ISNULL(ia.is_active, 0) = 1 THEN 'online' ELSE 'offline' END as ivr_online_status,
+          ISNULL(ias.timezone, 'Asia/Kolkata') as timezone,
+          ISNULL(ias.voip_protocol, 'WebRTC') as voip_protocol,
+          ISNULL(ias.routing_preference, 'bothparallel') as routing_preference,
+          ISNULL(ias.connectivity_mode, 'apps') as connectivity_mode,
+          ISNULL(ias.auto_answer, 'no') as auto_answer,
+          ias.schedule_json
+        FROM users u
+        JOIN roles r ON u.role_id = r.id
+        LEFT JOIN ivr_agents ia ON ia.user_id = u.id
+        LEFT JOIN ivr_agent_schedules ias ON ias.user_id = u.id
+        WHERE u.deleted_at IS NULL
+        ORDER BY u.first_name ASC
+      `),
+      pool.request().query<any>(`
+        IF OBJECT_ID('ivr_provider_agents', 'U') IS NOT NULL
+          SELECT * FROM ivr_provider_agents
+        ELSE
+          SELECT TOP 0 CAST(NULL AS NVARCHAR(50)) AS agent_id
+      `).catch(() => ({ recordset: [] as any[] })),
+      ivrService.getAgents().catch(() => [] as any[]),
+    ]);
+
+    const rows: any[] = [...(crmRes.recordset || [])];
+    const matchedExts = new Set<string>(rows.map((r) => String(r.ivr_extension || '').trim()).filter(Boolean));
+    const matchedAgentIds = new Set<string>(rows.map((r) => String(r.ivr_agent_id || '').trim()).filter(Boolean));
+
+    // Overlay real IVR provider attributes & append provider-only agents (e.g. Chanchal 1989105)
+    const providerList = [
+      ...(providerTableRes.recordset || []).map((p: any) => ({
+        agent_id: p.agent_id,
+        ext_no: p.ext_no,
+        name: p.name,
+        phone: p.phone,
+        email: p.email,
+        did_num: p.did_number,
+        outgoing_dids: p.outgoing_dids_json,
+        voip_protocol: p.voip_protocol,
+        dial_preference: p.dial_preference,
+        connectivity_mode: p.connectivity_mode,
+        auto_answer: p.auto_answer,
+        permission_group: p.permission_group,
+        is_online: p.is_online,
+        user_id: p.user_id,
+        schedule_json: p.schedule_json,
+      })),
+      ...liveProviderAgents,
+    ];
+
+    const seenProviderIds = new Set<string>();
+    for (const pa of providerList) {
+      const aid = String(pa.agent_id ?? '').trim();
+      const ext = String(pa.ext_no ?? '').trim();
+      if (!aid && !ext) continue;
+      if (aid && seenProviderIds.has(aid)) continue;
+      if (aid) seenProviderIds.add(aid);
+
+      const existingRow = rows.find(
+        (r) => (ext && String(r.ivr_extension || '').trim() === ext) || (aid && String(r.ivr_agent_id || '').trim() === aid)
+      );
+      if (existingRow) {
+        existingRow.ivr_provider_name = pa.name || existingRow.ivr_provider_name;
+        existingRow.ivr_agent_id = existingRow.ivr_agent_id || aid || null;
+        existingRow.did_number = existingRow.did_number || pa.did_num || null;
+        existingRow.permission_group = pa.permission_group || existingRow.permission_group || 'default';
+      } else if (!matchedExts.has(ext) && !matchedAgentIds.has(aid)) {
+        rows.push({
+          id: pa.user_id || `ivr-${aid || ext}`,
+          first_name: pa.name || `Agent ${ext}`,
+          last_name: '',
+          full_name: pa.name || `Agent ${ext}`,
+          ivr_provider_name: pa.name || null,
+          email: pa.email || '',
+          phone: pa.phone || '',
+          user_active: true,
+          ivr_agent_id: aid || null,
+          ivr_extension: ext || null,
+          agent_extension: ext || null,
+          role_name: 'IVR Agent',
+          ivr_agent_row_id: null,
+          did_number: pa.did_num || null,
+          is_online: Boolean(pa.is_online ?? true),
+          ivr_online_status: pa.is_online === false ? 'offline' : 'online',
+          timezone: 'Asia/Kolkata',
+          voip_protocol: pa.voip_protocol || 'WebRTC',
+          routing_preference: pa.dial_preference || 'bothparallel',
+          connectivity_mode: pa.connectivity_mode || 'apps',
+          auto_answer: pa.auto_answer || 'no',
+          permission_group: pa.permission_group || 'default',
+          schedule_json: pa.schedule_json || null,
+          provider_only: true,
+        });
+      }
+    }
+
+    sendSuccess(res, rows);
   } catch (err: any) {
     sendError(res, err.message, 500);
   }
@@ -1558,7 +1641,29 @@ router.post('/agents/sync', requirePermission('calling', 'agents', 'manage'), as
         }
       }
 
-      matches.push({
+        await pool
+          .request()
+          .input('agent_id', sql.NVarChar, agentId)
+          .input('ext_no', sql.NVarChar, extNo || null)
+          .input('name', sql.NVarChar, String(pa.name || '').trim() || `Agent ${extNo}`)
+          .input('phone', sql.NVarChar, pa.phone ? String(pa.phone).trim() : null)
+          .input('did_number', sql.NVarChar, didNum)
+          .input('user_id', sql.UniqueIdentifier, result.user?.id || null)
+          .query(`
+            IF OBJECT_ID('ivr_provider_agents', 'U') IS NOT NULL
+            BEGIN
+              MERGE ivr_provider_agents AS t
+              USING (SELECT @agent_id AS agent_id) AS s ON t.agent_id = s.agent_id
+              WHEN MATCHED THEN
+                UPDATE SET ext_no = ISNULL(@ext_no, ext_no), name = @name, phone = ISNULL(@phone, phone), did_number = ISNULL(@did_number, did_number), user_id = COALESCE(@user_id, user_id), updated_at = GETUTCDATE()
+              WHEN NOT MATCHED THEN
+                INSERT (agent_id, ext_no, name, phone, did_number, user_id)
+                VALUES (@agent_id, @ext_no, @name, @phone, @did_number, @user_id);
+            END
+          `)
+          .catch(() => {});
+
+        matches.push({
         providerAgentId: agentId,
         extNo,
         name: String(pa.name || ''),
@@ -1590,62 +1695,194 @@ router.post('/agents/sync', requirePermission('calling', 'agents', 'manage'), as
 router.get('/reports/agents', requirePermission('calling', 'agents', 'manage'), async (req: Request, res: Response) => {
   try {
     const pool = getPool();
+    const cols = await getCallsColumnSupport();
     const dateFrom = req.query.dateFrom ? parseDateFrom(req.query.dateFrom) : new Date(new Date().setHours(0, 0, 0, 0));
     const dateTo = req.query.dateTo ? parseDateTo(req.query.dateTo) : new Date();
 
-    const agentsRes = await pool
-      .request()
-      .input('date_from', sql.DateTime2, dateFrom)
-      .input('date_to', sql.DateTime2, dateTo)
-      .query(`
+    const [usersRes, providerRowsRes, liveAgents, callsRes] = await Promise.all([
+      pool.request().input('date_from', sql.DateTime2, dateFrom).input('date_to', sql.DateTime2, dateTo).query<any>(`
         SELECT
           u.id,
           LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))) as full_name,
-          u.email,
+          u.email, u.phone,
           ISNULL(ia.extension, u.ivr_extension) as agent_extension,
+          u.ivr_agent_id,
           ISNULL(ia.is_active, 0) as is_online,
           r.name as role_name,
           (SELECT MIN(lh.created_at) FROM login_history lh WHERE lh.user_id = u.id AND lh.status = 'success' AND lh.created_at BETWEEN @date_from AND @date_to) as first_login,
           (SELECT MAX(lh.created_at) FROM login_history lh WHERE lh.user_id = u.id AND lh.status = 'success' AND lh.created_at BETWEEN @date_from AND @date_to) as last_logout,
-          (SELECT COUNT(1) FROM login_history lh WHERE lh.user_id = u.id AND lh.status = 'success' AND lh.created_at BETWEEN @date_from AND @date_to) as sessions,
-          COUNT(c.id) as total_calls,
-          SUM(CASE WHEN c.direction = 'inbound' THEN 1 ELSE 0 END) as incoming_calls,
-          SUM(CASE WHEN c.direction = 'outbound' THEN 1 ELSE 0 END) as outgoing_calls,
-          SUM(CASE WHEN c.status IN ('answered', 'completed') THEN 1 ELSE 0 END) as answered_calls,
-          SUM(CASE WHEN c.status = 'missed' THEN 1 ELSE 0 END) as missed_calls,
-          ISNULL(SUM(c.duration), 0) as talk_time_seconds,
-          MAX(CASE WHEN c.status IN ('initiated', 'ringing', 'in-progress') AND c.initiated_at >= DATEADD(minute, -10, GETUTCDATE()) THEN 1 ELSE 0 END) as on_call
+          (SELECT COUNT(1) FROM login_history lh WHERE lh.user_id = u.id AND lh.status = 'success' AND lh.created_at BETWEEN @date_from AND @date_to) as sessions
         FROM users u
         JOIN roles r ON u.role_id = r.id
         LEFT JOIN ivr_agents ia ON ia.user_id = u.id
-        LEFT JOIN calls c ON c.assigned_to = u.id AND c.initiated_at BETWEEN @date_from AND @date_to
         WHERE u.deleted_at IS NULL AND u.is_active = 1
-        GROUP BY u.id, u.first_name, u.last_name, u.email, ia.extension, u.ivr_extension, ia.is_active, r.name
-        ORDER BY total_calls DESC, full_name ASC
-      `);
+      `),
+      pool.request().query<any>(`
+        IF OBJECT_ID('ivr_provider_agents', 'U') IS NOT NULL
+          SELECT * FROM ivr_provider_agents
+        ELSE
+          SELECT TOP 0 CAST(NULL AS NVARCHAR(50)) AS agent_id
+      `).catch(() => ({ recordset: [] as any[] })),
+      ivrService.getAgents().catch(() => [] as any[]),
+      pool.request().input('date_from', sql.DateTime2, dateFrom).input('date_to', sql.DateTime2, dateTo).query<any>(`
+        SELECT direction, status, duration, assigned_to, caller_number, initiated_at
+          ${cols.call_type ? ', call_type' : ''}
+          ${cols.dialed_agents_json ? ', dialed_agents_json' : ''}
+        FROM calls
+        WHERE initiated_at BETWEEN @date_from AND @date_to
+      `),
+    ]);
 
-    const agents = agentsRes.recordset.map((a: any) => {
-      const workSeconds = a.first_login
-        ? Math.max(a.talk_time_seconds, Math.floor(((a.last_logout ? new Date(a.last_logout).getTime() : Date.now()) - new Date(a.first_login).getTime()) / 1000))
-        : a.talk_time_seconds > 0
-        ? a.talk_time_seconds
-        : 0;
-      const idleSeconds = Math.max(0, workSeconds - a.talk_time_seconds);
-      const answerRate = a.total_calls > 0 ? Math.round((a.answered_calls / a.total_calls) * 100) : 0;
-      const productivity = workSeconds > 0 ? Math.min(100, Math.round((a.talk_time_seconds / workSeconds) * 100)) : 0;
+    const agentMap = new Map<string, any>();
+    for (const u of usersRes.recordset || []) {
+      const ext = String(u.agent_extension || '').trim();
+      const key = ext || u.id;
+      agentMap.set(key, {
+        id: u.id,
+        full_name: u.full_name,
+        email: u.email,
+        phone: u.phone,
+        agent_extension: ext,
+        ivr_agent_id: u.ivr_agent_id,
+        is_online: Boolean(u.is_online),
+        role_name: u.role_name,
+        first_login: u.first_login,
+        last_logout: u.last_logout,
+        sessions: Number(u.sessions || 0),
+        total_calls: 0,
+        incoming_calls: 0,
+        outgoing_calls: 0,
+        answered_calls: 0,
+        missed_calls: 0,
+        talk_time_seconds: 0,
+        on_call: 0,
+      });
+    }
 
-      return {
-        ...a,
-        agent_name: a.full_name,
-        extension: a.agent_extension,
-        status: a.on_call ? 'On Call' : a.is_online ? 'Online' : 'Offline',
-        work_time_seconds: workSeconds,
-        idle_time_seconds: idleSeconds,
-        break_time_seconds: 0,
-        answer_rate: answerRate,
-        productivity_rate: productivity,
-      };
-    });
+    const overlayProvider = (pa: any) => {
+      const ext = String(pa.ext_no ?? '').trim();
+      const aid = String(pa.agent_id ?? '').trim();
+      const pName = String(pa.name ?? '').trim();
+      if (!pName) return;
+      const existing = (ext && agentMap.get(ext)) || Array.from(agentMap.values()).find((x) => aid && x.ivr_agent_id === aid);
+      if (existing) {
+        existing.provider_name = pName;
+        if (pa.phone) existing.phone = existing.phone || pa.phone;
+        if (pa.is_online !== undefined) existing.is_online = Boolean(pa.is_online);
+      } else {
+        agentMap.set(ext || aid || pName, {
+          id: pa.user_id || `ivr-${aid || ext}`,
+          full_name: pName,
+          provider_name: pName,
+          email: pa.email || '',
+          phone: pa.phone || '',
+          agent_extension: ext,
+          ivr_agent_id: aid,
+          is_online: Boolean(pa.is_online ?? true),
+          role_name: 'IVR Agent',
+          first_login: null,
+          last_logout: null,
+          sessions: 0,
+          total_calls: 0,
+          incoming_calls: 0,
+          outgoing_calls: 0,
+          answered_calls: 0,
+          missed_calls: 0,
+          talk_time_seconds: 0,
+          on_call: 0,
+        });
+      }
+    };
+    for (const pr of providerRowsRes.recordset || []) overlayProvider(pr);
+    for (const la of liveAgents) overlayProvider(la);
+
+    const allEntries = Array.from(agentMap.values());
+    const findAgentEntry = (nameOrExt: string) => {
+      const clean = String(nameOrExt || '').trim().replace(/^u/i, '').toLowerCase();
+      if (!clean) return undefined;
+      return allEntries.find(
+        (e) =>
+          (e.agent_extension && e.agent_extension.toLowerCase() === clean) ||
+          (e.provider_name && e.provider_name.toLowerCase() === clean) ||
+          (e.full_name && e.full_name.toLowerCase() === clean) ||
+          (e.phone && getLast10(e.phone) === getLast10(clean) && getLast10(clean).length >= 7)
+      );
+    };
+
+    const tenMinAgo = Date.now() - 10 * 60 * 1000;
+    for (const c of callsRes.recordset || []) {
+      const st = String(c.status || '').toLowerCase();
+      const isAnswered = ['answered', 'completed'].includes(st) || Number(c.duration || 0) > 0;
+      const isLive = ['initiated', 'ringing', 'in-progress', 'active', 'live'].includes(st) && c.initiated_at && new Date(c.initiated_at).getTime() >= tenMinAgo;
+      const matchedSet = new Set<any>();
+
+      let parsedDa: Array<{ name?: string; ext?: string; phone?: string; answered?: boolean }> = [];
+      if (c.dialed_agents_json) {
+        try {
+          const p = JSON.parse(c.dialed_agents_json);
+          if (Array.isArray(p)) parsedDa = p;
+        } catch {}
+      }
+      for (const da of parsedDa) {
+        const entry = (da.ext && findAgentEntry(da.ext)) || (da.phone && findAgentEntry(da.phone)) || (da.name && findAgentEntry(da.name));
+        if (entry && !matchedSet.has(entry)) {
+          matchedSet.add(entry);
+          entry.total_calls += 1;
+          if (c.direction === 'inbound') entry.incoming_calls += 1;
+          else entry.outgoing_calls += 1;
+          if (da.answered) {
+            entry.answered_calls += 1;
+            entry.talk_time_seconds += Number(c.duration || 0);
+          } else {
+            entry.missed_calls += 1;
+          }
+          if (isLive) entry.on_call = 1;
+        }
+      }
+
+      if (matchedSet.size === 0) {
+        const fallbackEntry =
+          (c.assigned_to && allEntries.find((e) => e.id === c.assigned_to)) ||
+          (c.direction === 'outbound' && c.caller_number ? findAgentEntry(c.caller_number) : undefined);
+        if (fallbackEntry) {
+          fallbackEntry.total_calls += 1;
+          if (c.direction === 'inbound') fallbackEntry.incoming_calls += 1;
+          else fallbackEntry.outgoing_calls += 1;
+          if (isAnswered) {
+            fallbackEntry.answered_calls += 1;
+            fallbackEntry.talk_time_seconds += Number(c.duration || 0);
+          } else {
+            fallbackEntry.missed_calls += 1;
+          }
+          if (isLive) fallbackEntry.on_call = 1;
+        }
+      }
+    }
+
+    const agents = allEntries
+      .map((a) => {
+        const workSeconds = a.first_login
+          ? Math.max(a.talk_time_seconds, Math.floor(((a.last_logout ? new Date(a.last_logout).getTime() : Date.now()) - new Date(a.first_login).getTime()) / 1000))
+          : a.talk_time_seconds > 0
+            ? a.talk_time_seconds
+            : 0;
+        const idleSeconds = Math.max(0, workSeconds - a.talk_time_seconds);
+        const answerRate = a.total_calls > 0 ? Math.round((a.answered_calls / a.total_calls) * 100) : 0;
+        const productivity = workSeconds > 0 ? Math.min(100, Math.round((a.talk_time_seconds / workSeconds) * 100)) : 0;
+
+        return {
+          ...a,
+          agent_name: a.provider_name || a.full_name,
+          extension: a.agent_extension,
+          status: a.on_call ? 'On Call' : a.is_online ? 'Online' : 'Offline',
+          work_time_seconds: workSeconds,
+          idle_time_seconds: idleSeconds,
+          break_time_seconds: 0,
+          answer_rate: answerRate,
+          productivity_rate: productivity,
+        };
+      })
+      .sort((a, b) => b.total_calls - a.total_calls || String(a.agent_name).localeCompare(String(b.agent_name)));
 
     const totalCalls = agents.reduce((acc: number, a: any) => acc + Number(a.total_calls || 0), 0);
     const answeredCalls = agents.reduce((acc: number, a: any) => acc + Number(a.answered_calls || 0), 0);
@@ -1741,14 +1978,14 @@ router.get('/reports/dashboard', requirePermission('calling', 'history', 'view')
       .input('date_to', sql.DateTime2, dateTo)
       .query(`
         SELECT
-          ISNULL(call_flow_name, 'Direct / Default') as flow_name,
+          ISNULL(NULLIF(call_flow_name, ''), 'Direct Incoming') as flow_name,
           COUNT(1) as total,
           SUM(CASE WHEN status IN ('answered','completed') THEN 1 ELSE 0 END) as answered,
           SUM(CASE WHEN status = 'missed' THEN 1 ELSE 0 END) as missed,
           SUM(CASE WHEN status LIKE '%ivr%' THEN 1 ELSE 0 END) as ivr_managed
         FROM calls
         WHERE initiated_at BETWEEN @date_from AND @date_to
-        GROUP BY ISNULL(call_flow_name, 'Direct / Default')
+        GROUP BY ISNULL(NULLIF(call_flow_name, ''), 'Direct Incoming')
       `);
 
     const tagReportRes = await pool
@@ -1905,6 +2142,355 @@ router.get('/api-logs', requirePermission('calling', 'ivr-settings', 'view'), as
     }
     const resDb = await reqDb.query(`SELECT TOP 100 * FROM ivr_api_logs ${where} ORDER BY created_at DESC`);
     sendSuccess(res, resDb.recordset);
+  } catch (err: any) {
+    sendError(res, err.message, 500);
+  }
+});
+
+// =========================================================================
+// 11. IVR PORTAL RULES, NOTE STATUSES, CALL TAGS, NOTIFICATIONS & VARIABLES
+// =========================================================================
+
+// Lightweight Note Statuses + Call Tags fetch for Call Logs modal & filters
+router.get('/note-statuses', requirePermission('calling', 'history', 'view'), async (_req: Request, res: Response) => {
+  try {
+    const pool = getPool();
+    const [nsRes, tagRes] = await Promise.all([
+      pool.request().query('SELECT id, status_name, ask_datetime, sort_order FROM ivr_note_statuses WHERE is_active = 1 ORDER BY sort_order ASC, status_name ASC'),
+      pool.request().query('SELECT id, tag_name, color FROM ivr_call_tags WHERE is_active = 1 ORDER BY tag_name ASC'),
+    ]);
+    sendSuccess(res, { noteStatuses: nsRes.recordset || [], callTags: tagRes.recordset || [] });
+  } catch (err: any) {
+    sendError(res, err.message, 500);
+  }
+});
+
+// Unified GET for all IVR Portal Settings & Rule tables
+router.get('/portal-settings', requirePermission('calling', 'ivr-settings', 'view'), async (_req: Request, res: Response) => {
+  try {
+    const pool = getPool();
+    const [settRes, nsRes, tagRes, flowMapRes, acaRes, ipRes, permRes, varRes, smtpRes] = await Promise.all([
+      pool.request().query<{ key: string; value: string }>("SELECT [key], [value] FROM settings WHERE category = 'ivr_rules'"),
+      pool.request().query('SELECT * FROM ivr_note_statuses ORDER BY sort_order ASC, status_name ASC'),
+      pool.request().query('SELECT * FROM ivr_call_tags ORDER BY tag_name ASC'),
+      pool.request().query('SELECT * FROM ivr_flow_tag_mappings ORDER BY flow_name ASC'),
+      pool.request().query('SELECT * FROM ivr_after_call_actions ORDER BY created_at DESC'),
+      pool.request().query('SELECT * FROM ivr_allowed_ips ORDER BY created_at DESC'),
+      pool.request().query('SELECT * FROM ivr_permission_groups ORDER BY group_name ASC'),
+      pool.request().query('SELECT * FROM ivr_variables ORDER BY var_scope ASC, var_key ASC'),
+      pool.request().query('SELECT * FROM ivr_smtp_configs ORDER BY created_at DESC'),
+    ]);
+
+    const rawMap = new Map<string, string>();
+    for (const r of settRes.recordset || []) rawMap.set(r.key, r.value);
+    const parseJson = (k: string, fallback: any) => {
+      try {
+        return rawMap.get(k) ? JSON.parse(rawMap.get(k)!) : fallback;
+      } catch {
+        return fallback;
+      }
+    };
+
+    sendSuccess(res, {
+      rules: {
+        allowAllIps: rawMap.get('ivr_allow_all_ips') !== 'false',
+        notifications: parseJson('ivr_notifications_json', {}),
+        dailyReport: parseJson('ivr_daily_report_json', {}),
+        dedicatedAgent: parseJson('ivr_dedicated_agent_json', {}),
+        mohEnabled: rawMap.get('ivr_moh_enabled') === 'true',
+        analysisPrompt: rawMap.get('ivr_analysis_prompt') || '',
+      },
+      noteStatuses: nsRes.recordset || [],
+      callTags: tagRes.recordset || [],
+      flowTagMappings: flowMapRes.recordset || [],
+      afterCallActions: acaRes.recordset || [],
+      allowedIps: ipRes.recordset || [],
+      permissionGroups: permRes.recordset || [],
+      variables: varRes.recordset || [],
+      smtpConfigs: smtpRes.recordset || [],
+    });
+  } catch (err: any) {
+    sendError(res, err.message, 500);
+  }
+});
+
+// Update unified rule settings
+router.put('/portal-settings', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
+  const b = req.body || {};
+  try {
+    const pool = getPool();
+    const upsertSetting = async (key: string, value: string, desc: string) => {
+      await pool
+        .request()
+        .input('key', sql.NVarChar, key)
+        .input('value', sql.NVarChar, value)
+        .input('desc', sql.NVarChar, desc)
+        .query(`
+          IF EXISTS (SELECT 1 FROM settings WHERE [key] = @key)
+            UPDATE settings SET value = @value, updated_at = GETUTCDATE() WHERE [key] = @key
+          ELSE
+            INSERT INTO settings (category, [key], value, data_type, description) VALUES ('ivr_rules', @key, @value, 'string', @desc)
+        `);
+    };
+
+    if (b.allowAllIps !== undefined) await upsertSetting('ivr_allow_all_ips', b.allowAllIps ? 'true' : 'false', 'Allow all agent IPs');
+    if (b.notifications !== undefined) await upsertSetting('ivr_notifications_json', toJsonStr(b.notifications, '{}')!, 'Call notifications');
+    if (b.dailyReport !== undefined) await upsertSetting('ivr_daily_report_json', toJsonStr(b.dailyReport, '{}')!, 'Daily report config');
+    if (b.dedicatedAgent !== undefined) await upsertSetting('ivr_dedicated_agent_json', toJsonStr(b.dedicatedAgent, '{}')!, 'Dedicated agent preferences');
+    if (b.mohEnabled !== undefined) await upsertSetting('ivr_moh_enabled', b.mohEnabled ? 'true' : 'false', 'Custom MOH toggle');
+    if (b.analysisPrompt !== undefined) await upsertSetting('ivr_analysis_prompt', String(b.analysisPrompt), 'Call Analysis Prompt');
+
+    sendSuccess(res, null, 'IVR portal settings updated');
+  } catch (err: any) {
+    sendError(res, err.message, 500);
+  }
+});
+
+// Note Status CRUD
+router.post('/note-statuses', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
+  const statusName = String(req.body?.status_name || req.body?.statusName || '').trim();
+  const askDatetime = Boolean(req.body?.ask_datetime ?? req.body?.askDatetime ?? true);
+  if (!statusName) { sendError(res, 'Status name is required', 400); return; }
+  try {
+    const pool = getPool();
+    const r = await pool
+      .request()
+      .input('status_name', sql.NVarChar, statusName)
+      .input('ask_datetime', sql.Bit, askDatetime ? 1 : 0)
+      .query(`
+        IF EXISTS (SELECT 1 FROM ivr_note_statuses WHERE status_name = @status_name)
+          UPDATE ivr_note_statuses SET ask_datetime = @ask_datetime, is_active = 1 OUTPUT INSERTED.* WHERE status_name = @status_name
+        ELSE
+          INSERT INTO ivr_note_statuses (status_name, ask_datetime, sort_order)
+          OUTPUT INSERTED.*
+          VALUES (@status_name, @ask_datetime, ISNULL((SELECT MAX(sort_order) FROM ivr_note_statuses), 0) + 1)
+      `);
+    sendSuccess(res, r.recordset[0], 'Note status saved', 201);
+  } catch (err: any) {
+    sendError(res, err.message, 500);
+  }
+});
+
+router.delete('/note-statuses/:id', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
+  if (!isUuid(req.params.id)) { sendError(res, 'Invalid ID', 400); return; }
+  try {
+    await getPool().request().input('id', sql.UniqueIdentifier, req.params.id).query('DELETE FROM ivr_note_statuses WHERE id = @id');
+    sendSuccess(res, null, 'Note status removed');
+  } catch (err: any) {
+    sendError(res, err.message, 500);
+  }
+});
+
+// Call Tags CRUD & Flow-Tag Mapping
+router.post('/call-tags', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
+  const tagName = String(req.body?.tag_name || req.body?.tagName || '').trim();
+  const color = String(req.body?.color || 'fuchsia').trim();
+  if (!tagName) { sendError(res, 'Tag name is required', 400); return; }
+  try {
+    const r = await getPool()
+      .request()
+      .input('tag_name', sql.NVarChar, tagName)
+      .input('color', sql.NVarChar, color)
+      .query(`
+        IF EXISTS (SELECT 1 FROM ivr_call_tags WHERE tag_name = @tag_name)
+          UPDATE ivr_call_tags SET color = @color, is_active = 1 OUTPUT INSERTED.* WHERE tag_name = @tag_name
+        ELSE
+          INSERT INTO ivr_call_tags (tag_name, color) OUTPUT INSERTED.* VALUES (@tag_name, @color)
+      `);
+    sendSuccess(res, r.recordset[0], 'Call tag saved', 201);
+  } catch (err: any) {
+    sendError(res, err.message, 500);
+  }
+});
+
+router.delete('/call-tags/:id', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
+  if (!isUuid(req.params.id)) { sendError(res, 'Invalid ID', 400); return; }
+  try {
+    await getPool().request().input('id', sql.UniqueIdentifier, req.params.id).query('DELETE FROM ivr_call_tags WHERE id = @id');
+    sendSuccess(res, null, 'Call tag removed');
+  } catch (err: any) {
+    sendError(res, err.message, 500);
+  }
+});
+
+router.put('/flow-tag-mappings', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
+  const mappings: Array<{ flow_name: string; missed_tag?: string | null; connected_tag?: string | null; ivr_managed_tag?: string | null }> =
+    Array.isArray(req.body?.mappings) ? req.body.mappings : req.body?.flow_name ? [req.body] : [];
+  try {
+    const pool = getPool();
+    for (const m of mappings) {
+      if (!m.flow_name) continue;
+      await pool
+        .request()
+        .input('flow_name', sql.NVarChar, m.flow_name)
+        .input('missed_tag', sql.NVarChar, m.missed_tag || null)
+        .input('connected_tag', sql.NVarChar, m.connected_tag || null)
+        .input('ivr_managed_tag', sql.NVarChar, m.ivr_managed_tag || null)
+        .query(`
+          MERGE ivr_flow_tag_mappings AS t
+          USING (SELECT @flow_name AS flow_name) AS s ON t.flow_name = s.flow_name
+          WHEN MATCHED THEN
+            UPDATE SET missed_tag = @missed_tag, connected_tag = @connected_tag, ivr_managed_tag = @ivr_managed_tag, updated_at = GETUTCDATE()
+          WHEN NOT MATCHED THEN
+            INSERT (flow_name, missed_tag, connected_tag, ivr_managed_tag) VALUES (@flow_name, @missed_tag, @connected_tag, @ivr_managed_tag);
+        `);
+    }
+    sendSuccess(res, null, 'Flow-to-tag mappings saved');
+  } catch (err: any) {
+    sendError(res, err.message, 500);
+  }
+});
+
+// After Call Action Rules CRUD
+router.post('/after-call-actions', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
+  const b = req.body || {};
+  if (!b.channel || !b.trigger_event || !b.action_type) {
+    sendError(res, 'Channel, trigger event, and action type are required', 400);
+    return;
+  }
+  try {
+    const r = await getPool()
+      .request()
+      .input('channel', sql.NVarChar, String(b.channel))
+      .input('trigger_event', sql.NVarChar, String(b.trigger_event))
+      .input('action_type', sql.NVarChar, String(b.action_type))
+      .input('filter_dids', sql.NVarChar, toJsonStr(b.filter_dids))
+      .input('filter_flows', sql.NVarChar, toJsonStr(b.filter_flows))
+      .input('filter_agents', sql.NVarChar, toJsonStr(b.filter_agents))
+      .input('config_json', sql.NVarChar, toJsonStr(b.config_json, '{}'))
+      .query(`
+        INSERT INTO ivr_after_call_actions (channel, trigger_event, action_type, filter_dids, filter_flows, filter_agents, config_json)
+        OUTPUT INSERTED.*
+        VALUES (@channel, @trigger_event, @action_type, @filter_dids, @filter_flows, @filter_agents, @config_json)
+      `);
+    sendSuccess(res, r.recordset[0], 'After-call action rule added', 201);
+  } catch (err: any) {
+    sendError(res, err.message, 500);
+  }
+});
+
+router.delete('/after-call-actions/:id', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
+  if (!isUuid(req.params.id)) { sendError(res, 'Invalid ID', 400); return; }
+  try {
+    await getPool().request().input('id', sql.UniqueIdentifier, req.params.id).query('DELETE FROM ivr_after_call_actions WHERE id = @id');
+    sendSuccess(res, null, 'After-call action deleted');
+  } catch (err: any) {
+    sendError(res, err.message, 500);
+  }
+});
+
+// Allowed IPs CRUD
+router.post('/allowed-ips', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
+  const label = String(req.body?.label || '').trim();
+  const ipAddress = String(req.body?.ip_address || '').trim();
+  if (!label || !ipAddress) { sendError(res, 'Label and IP address are required', 400); return; }
+  try {
+    const r = await getPool()
+      .request()
+      .input('label', sql.NVarChar, label)
+      .input('ip_address', sql.NVarChar, ipAddress)
+      .query('INSERT INTO ivr_allowed_ips (label, ip_address) OUTPUT INSERTED.* VALUES (@label, @ip_address)');
+    sendSuccess(res, r.recordset[0], 'Allowed IP saved', 201);
+  } catch (err: any) {
+    sendError(res, err.message, 500);
+  }
+});
+
+router.delete('/allowed-ips/:id', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
+  if (!isUuid(req.params.id)) { sendError(res, 'Invalid ID', 400); return; }
+  try {
+    await getPool().request().input('id', sql.UniqueIdentifier, req.params.id).query('DELETE FROM ivr_allowed_ips WHERE id = @id');
+    sendSuccess(res, null, 'Allowed IP removed');
+  } catch (err: any) {
+    sendError(res, err.message, 500);
+  }
+});
+
+// Agent Permission Group Update
+router.put('/permission-groups/:id', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
+  if (!isUuid(req.params.id)) { sendError(res, 'Invalid ID', 400); return; }
+  const permsJson = toJsonStr(req.body?.permissions || req.body?.permissions_json);
+  if (!permsJson) { sendError(res, 'Permissions JSON required', 400); return; }
+  try {
+    await getPool()
+      .request()
+      .input('id', sql.UniqueIdentifier, req.params.id)
+      .input('permissions_json', sql.NVarChar, permsJson)
+      .query('UPDATE ivr_permission_groups SET permissions_json = @permissions_json, updated_at = GETUTCDATE() WHERE id = @id');
+    sendSuccess(res, null, 'Permission group updated');
+  } catch (err: any) {
+    sendError(res, err.message, 500);
+  }
+});
+
+// Variables CRUD
+router.post('/variables', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
+  const varKey = String(req.body?.var_key || '').trim();
+  const varScope = String(req.body?.var_scope || 'custom').trim();
+  const defaultValue = String(req.body?.default_value || '').trim();
+  const description = String(req.body?.description || '').trim();
+  if (!varKey) { sendError(res, 'Variable key is required', 400); return; }
+  try {
+    const r = await getPool()
+      .request()
+      .input('var_key', sql.NVarChar, varKey)
+      .input('var_scope', sql.NVarChar, varScope)
+      .input('default_value', sql.NVarChar, defaultValue)
+      .input('description', sql.NVarChar, description)
+      .query(`
+        IF EXISTS (SELECT 1 FROM ivr_variables WHERE var_key = @var_key)
+          UPDATE ivr_variables SET var_scope = @var_scope, default_value = @default_value, description = @description OUTPUT INSERTED.* WHERE var_key = @var_key
+        ELSE
+          INSERT INTO ivr_variables (var_key, var_scope, default_value, description) OUTPUT INSERTED.* VALUES (@var_key, @var_scope, @default_value, @description)
+      `);
+    sendSuccess(res, r.recordset[0], 'Variable saved', 201);
+  } catch (err: any) {
+    sendError(res, err.message, 500);
+  }
+});
+
+router.delete('/variables/:id', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
+  if (!isUuid(req.params.id)) { sendError(res, 'Invalid ID', 400); return; }
+  try {
+    await getPool().request().input('id', sql.UniqueIdentifier, req.params.id).query("DELETE FROM ivr_variables WHERE id = @id AND var_scope <> 'system'");
+    sendSuccess(res, null, 'Variable deleted');
+  } catch (err: any) {
+    sendError(res, err.message, 500);
+  }
+});
+
+// SMTP Config CRUD
+router.post('/smtp-configs', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
+  const b = req.body || {};
+  if (!b.name || !b.host || !b.username) {
+    sendError(res, 'Name, host, and username are required', 400);
+    return;
+  }
+  try {
+    const r = await getPool()
+      .request()
+      .input('name', sql.NVarChar, String(b.name))
+      .input('host', sql.NVarChar, String(b.host))
+      .input('port', sql.Int, Number(b.port || 587))
+      .input('username', sql.NVarChar, String(b.username))
+      .input('encryption', sql.NVarChar, String(b.encryption || 'tls'))
+      .input('from_email', sql.NVarChar, b.from_email ? String(b.from_email) : null)
+      .query(`
+        INSERT INTO ivr_smtp_configs (name, host, port, username, encryption, from_email)
+        OUTPUT INSERTED.*
+        VALUES (@name, @host, @port, @username, @encryption, @from_email)
+      `);
+    sendSuccess(res, r.recordset[0], 'SMTP config saved', 201);
+  } catch (err: any) {
+    sendError(res, err.message, 500);
+  }
+});
+
+router.delete('/smtp-configs/:id', requirePermission('calling', 'ivr-settings', 'edit'), async (req: Request, res: Response) => {
+  if (!isUuid(req.params.id)) { sendError(res, 'Invalid ID', 400); return; }
+  try {
+    await getPool().request().input('id', sql.UniqueIdentifier, req.params.id).query('DELETE FROM ivr_smtp_configs WHERE id = @id');
+    sendSuccess(res, null, 'SMTP config deleted');
   } catch (err: any) {
     sendError(res, err.message, 500);
   }

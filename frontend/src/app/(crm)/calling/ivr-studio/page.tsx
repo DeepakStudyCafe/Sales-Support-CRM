@@ -139,10 +139,7 @@ export default function IVRStudioPage() {
     routing_target_value: '',
     trigger_keywords: '',
   });
-  const [flowNodes, setFlowNodes] = useState<Array<{ id: string; type: string; label: string; dtmfKey?: string; target?: string }>>([
-    { id: 'n1', type: 'Greeting Audio', label: 'Welcome Greeting', target: '' },
-    { id: 'n2', type: 'Department', label: 'Route to Sales', target: '' },
-  ]);
+  const [flowNodes, setFlowNodes] = useState<Array<{ id: string; type: string; label: string; dtmfKey?: string; target?: string }>>([]);
 
   // Department Modal & Report Modal
   const [deptModalOpen, setDeptModalOpen] = useState(false);
@@ -373,10 +370,7 @@ export default function IVRStudioPage() {
       });
     } else {
       setEditingFlow(null);
-      setFlowNodes([
-        { id: 'n1', type: 'Greeting Audio', label: 'Welcome Greeting', target: '' },
-        { id: 'n2', type: 'DTMF Menu', label: 'Press 1 Sales / 2 Support', dtmfKey: '1,2', target: '' },
-      ]);
+      setFlowNodes([]);
       setFlowForm({
         name: '',
         description: '',

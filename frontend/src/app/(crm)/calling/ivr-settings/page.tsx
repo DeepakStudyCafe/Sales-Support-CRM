@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { IvrWebhooksAndLogs } from '@/components/calling/IvrWebhooksAndLogs';
+import { IvrPortalSettingsTabs } from '@/components/calling/IvrPortalSettingsTabs';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -342,6 +343,9 @@ export default function IVRSettingsPage() {
           </div>
         </CardContent>
       </Card>
+
+      {/* IVR Portal Rules, Call Note Statuses, Call Tags, Notifications, Permissions & Variables */}
+      <IvrPortalSettingsTabs />
 
       {/* Outbound Webhooks, One-Click Provider Sync & API Execution Logs */}
       <IvrWebhooksAndLogs />

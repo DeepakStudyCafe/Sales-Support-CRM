@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useSocket } from '@/contexts/SocketContext';
 import api from '@/services/api';
 import { toast } from 'sonner';
@@ -31,6 +32,7 @@ export default function LiveCallsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [activeTab, setActiveTab] = useState('all');
+  const [spyExt, setSpyExt] = useState('');
 
   const fetchLive = useCallback(async (silent = false) => {
     if (!silent) setIsLoading(true);
@@ -225,6 +227,29 @@ export default function LiveCallsPage() {
                   <TabsTrigger value="dialer" className="text-xs h-7 px-2.5">Dialer</TabsTrigger>
                 </TabsList>
               </Tabs>
+              <Select
+                value={spyExt || 'none'}
+                onValueChange={(v) => {
+                  const chosen = v === 'none' ? '' : v;
+                  setSpyExt(chosen);
+                  if (chosen) toast.info(`Supervisor spy monitor armed on Ext ${chosen}`);
+                }}
+              >
+                <SelectTrigger className="h-8 w-44 text-xs">
+                  <SelectValue placeholder="Select Extension to Spy" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">Select Extension to Spy</SelectItem>
+                  {agents.filter((a) => a.extension || a.agent_extension).map((a) => {
+                    const extVal = a.extension || a.agent_extension;
+                    return (
+                      <SelectItem key={extVal} value={extVal}>
+                        {extVal} — {a.full_name || a.name}
+                      </SelectItem>
+                    );
+                  })}
+                </SelectContent>
+              </Select>
             </CardHeader>
             <CardContent className="p-0">
               {isLoading ? (
@@ -388,7 +413,7 @@ export default function LiveCallsPage() {
                       <div className="min-w-0">
                         <p className="text-xs font-semibold text-foreground truncate">{ag.full_name || ag.name}</p>
                         <p className="text-[11px] text-muted-foreground font-mono truncate">
-                          Ext: {ag.agent_extension || ag.extension || 'Unassigned'} {ag.voip_type ? `• ${ag.voip_type}` : ''}
+                          Ext: {ag.agent_extension || ag.extension || 'Unassigned'} {ag.phone ? `• ${ag.phone}` : ''}
                         </p>
                       </div>
                       <Badge

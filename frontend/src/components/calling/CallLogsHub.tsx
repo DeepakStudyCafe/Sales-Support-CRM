@@ -34,6 +34,9 @@ import {
   PhoneMissed,
   History,
   CheckCircle2,
+  Eye,
+  GitBranch,
+  UserCheck,
 } from 'lucide-react';
 
 export type CallLogsMode = 'inbound' | 'outbound' | 'missed' | 'history';
@@ -133,10 +136,10 @@ const formatYmdToDdMmYy = (ymd?: string): string => {
 };
 
 const formatDur = (seconds?: number | null): string => {
-  const sec = Math.max(0, Number(seconds || 0));
+  const sec = Math.max(0, Math.round(Number(seconds || 0)));
   const m = Math.floor(sec / 60);
   const rem = sec % 60;
-  return m > 0 ? `${m}m ${rem}s` : `${rem}s`;
+  return m > 0 ? `${m} Min, ${rem} Secs` : `${rem} Secs`;
 };
 
 const parseAnalysisJson = (raw?: string | null): Record<string, any> | null => {
@@ -176,7 +179,11 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
     statuses: string[];
     noteStatuses: string[];
     tags: string[];
-  }>({ dids: [], flows: [], statuses: [], noteStatuses: [], tags: [] });
+    agents: Array<{ name: string; ext: string; phone: string; userId: string }>;
+  }>({ dids: [], flows: [], statuses: [], noteStatuses: [], tags: [], agents: [] });
+
+  const [portalNoteStatuses, setPortalNoteStatuses] = useState<Array<{ id: string; status_name: string; ask_datetime: boolean }>>([]);
+  const [portalCallTags, setPortalCallTags] = useState<Array<{ id: string; tag_name: string }>>([]);
 
   const [isLoading, setIsLoading] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
@@ -194,7 +201,12 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
   const [statusFilter, setStatusFilter] = useState('all');
   const [noteFilter, setNoteFilter] = useState('all');
   const [tagFilter, setTagFilter] = useState('all');
+  const [agentFilter, setAgentFilter] = useState('all');
   const [allFilter, setAllFilter] = useState('all');
+
+  const [flowModalOpen, setFlowModalOpen] = useState(false);
+  const [flowDetails, setFlowDetails] = useState<any>(null);
+  const [isLoadingFlow, setIsLoadingFlow] = useState(false);
 
   const [pagination, setPagination] = useState({ page: 1, limit: 15, total: 0, totalPages: 1 });
 
@@ -229,6 +241,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
     setFlowFilter('all');
     setNoteFilter('all');
     setTagFilter('all');
+    setAgentFilter('all');
     setAllFilter('all');
   }, [resolvedMode]);
 
@@ -248,12 +261,23 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
             statuses: res.data.data.statuses || [],
             noteStatuses: res.data.data.noteStatuses || [],
             tags: res.data.data.tags || [],
+            agents: res.data.data.agents || [],
           });
         }
       })
       .catch(() => {
-        setFilterOptions({ dids: [], flows: [], statuses: [], noteStatuses: [], tags: [] });
+        setFilterOptions({ dids: [], flows: [], statuses: [], noteStatuses: [], tags: [], agents: [] });
       });
+
+    api
+      .get('/ivr/note-statuses')
+      .then((res) => {
+        if (res.data?.success && res.data.data) {
+          setPortalNoteStatuses(res.data.data.noteStatuses || []);
+          setPortalCallTags(res.data.data.callTags || []);
+        }
+      })
+      .catch(() => {});
   }, [resolvedMode]);
 
   const fetchData = useCallback(async (silent = false) => {
@@ -272,6 +296,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
         status: statusFilter !== 'all' ? statusFilter : undefined,
         noteStatus: noteFilter !== 'all' ? noteFilter : undefined,
         tag: tagFilter !== 'all' ? tagFilter : undefined,
+        agent: agentFilter !== 'all' ? agentFilter : undefined,
         quickFilter: allFilter !== 'all' ? allFilter : undefined,
         dateFrom: dateFrom || undefined,
         dateTo: dateTo || undefined,
@@ -361,6 +386,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
       statusFilter !== 'all' ||
       noteFilter !== 'all' ||
       tagFilter !== 'all' ||
+      agentFilter !== 'all' ||
       allFilter !== 'all'
   );
 
@@ -373,6 +399,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
     setStatusFilter('all');
     setNoteFilter('all');
     setTagFilter('all');
+    setAgentFilter('all');
     setAllFilter('all');
     setPagination((p) => ({ ...p, page: 1 }));
   };
@@ -582,16 +609,67 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
     return <History className="h-5 w-5" />;
   };
 
+  const openFlowDetails = async (call: any) => {
+    setFlowDetails(null);
+    setFlowModalOpen(true);
+    setIsLoadingFlow(true);
+    try {
+      const res = await api.get(`/calls/${call.id}/flow-details`);
+      setFlowDetails(res.data?.data || null);
+    } catch {
+      toast.error('Failed to load call flow details');
+      setFlowModalOpen(false);
+    } finally {
+      setIsLoadingFlow(false);
+    }
+  };
+
   const renderStatusCell = (c: any) => {
     const rawStatus = String(c.status || '').toLowerCase();
-    const agents: Array<{ name: string; answered?: boolean }> = Array.isArray(c.dialed_agents)
-      ? c.dialed_agents
-      : c.agent_name || c.attended_by
-        ? [{ name: c.agent_name || c.attended_by, answered: ['answered', 'completed'].includes(rawStatus) }]
-        : [];
+    const callDir = String(c.direction || '').toLowerCase();
+    const isOutboundRow = callDir === 'outbound' || resolvedMode === 'outbound';
+    const agents: Array<{ name: string; answered?: boolean; customerAnswered?: boolean; isClick2Call?: boolean }> =
+      Array.isArray(c.dialed_agents) && c.dialed_agents.length > 0
+        ? c.dialed_agents
+        : c.agent_name || c.attended_by
+          ? [{ name: c.agent_name || c.attended_by, answered: ['answered', 'completed'].includes(rawStatus) }]
+          : [];
     const isMissed = ['missed', 'no-answer', 'no_answer', 'no answer', 'unanswered', 'busy', 'cancelled', 'canceled'].includes(rawStatus);
+    const isFailed = rawStatus === 'failed';
     const isAnswered = ['answered', 'completed'].includes(rawStatus);
 
+    // Click2Call dual status (Agent <name> Answered Client Answered / Missed)
+    const c2cAgent = agents.find((a) => a.isClick2Call);
+    if (c2cAgent) {
+      return (
+        <span className="text-xs text-foreground">
+          Agent <span className="text-indigo-600 dark:text-indigo-400 font-medium">{c2cAgent.name}</span>{' '}
+          <span className={c2cAgent.answered ? 'font-semibold text-emerald-600' : 'font-semibold text-rose-600'}>
+            {c2cAgent.answered ? 'Answered' : 'Missed'}
+          </span>{' '}
+          Client{' '}
+          <span className={c2cAgent.customerAnswered ? 'font-semibold text-emerald-600' : 'font-semibold text-rose-600'}>
+            {c2cAgent.customerAnswered ? 'Answered' : 'Missed'}
+          </span>
+        </span>
+      );
+    }
+
+    // Outgoing Call Logs view: concise ANSWERED / Missed / Failed (exact IVR portal outgoing format)
+    if (resolvedMode === 'outbound' || (isOutboundRow && agents.length <= 1)) {
+      if (isFailed) {
+        return <span className="text-xs font-semibold text-slate-600">Failed</span>;
+      }
+      if (isMissed) {
+        return <span className="text-xs font-semibold text-rose-600">Missed</span>;
+      }
+      if (isAnswered) {
+        return <span className="text-xs font-semibold text-emerald-600">ANSWERED</span>;
+      }
+      return <span className="text-xs font-medium capitalize text-slate-700">{c.status || '-'}</span>;
+    }
+
+    // Inbound / Missed / Mixed view: Call ANSWERED by ..., Call Missed by ..., or Call Managed by IVR
     if (isMissed && agents.length === 0) {
       return (
         <span className="text-xs text-foreground">
@@ -617,7 +695,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
     if (isAnswered) {
       return (
         <span className="text-xs text-foreground">
-          Call <span className="font-medium text-emerald-600">ANSWERED</span>
+          Call <span className="font-semibold text-emerald-600">ANSWERED</span>
           {agents.length > 0 && (
             <>
               {' '}by{' '}
@@ -901,9 +979,32 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">Call Status (All)</SelectItem>
+              {resolvedMode !== 'outbound' && (
+                <SelectItem value="managedbyivr">Managed by IVR</SelectItem>
+              )}
               {filterOptions.statuses.map((st) => (
                 <SelectItem key={st} value={st} className="capitalize">
                   {st}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+
+          <Select
+            value={agentFilter}
+            onValueChange={(v) => {
+              setAgentFilter(v);
+              setPagination((p) => ({ ...p, page: 1 }));
+            }}
+          >
+            <SelectTrigger className="h-9 text-xs w-[155px]">
+              <SelectValue placeholder="Agent" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Agent (All)</SelectItem>
+              {filterOptions.agents.map((ag) => (
+                <SelectItem key={`${ag.ext || ag.name}`} value={ag.ext || ag.userId || ag.name}>
+                  {ag.name} {ag.ext ? `(${ag.ext})` : ''}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -999,34 +1100,50 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
         <div className="min-h-[540px] max-h-[calc(100vh-170px)] overflow-auto">
           <table className="w-full text-left text-xs font-sans border-collapse">
             <thead className="sticky top-0 z-20 bg-indigo-50/95 dark:bg-slate-900/95 backdrop-blur-xs shadow-[0_1px_0_0_hsl(var(--border))]">
-              <tr className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">
-                <th className="py-3 px-3 whitespace-nowrap">Caller</th>
-                <th className="py-3 px-3 whitespace-nowrap">Last Flow</th>
-                <th className="py-3 px-3 whitespace-nowrap">Status</th>
-                <th className="py-3 px-3 whitespace-nowrap">Call Time</th>
-                <th className="py-3 px-3 whitespace-nowrap">Note Status</th>
-                <th className="py-3 px-3 whitespace-nowrap">Ivr Duration</th>
-                <th className="py-3 px-3 whitespace-nowrap">Ring Duration</th>
-                <th className="py-3 px-3 whitespace-nowrap">Answer Duration</th>
-                <th className="py-3 px-3 whitespace-nowrap">Total Duration</th>
-                <th className="py-3 px-3 whitespace-nowrap">Disconnected By</th>
-                <th className="py-3 px-3 whitespace-nowrap">Recording</th>
-                <th className="py-3 px-3 whitespace-nowrap">Call Transcripts</th>
-                <th className="py-3 px-3 whitespace-nowrap">Call Analysis</th>
-                <th className="py-3 px-3 whitespace-nowrap">Diversion Number</th>
-              </tr>
+              {resolvedMode === 'outbound' ? (
+                <tr className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+                  <th className="py-3 px-3 whitespace-nowrap">Agent</th>
+                  <th className="py-3 px-3 whitespace-nowrap">To Number</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Status</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Call Time</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Note Status</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Recording</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Ring Duration</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Answer Duration</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Disconnected By</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Call Transcripts</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Call Analysis</th>
+                </tr>
+              ) : (
+                <tr className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+                  <th className="py-3 px-3 whitespace-nowrap">Caller</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Last Flow</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Status</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Call Time</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Note Status</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Ivr Duration</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Ring Duration</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Answer Duration</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Total Duration</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Disconnected By</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Recording</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Call Transcripts</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Call Analysis</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Diversion Number</th>
+                </tr>
+              )}
             </thead>
 
             <tbody className="divide-y divide-border [&_tr:nth-child(odd)]:bg-white [&_tr:nth-child(even)]:bg-slate-50/90 dark:[&_tr:nth-child(odd)]:bg-slate-950 dark:[&_tr:nth-child(even)]:bg-slate-900/40">
               {isLoading ? (
                 <tr>
-                  <td colSpan={14} className="p-10 text-center text-muted-foreground">
+                  <td colSpan={resolvedMode === 'outbound' ? 11 : 14} className="p-10 text-center text-muted-foreground">
                     Loading call records...
                   </td>
                 </tr>
               ) : fetchError ? (
                 <tr>
-                  <td colSpan={14} className="p-10 text-center">
+                  <td colSpan={resolvedMode === 'outbound' ? 11 : 14} className="p-10 text-center">
                     <p className="text-rose-600 font-medium text-xs mb-2">{fetchError}</p>
                     <Button size="sm" variant="outline" onClick={() => void fetchData(false)} className="h-8 text-xs gap-1">
                       <RefreshCw className="h-3 w-3" /> Retry
@@ -1035,7 +1152,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
                 </tr>
               ) : calls.length === 0 ? (
                 <tr>
-                  <td colSpan={14} className="p-10 text-center text-muted-foreground">
+                  <td colSpan={resolvedMode === 'outbound' ? 11 : 14} className="p-10 text-center text-muted-foreground">
                     No matching call logs found.
                   </td>
                 </tr>
@@ -1062,6 +1179,182 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
                       ? `${c.contact_email.slice(0, 17)}...`
                       : c.contact_email
                     : '';
+                  const resolvedAgentDisplay =
+                    c.agent_name ||
+                    (Array.isArray(c.dialed_agents) && c.dialed_agents.length > 0
+                      ? c.dialed_agents.map((a: any) => a.name).filter(Boolean).join(', ')
+                      : null) ||
+                    c.attended_by ||
+                    (c.caller_number && resolvedMode === 'outbound' ? c.caller_number : null) ||
+                    '-';
+
+                  if (resolvedMode === 'outbound') {
+                    return (
+                      <tr key={c.id} className="hover:bg-indigo-50/30 transition-colors">
+                        {/* 1. Agent */}
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <div className="flex items-center gap-1.5">
+                            <UserCheck className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
+                            <span className="font-semibold text-foreground">{resolvedAgentDisplay}</span>
+                          </div>
+                          {c.agent_extension && (
+                            <span className="text-[10px] font-mono text-muted-foreground pl-5">
+                              Ext {c.agent_extension}
+                            </span>
+                          )}
+                        </td>
+
+                        {/* 2. To Number */}
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openCallerTimeline(phone)}
+                              className="font-mono font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                            >
+                              {phone || '-'}
+                            </button>
+                            {phone && (
+                              <button
+                                type="button"
+                                onClick={() => handleCopy(phone, `phone-${c.id}`, 'Phone')}
+                                className="text-slate-400 hover:text-indigo-600"
+                                title="Copy phone number"
+                              >
+                                {copiedKey === `phone-${c.id}` ? (
+                                  <Check className="h-3 w-3 text-emerald-600" />
+                                ) : (
+                                  <Copy className="h-3 w-3" />
+                                )}
+                              </button>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-muted-foreground mt-0.5">
+                            {c.contact_name ? c.contact_name : '(Not in contacts)'}
+                          </div>
+                        </td>
+
+                        {/* 3. Status */}
+                        <td className="py-2.5 px-3 whitespace-nowrap">{renderStatusCell(c)}</td>
+
+                        {/* 4. Call Time */}
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <span className="inline-block px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 font-medium text-[11px]">
+                            {datePart}
+                          </span>
+                          {timePart && (
+                            <div className="text-[11px] font-mono text-teal-700 mt-0.5 pl-0.5">{timePart}</div>
+                          )}
+                        </td>
+
+                        {/* 5. Note Status */}
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openNoteModal(c)}
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium border transition-colors ${
+                                c.outcome || c.notes
+                                  ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                                  : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200/70'
+                              }`}
+                            >
+                              {c.outcome || (c.notes ? 'Notes' : 'New')}
+                              <Edit3 className="h-2.5 w-2.5" />
+                            </button>
+                            {c.call_tag && (
+                              <Badge variant="outline" className="bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200 text-[10px]">
+                                {c.call_tag}
+                              </Badge>
+                            )}
+                          </div>
+                          {c.notes && (
+                            <div className="text-[11px] text-muted-foreground mt-0.5 max-w-[180px] truncate" title={c.notes}>
+                              {c.notes}
+                            </div>
+                          )}
+                        </td>
+
+                        {/* 6. Recording */}
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          {c.recording_url ? (
+                            <audio controls preload="none" className="h-7 w-40">
+                              <source src={c.recording_url} />
+                            </audio>
+                          ) : (
+                            <span className="text-[11px] text-muted-foreground">-</span>
+                          )}
+                        </td>
+
+                        {/* 7. Ring Duration */}
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-amber-50 text-amber-700">
+                            {formatDur(ringDur)}
+                          </span>
+                        </td>
+
+                        {/* 8. Answer Duration */}
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-medium">
+                            {formatDur(answerDur)}
+                          </span>
+                        </td>
+
+                        {/* 9. Disconnected By */}
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          {c.disconnected_by ? (
+                            <Badge variant="outline" className="bg-slate-50 text-slate-700 border-slate-200 text-[10px] capitalize">
+                              {c.disconnected_by}
+                            </Badge>
+                          ) : (
+                            <span className="text-muted-foreground">-</span>
+                          )}
+                        </td>
+
+                        {/* 10. Call Transcripts */}
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => openTranscriptModal(c)}
+                            className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium transition-colors ${
+                              hasTranscript
+                                ? 'bg-cyan-50 border-cyan-200 text-cyan-800 hover:bg-cyan-100'
+                                : 'bg-white border-border text-slate-600 hover:bg-slate-50'
+                            }`}
+                          >
+                            <FileText className="h-3 w-3" />
+                            {hasTranscript ? 'View' : 'Add'}
+                          </button>
+                        </td>
+
+                        {/* 11. Call Analysis */}
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          {analysis ? (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenAnalysis(c, false)}
+                              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md border bg-purple-50 border-purple-200 text-purple-800 text-[11px] font-medium hover:bg-purple-100"
+                            >
+                              <Sparkles className="h-3 w-3" />
+                              <span>{analysis.CustomerSentiment || analysis.sentiment || 'View'}</span>
+                              {analysisScore !== undefined && analysisScore !== null && (
+                                <span className="font-mono text-[10px] bg-white/80 px-1 rounded">{analysisScore}/10</span>
+                              )}
+                            </button>
+                          ) : (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleOpenAnalysis(c, true)}
+                              className="h-7 px-2.5 text-[11px] gap-1 text-indigo-700 border-indigo-200 hover:bg-indigo-50"
+                            >
+                              <Sparkles className="h-3 w-3" /> Analyze
+                            </Button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  }
 
                   return (
                     <tr key={c.id} className="hover:bg-indigo-50/30 transition-colors">
@@ -1069,6 +1362,9 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
                       <td className="py-2.5 px-3 whitespace-nowrap">
                         <div className="flex items-center gap-1.5">
                           <span className="font-semibold text-foreground">{c.contact_name || phone || '-'}</span>
+                          {!c.contact_name && phone && (
+                            <span className="text-[10px] text-muted-foreground">(Not in contacts)</span>
+                          )}
                           {Number(c.caller_call_count || 0) > 1 && (
                             <button
                               type="button"
@@ -1156,13 +1452,23 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
 
                       {/* 2. Last Flow */}
                       <td className="py-2.5 px-3 whitespace-nowrap">
-                        {c.call_flow_name ? (
-                          <Badge variant="outline" className="bg-violet-50 text-violet-700 border-violet-200 text-[10px] font-medium">
-                            {c.call_flow_name}
-                          </Badge>
-                        ) : (
-                          <span className="text-muted-foreground">-</span>
-                        )}
+                        <div className="flex items-center gap-1.5">
+                          {c.call_flow_name ? (
+                            <Badge variant="outline" className="bg-violet-50 text-violet-700 border-violet-200 text-[10px] font-medium">
+                              {c.call_flow_name}
+                            </Badge>
+                          ) : (
+                            <span className="text-muted-foreground">-</span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => openFlowDetails(c)}
+                            className="text-slate-400 hover:text-indigo-600 p-0.5 rounded"
+                            title="View IVR Flow Details"
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                         {(c.did_number || c.dtmf_input) && (
                           <div className="flex items-center gap-1.5 mt-0.5 text-[11px] font-mono text-muted-foreground">
                             {c.did_number && <span>{c.did_number}</span>}
@@ -1361,20 +1667,57 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
           </DialogHeader>
           <div className="space-y-3 text-xs py-2">
             <div>
-              <label className="font-medium block mb-1">Outcome / Note Status</label>
-              <Input
-                value={noteForm.outcome}
-                onChange={(e) => setNoteForm({ ...noteForm, outcome: e.target.value })}
-                placeholder="Interested / Callback / Resolved"
-              />
+              <label className="font-medium block mb-1">Note Status</label>
+              {portalNoteStatuses.length > 0 ? (
+                <Select
+                  value={noteForm.outcome || '__custom__'}
+                  onValueChange={(v) => setNoteForm({ ...noteForm, outcome: v === '__custom__' ? '' : v })}
+                >
+                  <SelectTrigger className="h-9 text-xs">
+                    <SelectValue placeholder="Select Note Status" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {portalNoteStatuses.map((ns) => (
+                      <SelectItem key={ns.id} value={ns.status_name}>
+                        {ns.status_name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <Input
+                  value={noteForm.outcome}
+                  onChange={(e) => setNoteForm({ ...noteForm, outcome: e.target.value })}
+                  placeholder="Interested / Callback / Resolved"
+                />
+              )}
             </div>
             <div>
               <label className="font-medium block mb-1">Call Tag</label>
-              <Input
-                value={noteForm.callTag}
-                onChange={(e) => setNoteForm({ ...noteForm, callTag: e.target.value })}
-                placeholder="Hot Lead / Renewal / Support"
-              />
+              {portalCallTags.length > 0 ? (
+                <Select
+                  value={noteForm.callTag || 'none'}
+                  onValueChange={(v) => setNoteForm({ ...noteForm, callTag: v === 'none' ? '' : v })}
+                >
+                  <SelectTrigger className="h-9 text-xs">
+                    <SelectValue placeholder="Select Tag" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">No Tag</SelectItem>
+                    {portalCallTags.map((t) => (
+                      <SelectItem key={t.id} value={t.tag_name}>
+                        {t.tag_name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <Input
+                  value={noteForm.callTag}
+                  onChange={(e) => setNoteForm({ ...noteForm, callTag: e.target.value })}
+                  placeholder="Call Tag"
+                />
+              )}
             </div>
             <div>
               <label className="font-medium block mb-1">Detailed Call Note</label>
@@ -1393,6 +1736,55 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
             <Button size="sm" className="bg-indigo-600 hover:bg-indigo-700 text-white" onClick={saveNote}>
               Save Note
             </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Flow Details Dialog */}
+      <Dialog open={flowModalOpen} onOpenChange={setFlowModalOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <GitBranch className="h-4 w-4 text-indigo-600" /> Call Flow Details
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Real-time IVR route transitions & agent ring path
+            </DialogDescription>
+          </DialogHeader>
+          {isLoadingFlow ? (
+            <div className="p-6 text-center text-xs text-muted-foreground">Loading flow details...</div>
+          ) : flowDetails ? (
+            <div className="space-y-3 text-xs py-2">
+              <div className="grid grid-cols-2 gap-2 p-2.5 rounded-lg bg-muted/40 border border-border">
+                <div>
+                  <span className="text-[10px] text-muted-foreground block">Flow Name</span>
+                  <span className="font-semibold">{flowDetails.call_flow_name || '-'}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-muted-foreground block">DID / Route</span>
+                  <span className="font-mono font-medium">{flowDetails.did_number || '-'}</span>
+                </div>
+              </div>
+              <div className="space-y-2 border-l-2 border-indigo-200 pl-3 ml-1">
+                {(flowDetails.steps || []).map((st: any, i: number) => (
+                  <div key={i} className="relative">
+                    <span className="absolute -left-[17px] top-1 h-2 w-2 rounded-full bg-indigo-600" />
+                    <p className="font-medium text-foreground">{st.step}</p>
+                    {st.detail && <p className="text-[11px] text-muted-foreground">{st.detail}</p>}
+                    {st.timestamp && (
+                      <p className="text-[10px] font-mono text-muted-foreground">
+                        {formatDateShort(st.timestamp)} {formatTimeShort(st.timestamp)}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="p-4 text-center text-xs text-muted-foreground">No flow steps recorded.</div>
+          )}
+          <DialogFooter>
+            <Button size="sm" onClick={() => setFlowModalOpen(false)}>Close</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

@@ -126,6 +126,10 @@ export default function CallingAgentsPage() {
   };
 
   const handleToggleStatus = async (ag: any) => {
+    if (ag.provider_only) {
+      toast.info('Manage status for provider-only agents inside IVR Studio or link to a CRM user first.');
+      return;
+    }
     const currentlyOnline = ag.is_online || ag.ivr_online_status === 'online';
     const nextStatus = currentlyOnline ? 'offline' : 'online';
     try {
@@ -163,6 +167,10 @@ export default function CallingAgentsPage() {
 
   const saveAgentConfig = async () => {
     if (!selectedAgent) return;
+    if (selectedAgent.provider_only) {
+      toast.info('Link this IVR extension to a CRM user before saving local schedule overrides.');
+      return;
+    }
     try {
       await api.put(`/ivr/agents/${selectedAgent.id}`, {
         ...agentForm,
@@ -344,8 +352,11 @@ export default function CallingAgentsPage() {
                       return (
                         <tr key={ag.id} className="hover:bg-muted/20">
                           <td className="p-3">
-                            <div className="font-semibold text-foreground">{ag.full_name}</div>
-                            <div className="text-[11px] text-muted-foreground">{ag.email}</div>
+                            <div className="font-semibold text-foreground">{ag.ivr_provider_name || ag.full_name}</div>
+                            {ag.ivr_provider_name && ag.ivr_provider_name !== ag.full_name && (
+                              <div className="text-[10px] text-muted-foreground">CRM: {ag.full_name}</div>
+                            )}
+                            <div className="text-[11px] text-muted-foreground">{ag.email || '-'}</div>
                             {ag.ivr_agent_id && (
                               <div className="font-mono text-[10px] text-primary">Agent ID: {ag.ivr_agent_id}</div>
                             )}
@@ -354,7 +365,7 @@ export default function CallingAgentsPage() {
                             <div className="font-semibold">Ext: {ag.agent_extension || '-'}</div>
                             <div className="text-[11px] text-muted-foreground">{ag.phone || '-'}</div>
                           </td>
-                          <td className="p-3 font-mono">{ag.did_number || 'Default'}</td>
+                          <td className="p-3 font-mono">{ag.did_number || 'Unassigned'}</td>
                           <td className="p-3">
                             <Badge variant="outline" className="text-[10px] mr-1">{ag.voip_protocol || 'WebRTC'}</Badge>
                             <span className="text-[11px] text-muted-foreground capitalize">{ag.connectivity_mode || 'apps'}</span>
