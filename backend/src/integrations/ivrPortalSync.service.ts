@@ -377,8 +377,9 @@ class IVRPortalSyncService {
 
   private async fetchAjaxTable(
     endpoint: string,
-    searchByDate: string,
-    maxRows = 1500
+    searchByDate?: string,
+    maxRows = 1500,
+    options?: { minCallTimeMs?: number }
   ): Promise<{ rows: any[]; timedOut: boolean }> {
     const auth = await this.authenticate();
     if (!auth) return { rows: [], timedOut: false };
@@ -390,12 +391,15 @@ class IVRPortalSyncService {
     let timedOut = false;
 
     while (allRows.length < maxRows) {
-      const params = new URLSearchParams({
+      const paramMap: Record<string, string> = {
         draw: String(draw),
         start: String(start),
         length: String(pageSize),
-        searchByDate,
-      }).toString();
+      };
+      if (searchByDate && searchByDate.trim()) {
+        paramMap.searchByDate = searchByDate.trim();
+      }
+      const params = new URLSearchParams(paramMap).toString();
 
       let res;
       try {
@@ -443,6 +447,17 @@ class IVRPortalSyncService {
       const pageRows = res.data.aaData as any[];
       if (pageRows.length === 0) break;
       allRows.push(...pageRows);
+
+      if (options?.minCallTimeMs && !searchByDate) {
+        const lastRow = pageRows[pageRows.length - 1];
+        const lastIso = parsePortalCallTime(String(lastRow?.call_time || ''));
+        if (lastIso) {
+          const lastMs = new Date(lastIso).getTime();
+          if (Number.isFinite(lastMs) && lastMs < options.minCallTimeMs) {
+            break;
+          }
+        }
+      }
 
       const totalDisplay = Number(res.data.iTotalDisplayRecords || res.data.iTotalRecords || 0);
       if (allRows.length >= totalDisplay || pageRows.length < pageSize) break;
@@ -549,13 +564,25 @@ class IVRPortalSyncService {
       Number(row.customer_call_duration_sec ?? parseDurationTextToSeconds(row.customer_call_duration) ?? 0) || 0;
     const totalDuration =
       Number(row.total_duration_sec ?? parseDurationTextToSeconds(row.total_duration) ?? 0) || answerDuration + ringDuration;
-    const disconnectedBy = stripHtml(String(row.disconnected_by || '')).slice(0, 50) || null;
+    const rawDisc = stripHtml(String(row.disconnected_by || '')).slice(0, 50);
+    const disconnectedBy = rawDisc && rawDisc !== '-' ? rawDisc : null;
+
+    // Unattempted Click2Call rows without agent/client leg durations emit PHP current server time ("NOW()")
+    // instead of an actual call timestamp; ignore their synthetic timestamp unless real call activity occurred.
+    const isUnattemptedStub =
+      !disconnectedBy &&
+      totalDuration === 0 &&
+      !agentAnswered &&
+      !customerAnswered &&
+      !String(row.client_status || '').trim();
 
     let callTimeIso: string | null = null;
-    const ctimeMatch = String(row.call_time || '').trim().match(/^(\d{2})-(\d{2})-(\d{4})\s+(\d{2}):(\d{2})$/);
-    if (ctimeMatch) {
-      const dt = new Date(`${ctimeMatch[3]}-${ctimeMatch[2]}-${ctimeMatch[1]}T${ctimeMatch[4]}:${ctimeMatch[5]}:00+05:30`);
-      if (!Number.isNaN(dt.getTime())) callTimeIso = dt.toISOString();
+    if (!isUnattemptedStub) {
+      const ctimeMatch = String(row.call_time || '').trim().match(/^(\d{2})-(\d{2})-(\d{4})\s+(\d{2}):(\d{2})$/);
+      if (ctimeMatch) {
+        const dt = new Date(`${ctimeMatch[3]}-${ctimeMatch[2]}-${ctimeMatch[1]}T${ctimeMatch[4]}:${ctimeMatch[5]}:00+05:30`);
+        if (!Number.isNaN(dt.getTime())) callTimeIso = dt.toISOString();
+      }
     }
 
     return {
@@ -582,11 +609,11 @@ class IVRPortalSyncService {
     };
   }
 
-  private async fetchClick2CallExport(searchByDate: string): Promise<any[]> {
+  private async fetchClick2CallExport(searchByDate?: string): Promise<any[]> {
     const auth = await this.authenticate();
     if (!auth) return [];
     try {
-      const params = new URLSearchParams({ searchByDate }).toString();
+      const params = searchByDate && searchByDate.trim() ? new URLSearchParams({ searchByDate: searchByDate.trim() }).toString() : '';
       const res = await axios.post(`${auth.url}/call_logs/c2cexport_logs`, params, {
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
@@ -601,6 +628,13 @@ class IVRPortalSyncService {
     } catch {
       return [];
     }
+  }
+
+  private isInRequestedWindow(callTimeIso: string | null, minMs: number, maxMs: number): boolean {
+    if (!callTimeIso) return true;
+    const ms = new Date(callTimeIso).getTime();
+    if (!Number.isFinite(ms)) return true;
+    return ms >= minMs && ms <= maxMs;
   }
 
   async fetchPortalCallLogs(options?: {
@@ -618,15 +652,23 @@ class IVRPortalSyncService {
     const startIso = (options?.fromDate || startDtDefault.toISOString().slice(0, 10)).slice(0, 10);
     const maxRows = options?.maxRows || 3000;
 
-    // Split date ranges into compact 2-day windows so PHP DataTables queries finish rapidly without timeouts
+    const startMs = new Date(`${startIso}T00:00:00Z`).getTime();
+    const endMs = new Date(`${endIso}T23:59:59Z`).getTime();
+    const filterMinMs = Number.isFinite(startMs) ? startMs - 86400000 : 0;
+    const filterMaxMs = Number.isFinite(endMs) ? endMs + 86400000 : Number.MAX_SAFE_INTEGER;
+    const daysSpan = Number.isFinite(startMs) && Number.isFinite(endMs) ? (endMs - startMs) / 86400000 : 99;
+    const daysFromNow = Number.isFinite(startMs) ? (nowIst.getTime() - startMs) / 86400000 : 99;
+
+    // Split recent <=4-day ranges into 2-day slices; older/wide ranges use fast unfiltered pagination
+    // (because IVR Portal PHP searchByDate times out on dates >~5 days old while unfiltered ajaxdata finishes in ~350ms/page)
     const slices: Array<{ s: string; e: string }> = [];
-    let cursor = new Date(`${startIso}T00:00:00Z`).getTime();
-    const endMs = new Date(`${endIso}T00:00:00Z`).getTime();
-    if (Number.isNaN(cursor) || Number.isNaN(endMs) || cursor > endMs) {
+    if (Number.isNaN(startMs) || Number.isNaN(endMs) || startMs > endMs) {
       slices.push({ s: startIso, e: endIso });
     } else {
-      while (cursor <= endMs) {
-        const sliceEnd = Math.min(endMs, cursor + 1 * 86400000);
+      let cursor = new Date(`${startIso}T00:00:00Z`).getTime();
+      const endDayMs = new Date(`${endIso}T00:00:00Z`).getTime();
+      while (cursor <= endDayMs) {
+        const sliceEnd = Math.min(endDayMs, cursor + 1 * 86400000);
         slices.push({
           s: new Date(cursor).toISOString().slice(0, 10),
           e: new Date(sliceEnd).toISOString().slice(0, 10),
@@ -637,58 +679,95 @@ class IVRPortalSyncService {
 
     let totalIn = 0;
     let totalOut = 0;
-    let consecutiveTimeouts = 0;
+    let totalC2c = 0;
+    let needsUnfilteredFallback = daysSpan > 4.5 || daysFromNow > 4.5;
 
     try {
-      // Process most recent date slices first so recent calls are always prioritized
-      for (const slice of slices.reverse()) {
-        if (result.size >= maxRows) break;
-        const dateRange = toUsDateRange(slice.s, slice.e);
-        const remaining = maxRows - result.size;
+      if (!needsUnfilteredFallback) {
+        // Process most recent date slices first so recent calls are always prioritized
+        for (const slice of slices.reverse()) {
+          if (result.size >= maxRows) break;
+          const dateRange = toUsDateRange(slice.s, slice.e);
+          const remaining = maxRows - result.size;
 
-        // Sequential fetch prevents CodeIgniter ci_session lock contention across concurrent requests
-        const inRes = await this.fetchAjaxTable('/call_logs/ajaxdata', dateRange, remaining);
+          // Sequential fetch prevents CodeIgniter ci_session lock contention across concurrent requests
+          const inRes = await this.fetchAjaxTable('/call_logs/ajaxdata', dateRange, remaining);
+          for (const row of inRes.rows) {
+            const parsed = this.parseRow(row, 'inbound');
+            if (parsed) result.set(parsed.recordId, parsed);
+          }
+          totalIn += inRes.rows.length;
+
+          if (inRes.timedOut) {
+            needsUnfilteredFallback = true;
+            break;
+          }
+
+          const outRes = await this.fetchAjaxTable('/call_logs/ajaxdata_outgoing', dateRange, remaining);
+          for (const row of outRes.rows) {
+            const parsed = this.parseRow(row, 'outbound');
+            if (parsed && !result.has(parsed.recordId)) {
+              result.set(parsed.recordId, parsed);
+            }
+          }
+          totalOut += outRes.rows.length;
+
+          if (outRes.timedOut) {
+            needsUnfilteredFallback = true;
+            break;
+          }
+
+          const c2cRows = await this.fetchClick2CallExport(dateRange);
+          for (const row of c2cRows) {
+            const parsed = this.parseC2CRow(row);
+            if (parsed && !result.has(parsed.recordId)) {
+              result.set(parsed.recordId, parsed);
+            }
+          }
+          totalC2c += c2cRows.length;
+        }
+      }
+
+      if (needsUnfilteredFallback && result.size < maxRows) {
+        const remaining = maxRows - result.size;
+        const inRes = await this.fetchAjaxTable('/call_logs/ajaxdata', undefined, remaining, {
+          minCallTimeMs: filterMinMs > 0 ? filterMinMs : undefined,
+        });
         for (const row of inRes.rows) {
           const parsed = this.parseRow(row, 'inbound');
-          if (parsed) result.set(parsed.recordId, parsed);
+          if (parsed && this.isInRequestedWindow(parsed.callTimeIso, filterMinMs, filterMaxMs) && !result.has(parsed.recordId)) {
+            result.set(parsed.recordId, parsed);
+          }
         }
         totalIn += inRes.rows.length;
 
-        if (inRes.timedOut) {
-          consecutiveTimeouts += 1;
-          if (consecutiveTimeouts >= 1) break;
-          continue;
-        }
-
-        const outRes = await this.fetchAjaxTable('/call_logs/ajaxdata_outgoing', dateRange, remaining);
+        const outRes = await this.fetchAjaxTable('/call_logs/ajaxdata_outgoing', undefined, remaining, {
+          minCallTimeMs: filterMinMs > 0 ? filterMinMs : undefined,
+        });
         for (const row of outRes.rows) {
           const parsed = this.parseRow(row, 'outbound');
-          if (parsed && !result.has(parsed.recordId)) {
+          if (parsed && this.isInRequestedWindow(parsed.callTimeIso, filterMinMs, filterMaxMs) && !result.has(parsed.recordId)) {
             result.set(parsed.recordId, parsed);
           }
         }
         totalOut += outRes.rows.length;
 
-        if (outRes.timedOut) {
-          consecutiveTimeouts += 1;
-          if (consecutiveTimeouts >= 1) break;
-        } else {
-          consecutiveTimeouts = 0;
-        }
-
-        const c2cRows = await this.fetchClick2CallExport(dateRange);
+        const c2cRows = await this.fetchClick2CallExport();
         for (const row of c2cRows) {
           const parsed = this.parseC2CRow(row);
-          if (parsed && !result.has(parsed.recordId)) {
+          if (parsed && this.isInRequestedWindow(parsed.callTimeIso, filterMinMs, filterMaxMs) && !result.has(parsed.recordId)) {
             result.set(parsed.recordId, parsed);
           }
         }
+        totalC2c += c2cRows.length;
       }
 
       logger.info('IVR portal call log enrichment fetched', {
         inboundCount: totalIn,
         outboundCount: totalOut,
+        c2cCount: totalC2c,
         mappedTotal: result.size,
+        unfilteredFallback: needsUnfilteredFallback,
         slices: slices.length,
         range: `${startIso}..${endIso}`,
       });

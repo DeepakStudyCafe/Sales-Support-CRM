@@ -444,7 +444,14 @@ export async function syncIvrCallLogs(options?: {
       callFlowName: portal.callFlowName || entry.callFlowName,
       ivrDuration: portal.ivrDuration !== null ? portal.ivrDuration : entry.ivrDuration,
       ringDuration: portal.ringDuration !== null ? portal.ringDuration : entry.ringDuration,
-      duration: portal.answerDuration !== null && (portal.answerDuration > 0 || (entry.duration || 0) === 0) ? portal.answerDuration : entry.duration,
+      duration:
+        portal.answerDuration !== null &&
+        (portal.isClick2Call ||
+          portal.answerDuration > 0 ||
+          (entry.duration || 0) === 0 ||
+          portal.statusOutcome === 'missed')
+          ? portal.answerDuration
+          : entry.duration,
       totalDuration: portal.totalDuration !== null ? portal.totalDuration : entry.totalDuration,
       disconnectedBy: portal.disconnectedBy || entry.disconnectedBy,
       diversionNumber: portal.diversionNumber || entry.diversionNumber,
@@ -459,9 +466,11 @@ export async function syncIvrCallLogs(options?: {
     };
   });
 
-  // Include any unconsumed portal records (when portal history exceeds REST limit)
+  // Include any unconsumed portal records (when portal history exceeds REST limit),
+  // skipping unattempted Click2Call rows lacking a real call timestamp.
   for (const portal of portalMap.values()) {
     if (consumedPortalIds.has(portal.recordId) || !portal.phone) continue;
+    if (portal.isClick2Call && !portal.callTimeIso) continue;
     combinedLogs.push({
       callId: portal.recordId,
       callerNumber: portal.direction === 'inbound' ? portal.phone : '',
@@ -476,7 +485,9 @@ export async function syncIvrCallLogs(options?: {
       startTime: portal.callTimeIso || undefined,
       recordingUrl: portal.recordingUrl || undefined,
       direction: portal.direction,
-      callType: portal.direction === 'inbound' ? 'Incoming' : 'Outgoing',
+      callType: portal.isClick2Call ? 'Click2Call' : portal.direction === 'inbound' ? 'Incoming' : 'Outgoing',
+      isClick2Call: portal.isClick2Call,
+      customerAttended: portal.customerAnswered,
       callFlowName: portal.callFlowName || undefined,
       disconnectedBy: portal.disconnectedBy || undefined,
       diversionNumber: portal.diversionNumber || undefined,
@@ -632,6 +643,7 @@ export async function syncIvrCallLogs(options?: {
         (!cols.call_tag || !log.callTag || existingRow.call_tag === log.callTag) &&
         (!cols.followup_at || !parsedFollowup || Boolean(existingRow.followup_at)) &&
         (!cols.dialed_agents_json || (existingRow.dialed_agents_json || null) === dialedAgentsJson) &&
+        !(log.isClick2Call && existingRow.call_type !== 'Click2Call') &&
         !(existingRow.caller_number || '').startsWith('u') &&
         !(existingRow.customer_number || '').startsWith('u');
 
@@ -649,7 +661,7 @@ export async function syncIvrCallLogs(options?: {
           'direction = @direction',
           "caller_number = CASE WHEN caller_number LIKE 'u%' THEN ISNULL(@caller_number, caller_number) ELSE COALESCE(NULLIF(caller_number, ''), @caller_number) END",
           "customer_number = CASE WHEN customer_number LIKE 'u%' THEN ISNULL(@customer_number, customer_number) ELSE COALESCE(NULLIF(customer_number, ''), @customer_number) END",
-          'duration = CASE WHEN @duration > 0 THEN @duration ELSE duration END',
+          "duration = CASE WHEN @duration > 0 OR @status IN ('missed', 'managedbyivr') THEN @duration ELSE duration END",
           'status = @status',
           `recording_url = CASE
             WHEN @recording_url IS NOT NULL THEN @recording_url

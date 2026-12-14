@@ -1342,9 +1342,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
                         {/* 6. Recording */}
                         <td className="py-2.5 px-3 whitespace-nowrap">
                           {c.recording_url ? (
-                            <audio controls preload="none" className="h-7 w-40">
-                              <source src={c.recording_url} />
-                            </audio>
+                            <audio key={c.recording_url} controls src={c.recording_url} preload="none" className="h-7 w-40" />
                           ) : (
                             <span className="text-[11px] text-muted-foreground">-</span>
                           )}
@@ -1637,9 +1635,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
                       {/* 11. Recording */}
                       <td className="py-2.5 px-3 whitespace-nowrap">
                         {c.recording_url ? (
-                          <audio controls preload="none" className="h-7 w-40">
-                            <source src={c.recording_url} />
-                          </audio>
+                          <audio key={c.recording_url} controls src={c.recording_url} preload="none" className="h-7 w-40" />
                         ) : (
                           <span className="text-[11px] text-muted-foreground">-</span>
                         )}

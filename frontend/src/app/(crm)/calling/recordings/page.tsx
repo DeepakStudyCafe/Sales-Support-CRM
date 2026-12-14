@@ -35,7 +35,9 @@ export default function CallRecordingsPage() {
       });
 
       if (res.data.success && res.data.data) {
-        const withRecordings = res.data.data.filter((c: any) => c.recording_url);
+        const withRecordings = res.data.data.filter(
+          (c: any) => c.recording_url && !String(c.recording_url).trim().endsWith('/')
+        );
         setRecordings(withRecordings);
         if (res.data.pagination) setPagination(res.data.pagination);
       }
@@ -107,18 +109,26 @@ export default function CallRecordingsPage() {
     {
       key: 'caller_number',
       header: 'Agent / Extension',
-      render: (c) => (
-        <div className="flex flex-col text-xs">
-          <span className="font-medium text-foreground">{c.agent_name || 'Unassigned / IVR'}</span>
-          <span className="text-[11px] text-muted-foreground font-mono">
-            {c.agent_extension
-              ? `Ext ${c.agent_extension}`
-              : c.direction === 'outbound' && c.caller_number
-                ? c.caller_number
-                : c.did_number || '-'}
-          </span>
-        </div>
-      ),
+      render: (c) => {
+        const agentDisplay =
+          c.agent_name ||
+          (Array.isArray(c.dialed_agents) && c.dialed_agents.length > 0
+            ? c.dialed_agents.map((a: any) => a.name).filter(Boolean).join(', ')
+            : null) ||
+          'Unassigned / IVR';
+        return (
+          <div className="flex flex-col text-xs">
+            <span className="font-medium text-foreground">{agentDisplay}</span>
+            <span className="text-[11px] text-muted-foreground font-mono">
+              {c.agent_extension
+                ? `Ext ${c.agent_extension}`
+                : c.direction === 'outbound' && c.caller_number
+                  ? c.caller_number
+                  : c.did_number || '-'}
+            </span>
+          </div>
+        );
+      },
     },
     {
       key: 'duration',
@@ -129,7 +139,7 @@ export default function CallRecordingsPage() {
       key: 'audio',
       header: 'Audio Player',
       render: (c) => (
-        <audio controls src={c.recording_url} className="h-8 max-w-[210px]" preload="none" />
+        <audio key={c.recording_url} controls src={c.recording_url} className="h-8 max-w-[210px]" preload="none" />
       ),
     },
     {

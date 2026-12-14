@@ -1383,7 +1383,7 @@ export function buildCallHistoryFilter(req: Request, isAdmin: boolean, cols: Cal
   }
   if (req.query.quickFilter) {
     const qf = String(req.query.quickFilter);
-    if (qf === 'with_recording') where.push("c.recording_url IS NOT NULL AND LTRIM(RTRIM(c.recording_url)) <> ''");
+    if (qf === 'with_recording') where.push("c.recording_url IS NOT NULL AND LTRIM(RTRIM(c.recording_url)) <> '' AND c.recording_url NOT LIKE '%/'");
     else if (qf === 'with_transcript') where.push(cols.transcript ? "c.transcript IS NOT NULL AND LTRIM(RTRIM(c.transcript)) <> ''" : '1 = 0');
     else if (qf === 'with_analysis') where.push(cols.analysis_json ? "c.analysis_json IS NOT NULL AND LTRIM(RTRIM(c.analysis_json)) <> ''" : '1 = 0');
     else if (qf === 'blocked') where.push(BLOCKED_CALL_EXISTS_SQL);
@@ -1399,7 +1399,7 @@ export function buildCallHistoryFilter(req: Request, isAdmin: boolean, cols: Cal
     }
   }
   if (req.query.hasRecording === 'true') {
-    where.push("c.recording_url IS NOT NULL AND LTRIM(RTRIM(c.recording_url)) <> ''");
+    where.push("c.recording_url IS NOT NULL AND LTRIM(RTRIM(c.recording_url)) <> '' AND c.recording_url NOT LIKE '%/'");
   }
   if (req.query.dateFrom) {
     where.push('c.initiated_at >= @date_from');
@@ -1477,7 +1477,7 @@ const handleGetCallHistory = async (req: Request, res: Response) => {
         COUNT(1) as total,
         ISNULL(SUM(CASE WHEN (LOWER(ISNULL(c.status, '')) IN ('answered', 'completed') OR ISNULL(c.duration, 0) > 0) AND NOT ${MISSED_STATUS_SQL} THEN 1 ELSE 0 END), 0) as answeredCount,
         ISNULL(SUM(CASE WHEN ${MISSED_STATUS_SQL} THEN 1 ELSE 0 END), 0) as missedCount,
-        ISNULL(SUM(CASE WHEN c.recording_url IS NOT NULL AND LTRIM(RTRIM(c.recording_url)) <> '' THEN 1 ELSE 0 END), 0) as recordingCount,
+        ISNULL(SUM(CASE WHEN c.recording_url IS NOT NULL AND LTRIM(RTRIM(c.recording_url)) <> '' AND c.recording_url NOT LIKE '%/' THEN 1 ELSE 0 END), 0) as recordingCount,
         ISNULL(SUM(CASE WHEN (c.notes IS NOT NULL AND LTRIM(RTRIM(c.notes)) <> '') OR (c.outcome IS NOT NULL AND LTRIM(RTRIM(c.outcome)) <> '') THEN 1 ELSE 0 END), 0) as notedCount,
         ${cols.transcript ? "ISNULL(SUM(CASE WHEN c.transcript IS NOT NULL AND LTRIM(RTRIM(c.transcript)) <> '' THEN 1 ELSE 0 END), 0)" : '0'} as transcriptCount,
         ISNULL(SUM(${totalDurationExpr}), 0) as totalDurationSeconds,
@@ -1645,8 +1645,14 @@ const handleGetCallHistory = async (req: Request, res: Response) => {
 
     const { dialedAgents, agentName, agentExtension } = resolveRowAgentInfo(row, agentDirectory);
 
+    const cleanRec =
+      row.recording_url && !/\/$/i.test(String(row.recording_url).trim())
+        ? String(row.recording_url).trim()
+        : null;
+
     return {
       ...row,
+      recording_url: cleanRec,
       agent_name: agentName,
       agent_extension: agentExtension,
       total_duration: totalDuration,
