@@ -11,10 +11,6 @@ export interface UserRecord {
   last_name: string;
   role_id: string;
   role_name?: string;
-  team_id?: string;
-  team_name?: string;
-  department_id?: string;
-  department_name?: string;
   ivr_agent_id?: string;
   ivr_extension?: string;
   is_active: boolean;
@@ -92,8 +88,7 @@ export class UserRepository extends BaseRepository {
       .request()
       .input('id', sql.UniqueIdentifier, id)
       .query<UserRecord>(`
-        SELECT u.*, r.name as role_name,
-               t.name as team_name, d.name as department_name
+        SELECT u.*, r.name as role_name
         FROM users u
         JOIN roles r ON u.role_id = r.id
         WHERE u.id = @id AND u.deleted_at IS NULL
@@ -243,7 +238,7 @@ export class UserRepository extends BaseRepository {
     );
 
     const dataResult = await request.query<UserRecord>(`
-      SELECT u.*, r.name as role_name, t.name as team_name, d.name as department_name
+      SELECT u.*, r.name as role_name
       FROM users u
       JOIN roles r ON u.role_id = r.id
       ${whereClause}

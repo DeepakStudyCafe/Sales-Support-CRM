@@ -898,8 +898,7 @@ router.get('/filter-options', requirePermission('calling', 'history', 'view'), a
 
   const scopeWhere: string[] = [];
   if (!isAdmin && req.user) {
-    if (req.query.direction === 'outbound') scopeWhere.push('(c.assigned_to = @user_id OR c.assigned_to IS NULL)');
-    else scopeWhere.push("(c.assigned_to = @user_id OR c.assigned_to IS NULL OR c.direction = 'inbound')");
+    scopeWhere.push('c.assigned_to = @user_id');
   }
   if (req.query.direction) scopeWhere.push('c.direction = @direction');
   if (req.query.missedOnly === 'true') scopeWhere.push(MISSED_STATUS_SQL);
@@ -1250,11 +1249,7 @@ export function buildCallHistoryFilter(req: Request, isAdmin: boolean, cols: Cal
   const params: Array<{ name: string; type: any; value: any }> = [];
 
   if (!isAdmin && req.user) {
-    if (req.query.direction === 'outbound') {
-      where.push('(c.assigned_to = @user_id OR c.assigned_to IS NULL)');
-    } else {
-      where.push("(c.assigned_to = @user_id OR c.assigned_to IS NULL OR c.direction = 'inbound')");
-    }
+    where.push('c.assigned_to = @user_id');
     params.push({ name: 'user_id', type: sql.UniqueIdentifier, value: req.user.userId });
   }
   if (req.query.search) {
@@ -1428,8 +1423,7 @@ const handleGetCallHistory = async (req: Request, res: Response) => {
   const baseWhere: string[] = [];
   const baseParams: Array<{ name: string; type: any; value: any }> = [];
   if (!isAdmin && req.user) {
-    if (req.query.direction === 'outbound') baseWhere.push('(c.assigned_to = @user_id OR c.assigned_to IS NULL)');
-    else baseWhere.push("(c.assigned_to = @user_id OR c.assigned_to IS NULL OR c.direction = 'inbound')");
+    baseWhere.push('c.assigned_to = @user_id');
     baseParams.push({ name: 'user_id', type: sql.UniqueIdentifier, value: req.user.userId });
   }
   if (req.query.direction) {

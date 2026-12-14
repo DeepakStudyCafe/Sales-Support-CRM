@@ -144,8 +144,6 @@ export class AuthService {
         fullName: `${user.first_name || ''} ${user.last_name || ''}`.trim() || user.email,
         roleName: user.role_name ?? 'User',
         roleId: user.role_id,
-        teamId: user.team_id,
-        departmentId: user.department_id,
         ivrAgentId: user.ivr_agent_id,
         ivrExtension: user.ivr_extension,
         isActive: user.is_active,

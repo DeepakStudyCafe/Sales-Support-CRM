@@ -80,6 +80,16 @@ export default function RolesAndPermissionsPage() {
     }));
   };
 
+  const handleToggleModule = (perms: any[], grantAll: boolean) => {
+    setRolePermissions((prev) => {
+      const next = { ...prev };
+      for (const p of perms) {
+        next[p.id] = grantAll;
+      }
+      return next;
+    });
+  };
+
   const handleSavePermissions = async () => {
     const selectedRole = roles.find((r) => r.id === selectedRoleId);
     if (selectedRole?.name === 'Super Admin') {
@@ -190,12 +200,34 @@ export default function RolesAndPermissionsPage() {
         </div>
       ) : (
         <div className="space-y-6">
-          {Object.entries(groupedPermissions).map(([moduleName, perms]) => (
+          {Object.entries(groupedPermissions).map(([moduleName, perms]) => {
+            const grantedCount = isSuperAdmin
+              ? perms.length
+              : perms.filter((p) => !!rolePermissions[p.id]).length;
+            const allGranted = grantedCount === perms.length;
+
+            return (
             <Card key={moduleName}>
-              <CardHeader className="pb-3 border-b bg-muted/20">
-                <CardTitle className="text-base uppercase tracking-wider text-xs font-bold text-muted-foreground">
-                  Module: <span className="text-foreground text-sm font-semibold capitalize">{moduleName}</span> ({perms.length} Permissions)
+              <CardHeader className="pb-3 border-b bg-muted/20 flex flex-row items-center justify-between gap-2">
+                <CardTitle className="text-base uppercase tracking-wider text-xs font-bold text-muted-foreground flex items-center gap-2">
+                  <span>
+                    Module: <span className="text-foreground text-sm font-semibold capitalize">{moduleName}</span>
+                  </span>
+                  <Badge variant="secondary" className="text-[11px] font-medium">
+                    {grantedCount} / {perms.length} enabled
+                  </Badge>
                 </CardTitle>
+                {!isSuperAdmin && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => handleToggleModule(perms, !allGranted)}
+                    className="h-7 px-2.5 text-xs"
+                  >
+                    {allGranted ? 'Clear All' : 'Select All'}
+                  </Button>
+                )}
               </CardHeader>
               <CardContent className="p-0 divide-y divide-border">
                 {perms.map((perm) => {
@@ -229,7 +261,8 @@ export default function RolesAndPermissionsPage() {
                 })}
               </CardContent>
             </Card>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>
