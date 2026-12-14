@@ -12,8 +12,6 @@ const createUserSchema = z.object({
   first_name: z.string().min(1, 'First name required').max(100),
   last_name: z.string().min(1, 'Last name required').max(100),
   roleName: z.enum(['Super Admin', 'Admin', 'Sales', 'Support']),
-  team_id: z.string().uuid().optional(),
-  department_id: z.string().uuid().optional(),
   ivr_agent_id: z.string().optional(),
   ivr_extension: z.string().optional(),
   password: z.string().min(8).optional(),

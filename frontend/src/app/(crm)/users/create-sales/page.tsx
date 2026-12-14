@@ -36,8 +36,7 @@ function CreateSalesUserForm() {
     email: '',
     phone: '',
     password: '',
-    department_id: '',
-    team_id: '',
+    roleName: 'Sales',
     ivr_extension: '',
     ivr_agent_id: '',
   });
@@ -56,8 +55,7 @@ function CreateSalesUserForm() {
             email: u.email || '',
             phone: u.phone || '',
             password: '',
-            department_id: u.department_id || '',
-            team_id: u.team_id || '',
+            roleName: u.role_name || 'Sales',
             ivr_extension: u.ivr_extension || '',
             ivr_agent_id: u.ivr_agent_id || '',
           });
@@ -83,8 +81,7 @@ function CreateSalesUserForm() {
             first_name: formData.first_name,
             last_name: formData.last_name,
             phone: formData.phone || undefined,
-            department_id: formData.department_id || undefined,
-            team_id: formData.team_id || undefined,
+            roleName: formData.roleName,
             ivr_extension: formData.ivr_extension || undefined,
             ivr_agent_id: formData.ivr_agent_id || undefined,
           })
@@ -94,9 +91,7 @@ function CreateSalesUserForm() {
             email: formData.email,
             phone: formData.phone || undefined,
             password: formData.password,
-            roleName: 'Sales',
-            department_id: formData.department_id || undefined,
-            team_id: formData.team_id || undefined,
+            roleName: formData.roleName,
             ivr_extension: formData.ivr_extension || undefined,
             ivr_agent_id: formData.ivr_agent_id || undefined,
             modules: selectedModules,
@@ -203,10 +198,9 @@ function CreateSalesUserForm() {
             )}
 
             <OrgStructureSelects
-              departmentId={formData.department_id}
-              teamId={formData.team_id}
-              onChange={({ department_id, team_id }) =>
-                setFormData((prev) => ({ ...prev, department_id, team_id }))
+              roleName={formData.roleName}
+              onChange={(roleName) =>
+                setFormData((prev) => ({ ...prev, roleName }))
               }
             />
 

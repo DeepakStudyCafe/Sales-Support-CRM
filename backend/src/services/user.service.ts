@@ -13,8 +13,6 @@ export interface CreateUserDTO {
   first_name: string;
   last_name: string;
   roleName: 'Super Admin' | 'Admin' | 'Sales' | 'Support';
-  team_id?: string;
-  department_id?: string;
   ivr_agent_id?: string;
   ivr_extension?: string;
   password?: string; // If not provided, generates a temporary one
@@ -75,8 +73,6 @@ export class UserService {
       first_name: input.first_name,
       last_name: input.last_name,
       role_id: role.id,
-      team_id: input.team_id,
-      department_id: input.department_id,
       ivr_agent_id: input.ivr_agent_id,
       ivr_extension: input.ivr_extension,
       created_by: input.createdBy,
@@ -137,8 +133,6 @@ export class UserService {
       first_name: input.first_name,
       last_name: input.last_name,
       role_id: roleId,
-      team_id: input.team_id,
-      department_id: input.department_id,
       ivr_agent_id: input.ivr_agent_id,
       ivr_extension: input.ivr_extension,
     });

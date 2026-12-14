@@ -36,8 +36,6 @@ export interface CreateUserInput {
   first_name: string;
   last_name: string;
   role_id: string;
-  team_id?: string;
-  department_id?: string;
   ivr_agent_id?: string;
   ivr_extension?: string;
   created_by?: string;
@@ -98,8 +96,6 @@ export class UserRepository extends BaseRepository {
                t.name as team_name, d.name as department_name
         FROM users u
         JOIN roles r ON u.role_id = r.id
-        LEFT JOIN teams t ON u.team_id = t.id
-        LEFT JOIN departments d ON u.department_id = d.id
         WHERE u.id = @id AND u.deleted_at IS NULL
       `);
     return result.recordset[0] ?? null;
@@ -115,15 +111,13 @@ export class UserRepository extends BaseRepository {
       .input('first_name', sql.NVarChar, input.first_name)
       .input('last_name', sql.NVarChar, input.last_name)
       .input('role_id', sql.UniqueIdentifier, input.role_id)
-      .input('team_id', sql.UniqueIdentifier, input.team_id ?? null)
-      .input('department_id', sql.UniqueIdentifier, input.department_id ?? null)
       .input('ivr_agent_id', sql.NVarChar, input.ivr_agent_id ?? null)
       .input('ivr_extension', sql.NVarChar, input.ivr_extension ?? null)
       .input('created_by', sql.UniqueIdentifier, input.created_by ?? null)
       .query<UserRecord>(`
-        INSERT INTO users (email, phone, password_hash, first_name, last_name, role_id, team_id, department_id, ivr_agent_id, ivr_extension, created_by)
+        INSERT INTO users (email, phone, password_hash, first_name, last_name, role_id, ivr_agent_id, ivr_extension, created_by)
         OUTPUT INSERTED.*
-        VALUES (@email, @phone, @password_hash, @first_name, @last_name, @role_id, @team_id, @department_id, @ivr_agent_id, @ivr_extension, @created_by)
+        VALUES (@email, @phone, @password_hash, @first_name, @last_name, @role_id, @ivr_agent_id, @ivr_extension, @created_by)
       `);
     return result.recordset[0];
   }
@@ -148,14 +142,6 @@ export class UserRepository extends BaseRepository {
     if (input.role_id !== undefined) {
       setClauses.push('role_id = @role_id');
       request.input('role_id', sql.UniqueIdentifier, input.role_id);
-    }
-    if (input.team_id !== undefined) {
-      setClauses.push('team_id = @team_id');
-      request.input('team_id', sql.UniqueIdentifier, input.team_id ?? null);
-    }
-    if (input.department_id !== undefined) {
-      setClauses.push('department_id = @department_id');
-      request.input('department_id', sql.UniqueIdentifier, input.department_id ?? null);
     }
     if (input.ivr_agent_id !== undefined) {
       setClauses.push('ivr_agent_id = @ivr_agent_id');
@@ -260,8 +246,6 @@ export class UserRepository extends BaseRepository {
       SELECT u.*, r.name as role_name, t.name as team_name, d.name as department_name
       FROM users u
       JOIN roles r ON u.role_id = r.id
-      LEFT JOIN teams t ON u.team_id = t.id
-      LEFT JOIN departments d ON u.department_id = d.id
       ${whereClause}
       ORDER BY u.created_at DESC
       OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY

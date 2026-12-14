@@ -38,8 +38,7 @@ function CreateAdminForm() {
     email: '',
     phone: '',
     password: '',
-    department_id: '',
-    team_id: '',
+    roleName: 'Admin',
   });
 
   useEffect(() => {
@@ -56,8 +55,7 @@ function CreateAdminForm() {
             email: u.email || '',
             phone: u.phone || '',
             password: '',
-            department_id: u.department_id || '',
-            team_id: u.team_id || '',
+            roleName: u.role_name || 'Admin',
           });
         }
       })
@@ -81,8 +79,7 @@ function CreateAdminForm() {
             first_name: formData.first_name,
             last_name: formData.last_name,
             phone: formData.phone || undefined,
-            department_id: formData.department_id || undefined,
-            team_id: formData.team_id || undefined,
+            roleName: formData.roleName,
           })
         : await api.post('/users', {
             first_name: formData.first_name,
@@ -90,9 +87,7 @@ function CreateAdminForm() {
             email: formData.email,
             phone: formData.phone || undefined,
             password: formData.password,
-            roleName: 'Admin',
-            department_id: formData.department_id || undefined,
-            team_id: formData.team_id || undefined,
+            roleName: formData.roleName,
             modules: selectedModules,
           });
 
@@ -197,10 +192,9 @@ function CreateAdminForm() {
             )}
 
             <OrgStructureSelects
-              departmentId={formData.department_id}
-              teamId={formData.team_id}
-              onChange={({ department_id, team_id }) =>
-                setFormData((prev) => ({ ...prev, department_id, team_id }))
+              roleName={formData.roleName}
+              onChange={(roleName) =>
+                setFormData((prev) => ({ ...prev, roleName }))
               }
             />
 
