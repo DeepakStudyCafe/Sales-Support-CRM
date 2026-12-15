@@ -261,10 +261,14 @@ export function Sidebar({
   };
 
   // Filter modules based on permission
+  const SALES_RESTRICTED_MODULES = new Set(['calling', 'tickets', 'automation', 'reports', 'activities', 'activity', 'settings']);
   const filteredMenuItems = menuItems
     .map((item) => {
       if (!user) return null;
       if (user.roleName === 'Super Admin') return item;
+      if (user.roleName === 'Sales' && SALES_RESTRICTED_MODULES.has(item.module)) {
+        return null;
+      }
 
       if (item.children && item.children.length > 0) {
         const permittedChildren = item.children.filter((child) => {
