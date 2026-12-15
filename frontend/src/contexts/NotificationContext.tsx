@@ -1,11 +1,57 @@
 "use client";
 
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import { useRouter } from 'next/navigation';
 import { Notification } from '@/types/notification';
 import { notificationService } from '@/services/notification.service';
 import { useSocket } from './SocketContext';
 import { useAuth } from './AuthContext';
 import { toast } from 'sonner';
+
+function normalizeNotification(raw: any): Notification {
+  let parsedData = raw?.data;
+  if (typeof parsedData === 'string') {
+    try {
+      parsedData = JSON.parse(parsedData);
+    } catch {
+      parsedData = undefined;
+    }
+  }
+  return {
+    ...raw,
+    isRead: raw?.isRead ?? Boolean(raw?.is_read),
+    createdAt: raw?.createdAt || raw?.created_at,
+    data: parsedData,
+  };
+}
+
+export function getNotificationTargetUrl(notif: any): string | null {
+  let data = notif?.data;
+  if (typeof data === 'string') {
+    try {
+      data = JSON.parse(data);
+    } catch {
+      data = null;
+    }
+  }
+  const type = String(notif?.type || '').toLowerCase();
+  const rawUrl = typeof data?.url === 'string' ? data.url : '';
+  if (
+    type.includes('followup') ||
+    data?.entityType === 'followup' ||
+    data?.entityType === 'lead' ||
+    rawUrl.startsWith('/leads') ||
+    rawUrl.startsWith('/contact-360') ||
+    rawUrl.startsWith('/follow-ups')
+  ) {
+    return '/follow-ups';
+  }
+  if (rawUrl) return rawUrl;
+  if (data?.entityType === 'ticket' && data?.entityId) {
+    return `/tickets/${data.entityId}`;
+  }
+  return null;
+}
 
 interface NotificationContextType {
   notifications: Notification[];
@@ -13,6 +59,7 @@ interface NotificationContextType {
   isLoading: boolean;
   markAsRead: (id: string) => Promise<void>;
   markAllAsRead: () => Promise<void>;
+  removeNotification: (id: string) => Promise<void>;
   refreshNotifications: () => Promise<void>;
 }
 
@@ -22,10 +69,12 @@ const NotificationContext = createContext<NotificationContextType>({
   isLoading: false,
   markAsRead: async () => {},
   markAllAsRead: async () => {},
+  removeNotification: async () => {},
   refreshNotifications: async () => {},
 });
 
 export function NotificationProvider({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
   const { isAuthenticated } = useAuth();
   const { socket } = useSocket();
   const [notifications, setNotifications] = useState<Notification[]>([]);
@@ -38,7 +87,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     try {
       const response = await notificationService.getNotifications({ page: 1, limit: 15 });
       if (response.data.success && response.data.data) {
-        setNotifications(response.data.data);
+        setNotifications(response.data.data.map(normalizeNotification));
       }
       const countRes = await notificationService.getUnreadCount();
       if (countRes.data.success && countRes.data.data) {
@@ -55,21 +104,37 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     fetchNotifications();
   }, [fetchNotifications]);
 
+  const removeNotification = useCallback(async (id: string) => {
+    setNotifications((prev) => {
+      const target = prev.find((n) => n.id === id);
+      if (target && !target.isRead) {
+        setUnreadCount((c) => Math.max(0, c - 1));
+      }
+      return prev.filter((n) => n.id !== id);
+    });
+    try {
+      await notificationService.deleteNotification(id);
+    } catch {
+      // Ignore
+    }
+  }, []);
+
   useEffect(() => {
     if (!socket) return;
 
-    const handleNewNotification = (notif: Notification) => {
+    const handleNewNotification = (rawNotif: any) => {
+      const notif = normalizeNotification(rawNotif);
+      const targetUrl = getNotificationTargetUrl(notif);
       setNotifications((prev) => [notif, ...prev]);
       setUnreadCount((prev) => prev + 1);
-      toast(notif.title, {
+      toast.info(notif.title, {
         description: notif.body,
-        action: notif.data?.url
+        action: targetUrl
           ? {
               label: 'View',
               onClick: () => {
-                if (typeof window !== 'undefined' && notif.data?.url) {
-                  window.location.href = notif.data.url;
-                }
+                if (notif.id) void removeNotification(notif.id);
+                router.push(targetUrl);
               },
             }
           : undefined,
@@ -81,7 +146,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     return () => {
       socket.off('notification:new', handleNewNotification);
     };
-  }, [socket]);
+  }, [socket, router, removeNotification]);
 
   const markAsRead = async (id: string) => {
     try {
@@ -113,6 +178,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
         isLoading,
         markAsRead,
         markAllAsRead,
+        removeNotification,
         refreshNotifications: fetchNotifications,
       }}
     >

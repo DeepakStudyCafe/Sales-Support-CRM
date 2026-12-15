@@ -92,6 +92,12 @@ export default function LeadsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [priorityFilter, setPriorityFilter] = useState<string>('all');
+  const [assignedToFilter, setAssignedToFilter] = useState<string>('all');
+  const [sourceFilter, setSourceFilter] = useState<string>('all');
+  const [datePreset, setDatePreset] = useState<string>('all');
+  const [dateFrom, setDateFrom] = useState<string>('');
+  const [dateTo, setDateTo] = useState<string>('');
+  const [sourcesList, setSourcesList] = useState<any[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [isAllFilteredSelected, setIsAllFilteredSelected] = useState(false);
@@ -197,7 +203,41 @@ export default function LeadsPage() {
         }
       })
       .catch(() => {});
+    api
+      .get('/leads/sources')
+      .then((res) => {
+        if (res.data?.success && Array.isArray(res.data?.data)) {
+          setSourcesList(res.data.data);
+        }
+      })
+      .catch(() => {});
   }, []);
+
+  const handleDatePresetChange = (preset: string) => {
+    setDatePreset(preset);
+    const nowIst = new Date(Date.now() + 5.5 * 3600 * 1000);
+    const fmt = (d: Date) => d.toISOString().slice(0, 10);
+    if (preset === 'today') {
+      const t = fmt(nowIst);
+      setDateFrom(t);
+      setDateTo(t);
+    } else if (preset === 'yesterday') {
+      const y = new Date(nowIst.getTime() - 86400000);
+      const ys = fmt(y);
+      setDateFrom(ys);
+      setDateTo(ys);
+    } else if (preset === 'this_week') {
+      const day = nowIst.getUTCDay(); // 0=Sun..6=Sat
+      const diffToMon = day === 0 ? 6 : day - 1;
+      const mon = new Date(nowIst.getTime() - diffToMon * 86400000);
+      setDateFrom(fmt(mon));
+      setDateTo(fmt(nowIst));
+    } else {
+      setDateFrom('');
+      setDateTo('');
+    }
+    setPagination((prev) => ({ ...prev, page: 1 }));
+  };
 
   const fetchLeads = useCallback(async () => {
     setIsLoading(true);
@@ -208,6 +248,10 @@ export default function LeadsPage() {
         search: searchQuery || undefined,
         status: statusFilter !== 'all' ? statusFilter : undefined,
         priority: priorityFilter !== 'all' ? priorityFilter : undefined,
+        assignedTo: assignedToFilter !== 'all' ? assignedToFilter : undefined,
+        source: sourceFilter !== 'all' ? sourceFilter : undefined,
+        dateFrom: dateFrom || undefined,
+        dateTo: dateTo || undefined,
       });
 
       if (res.data.success && res.data.data) {
@@ -221,7 +265,7 @@ export default function LeadsPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [pagination.page, pagination.limit, searchQuery, statusFilter, priorityFilter]);
+  }, [pagination.page, pagination.limit, searchQuery, statusFilter, priorityFilter, assignedToFilter, sourceFilter, dateFrom, dateTo]);
 
   useEffect(() => {
     fetchLeads();
@@ -266,10 +310,8 @@ export default function LeadsPage() {
   }, [batchEmployeeFilter]);
 
   useEffect(() => {
-    if (activeTab === 'batches') {
-      fetchBatches();
-    }
-  }, [activeTab, fetchBatches]);
+    fetchBatches();
+  }, [fetchBatches]);
 
   useEffect(() => {
     if (selectedBatch) {
@@ -751,7 +793,7 @@ export default function LeadsPage() {
   ];
 
   return (
-    <div className="space-y-6 pb-12">
+    <div className="space-y-4">
       <PageHeader
         title="Leads Hub"
         subtitle="Manage leads, pipeline stages, and conversions"
@@ -888,6 +930,7 @@ export default function LeadsPage() {
             setPagination((prev) => ({ ...prev, page: 1 }));
           }}
           searchPlaceholder="Search by name, phone, email or company..."
+          tableWrapperClassName="min-h-[540px] max-h-[calc(100vh-210px)] overflow-auto"
           selectedIds={selectedIds}
           onSelectChange={setSelectedIds}
           onSelectAllFiltered={handleSelectAllFiltered}
@@ -915,7 +958,65 @@ export default function LeadsPage() {
               : []),
           ]}
           filterSlot={
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Select
+                value={assignedToFilter}
+                onValueChange={(val) => {
+                  setAssignedToFilter(val);
+                  setPagination((prev) => ({ ...prev, page: 1 }));
+                }}
+              >
+                <SelectTrigger className="w-[145px] h-9 text-xs">
+                  <SelectValue placeholder="Assigned Agent" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Agents</SelectItem>
+                  {usersList.map((u) => (
+                    <SelectItem key={u.id} value={u.id}>
+                      {`${u.first_name || ''} ${u.last_name || ''}`.trim() || u.email}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              <Select value={datePreset} onValueChange={handleDatePresetChange}>
+                <SelectTrigger className="w-[125px] h-9 text-xs">
+                  <SelectValue placeholder="Quick Date" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Dates</SelectItem>
+                  <SelectItem value="today">Today</SelectItem>
+                  <SelectItem value="yesterday">Yesterday</SelectItem>
+                  <SelectItem value="this_week">This Week</SelectItem>
+                </SelectContent>
+              </Select>
+
+              <div className="flex items-center gap-1.5">
+                <Input
+                  type="date"
+                  value={dateFrom}
+                  onChange={(e) => {
+                    setDateFrom(e.target.value);
+                    setDatePreset('all');
+                    setPagination((prev) => ({ ...prev, page: 1 }));
+                  }}
+                  className="h-9 w-[132px] text-xs"
+                  aria-label="From date"
+                />
+                <span className="text-xs text-muted-foreground">-</span>
+                <Input
+                  type="date"
+                  value={dateTo}
+                  onChange={(e) => {
+                    setDateTo(e.target.value);
+                    setDatePreset('all');
+                    setPagination((prev) => ({ ...prev, page: 1 }));
+                  }}
+                  className="h-9 w-[132px] text-xs"
+                  aria-label="To date"
+                />
+              </div>
+
               <Select
                 value={statusFilter}
                 onValueChange={(val) => {
@@ -939,20 +1040,22 @@ export default function LeadsPage() {
               </Select>
 
               <Select
-                value={priorityFilter}
+                value={sourceFilter}
                 onValueChange={(val) => {
-                  setPriorityFilter(val);
+                  setSourceFilter(val);
                   setPagination((prev) => ({ ...prev, page: 1 }));
                 }}
               >
-                <SelectTrigger className="w-[110px] h-9 text-xs">
-                  <SelectValue placeholder="Priority" />
+                <SelectTrigger className="w-[130px] h-9 text-xs">
+                  <SelectValue placeholder="Source" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All Priority</SelectItem>
-                  <SelectItem value="Low">Low</SelectItem>
-                  <SelectItem value="Medium">Medium</SelectItem>
-                  <SelectItem value="High">High</SelectItem>
+                  <SelectItem value="all">All Sources</SelectItem>
+                  {sourcesList.map((s) => (
+                    <SelectItem key={s.id} value={s.id}>
+                      {s.name}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>

@@ -302,10 +302,13 @@ export function QuickManageModal({
       if (entityType === 'lead') {
         // 1. Update Remarks & Status
         if (remarks.trim() || status !== entity.status || followUpDate) {
+          const isoFollowUp = followUpDate && !Number.isNaN(new Date(followUpDate).getTime())
+            ? new Date(followUpDate).toISOString()
+            : followUpDate || undefined;
           await api.patch(`/leads/${entity.id}/remarks`, {
             notes: remarks.trim(),
             status: status !== entity.status ? status : undefined,
-            followUpAt: followUpDate || undefined,
+            followUpAt: isoFollowUp,
           });
         }
 

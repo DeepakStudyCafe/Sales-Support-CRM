@@ -65,6 +65,7 @@ export interface DataTableProps<T> {
   onSearch?: (query: string) => void;
   onSort?: (column: string, order: 'asc' | 'desc') => void;
   searchPlaceholder?: string;
+  tableWrapperClassName?: string;
   search?: {
     value: string;
     onChange: (value: string) => void;
@@ -98,6 +99,7 @@ export function DataTable<T extends Record<string, any>>({
   onSearch,
   onSort,
   searchPlaceholder = 'Search records...',
+  tableWrapperClassName,
   search,
   emptyState,
   onExport,
@@ -230,7 +232,7 @@ export function DataTable<T extends Record<string, any>>({
 
       {/* Table Container with Sticky Header, Scrollable Body, and Integrated Pagination */}
       <div className="rounded-xl border bg-card shadow-sm overflow-hidden">
-        <Table wrapperClassName="max-h-[calc(100vh-300px)] overflow-auto">
+        <Table wrapperClassName={tableWrapperClassName || 'max-h-[calc(100vh-300px)] overflow-auto'}>
           <TableHeader className="sticky top-0 z-20 bg-indigo-50/95 dark:bg-slate-900/95 backdrop-blur-xs shadow-[0_1px_0_0_hsl(var(--border))]">
             <TableRow>
               {onSelectChange && (

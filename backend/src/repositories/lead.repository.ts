@@ -338,8 +338,8 @@ export class LeadRepository extends BaseRepository {
       .input('performed_by', sql.UniqueIdentifier, data.performedBy)
       .input('metadata', sql.NVarChar, data.metadata ? JSON.stringify(data.metadata) : null)
       .query(`
-        INSERT INTO lead_activities (lead_id, activity_type, description, performed_by, metadata)
-        VALUES (@lead_id, @activity_type, @description, @performed_by, @metadata)
+        INSERT INTO lead_activities (lead_id, activity_type, description, performed_by, metadata, created_at)
+        VALUES (@lead_id, @activity_type, @description, @performed_by, @metadata, GETUTCDATE())
       `);
   }
 
@@ -458,26 +458,32 @@ export class LeadRepository extends BaseRepository {
   }
 
   async updateRemarks(leadId: string, notes: string, status?: string, userId?: string): Promise<any> {
-    const pool = getPool();
-    const request = pool.request()
-      .input('id', sql.UniqueIdentifier, leadId)
-      .input('notes', sql.NVarChar, notes);
+    const cleanNotes = (notes || '').trim();
+    if (!cleanNotes && !status) {
+      return this.findById(leadId);
+    }
 
-    let query = 'UPDATE leads SET notes = @notes, updated_at = GETUTCDATE()';
+    const pool = getPool();
+    const request = pool.request().input('id', sql.UniqueIdentifier, leadId);
+    const setClauses = ['updated_at = GETUTCDATE()'];
+
+    if (cleanNotes) {
+      request.input('notes', sql.NVarChar, cleanNotes);
+      setClauses.push('notes = @notes');
+    }
     if (status) {
       request.input('status', sql.NVarChar, status);
-      query += ', status = @status';
+      setClauses.push('status = @status');
     }
-    query += ' WHERE id = @id';
 
-    await request.query(query);
+    await request.query(`UPDATE leads SET ${setClauses.join(', ')} WHERE id = @id`);
 
-    if (userId) {
+    if (userId && cleanNotes) {
       try {
         await this.addActivity({
           leadId,
           activityType: 'NOTE',
-          description: notes.trim(),
+          description: cleanNotes,
           performedBy: userId,
         });
       } catch {}

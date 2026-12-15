@@ -123,6 +123,14 @@ export class NotificationService {
       .query<{ cnt: number }>('SELECT COUNT(1) as cnt FROM notifications WHERE user_id = @user_id AND is_read = 0');
     return result.recordset[0]?.cnt ?? 0;
   }
+
+  async deleteNotification(id: string, userId: string): Promise<void> {
+    const pool = getPool();
+    await pool.request()
+      .input('id', sql.UniqueIdentifier, id)
+      .input('user_id', sql.UniqueIdentifier, userId)
+      .query('DELETE FROM notifications WHERE id = @id AND user_id = @user_id');
+  }
 }
 
 export const notificationService = new NotificationService();

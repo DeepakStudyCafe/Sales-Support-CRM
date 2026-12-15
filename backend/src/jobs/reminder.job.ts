@@ -43,28 +43,34 @@ export class ReminderEngine {
   private async checkUpcomingFollowUps(): Promise<void> {
     try {
       const pool = getPool();
-      // Find follow-ups due in the next 15 minutes where reminder has not been sent
+      // Find follow-ups whose scheduled time has arrived (or is within 1 minute) where reminder has not been sent
       const result = await pool.request().query<{
         id: string;
         title: string;
         assigned_to: string;
         scheduled_at: Date;
+        lead_id: string | null;
       }>(`
-        SELECT id, title, assigned_to, scheduled_at
+        SELECT id, title, assigned_to, scheduled_at, lead_id
         FROM follow_ups
-        WHERE status IN ('Pending', 'In Progress')
+        WHERE status IN ('Pending', 'In Progress', 'Overdue')
           AND reminder_sent = 0
-          AND scheduled_at <= DATEADD(minute, 15, GETUTCDATE())
-          AND scheduled_at >= DATEADD(minute, -5, GETUTCDATE())
+          AND scheduled_at <= DATEADD(minute, 1, GETUTCDATE())
       `);
 
       for (const item of result.recordset) {
+        const targetUrl = '/follow-ups';
         await notificationService.create({
           userId: item.assigned_to,
           type: 'followup_reminder',
-          title: 'Upcoming Follow-up Reminder',
-          body: `Task "${item.title}" is scheduled soon.`,
-          data: { entityType: 'followup', entityId: item.id, url: '/follow-ups/today' },
+          title: 'Follow-up Reminder Due',
+          body: `Scheduled callback "${item.title}" is due now.`,
+          data: {
+            entityType: item.lead_id ? 'lead' : 'followup',
+            entityId: item.lead_id || item.id,
+            followUpId: item.id,
+            url: targetUrl,
+          },
         });
 
         await pool.request()

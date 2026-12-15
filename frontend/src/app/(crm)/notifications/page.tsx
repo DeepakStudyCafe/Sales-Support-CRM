@@ -20,6 +20,7 @@ import api from '@/services/api';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
+import { getNotificationTargetUrl } from '@/contexts/NotificationContext';
 
 export default function NotificationsPage() {
   const router = useRouter();
@@ -50,27 +51,19 @@ export default function NotificationsPage() {
   }, [fetchNotifications]);
 
   const handleMarkAsRead = async (notif: any) => {
+    const targetUrl = getNotificationTargetUrl(notif);
+    setNotifications((prev) => prev.filter((n) => n.id !== notif.id));
     if (!notif.is_read) {
-      try {
-        await api.patch(`/notifications/${notif.id}/read`);
-        setNotifications((prev) =>
-          prev.map((n) => (n.id === notif.id ? { ...n, is_read: true } : n))
-        );
-        setUnreadCount((c) => Math.max(0, c - 1));
-      } catch {
-        // ignore
-      }
+      setUnreadCount((c) => Math.max(0, c - 1));
+    }
+    try {
+      await api.delete(`/notifications/${notif.id}`);
+    } catch {
+      // ignore
     }
 
-    if (notif.data) {
-      try {
-        const parsed = typeof notif.data === 'string' ? JSON.parse(notif.data) : notif.data;
-        if (parsed.url) {
-          router.push(parsed.url);
-        }
-      } catch {
-        // ignore
-      }
+    if (targetUrl) {
+      router.push(targetUrl);
     }
   };
 

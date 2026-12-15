@@ -27,6 +27,12 @@ router.patch('/:id/read', async (req: Request, res: Response) => {
   sendSuccess(res, null, 'Notification marked as read');
 });
 
+router.delete('/:id', async (req: Request, res: Response) => {
+  if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
+  await notificationService.deleteNotification(req.params.id, req.user.userId);
+  sendSuccess(res, null, 'Notification removed');
+});
+
 const handleMarkAllRead = async (req: Request, res: Response) => {
   if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
   await notificationService.markAllAsRead(req.user.userId);

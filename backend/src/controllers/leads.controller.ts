@@ -113,21 +113,44 @@ export class LeadsController {
       const { notes, status, followUpAt } = req.body;
       const updated = await leadRepository.updateRemarks(id, notes || '', status, req.user.userId);
 
-      // If scheduled follow-up was provided, schedule it in follow_ups
+      // If scheduled follow-up was provided, schedule it in follow_ups and log save-time activity
       if (followUpAt) {
-        try {
-          const pool = getPool();
-          await pool.request()
-            .input('title', sql.NVarChar, `Follow-up: ${updated?.first_name || 'Lead'}`)
-            .input('desc', sql.NVarChar, notes || 'Scheduled follow-up callback')
-            .input('sched', sql.DateTime2, new Date(followUpAt))
-            .input('assigned', sql.UniqueIdentifier, updated?.assigned_to || req.user.userId)
-            .input('lead_id', sql.UniqueIdentifier, id)
-            .query(`
-              INSERT INTO follow_ups (id, title, description, scheduled_at, assigned_to, lead_id, type, priority, status, created_at, updated_at)
-              VALUES (NEWID(), @title, @desc, @sched, @assigned, @lead_id, 'Callback', 'Medium', 'Pending', GETUTCDATE(), GETUTCDATE())
-            `);
-        } catch {}
+        const rawFollowUp = String(followUpAt).trim();
+        const hasTz = /([Zz]|[+-]\d{2}:?\d{2})$/.test(rawFollowUp);
+        const parsedFollowUp = new Date(hasTz ? rawFollowUp : `${rawFollowUp}:00+05:30`.replace(/:00:00\+05:30$/, ':00+05:30'));
+        if (!Number.isNaN(parsedFollowUp.getTime())) {
+          try {
+            const pool = getPool();
+            await pool.request()
+              .input('title', sql.NVarChar, `Follow-up: ${updated?.first_name || 'Lead'}`)
+              .input('desc', sql.NVarChar, (notes && String(notes).trim()) || 'Scheduled follow-up callback')
+              .input('sched', sql.DateTime2, parsedFollowUp)
+              .input('assigned', sql.UniqueIdentifier, updated?.assigned_to || req.user.userId)
+              .input('lead_id', sql.UniqueIdentifier, id)
+              .query(`
+                INSERT INTO follow_ups (id, title, description, scheduled_at, assigned_to, lead_id, type, priority, status, created_at, updated_at)
+                VALUES (NEWID(), @title, @desc, @sched, @assigned, @lead_id, 'Callback', 'Medium', 'Pending', GETUTCDATE(), GETUTCDATE())
+              `);
+
+            const schedIst = new Intl.DateTimeFormat('en-IN', {
+              timeZone: 'Asia/Kolkata',
+              day: '2-digit',
+              month: '2-digit',
+              year: 'numeric',
+              hour: '2-digit',
+              minute: '2-digit',
+              hour12: true,
+            }).format(parsedFollowUp);
+
+            await leadRepository.addActivity({
+              leadId: id,
+              activityType: 'FOLLOW_UP',
+              description: `Follow-up reminder scheduled for ${schedIst}`,
+              performedBy: req.user.userId,
+              metadata: { scheduledAt: parsedFollowUp.toISOString() },
+            });
+          } catch {}
+        }
       }
 
       sendSuccess(res, updated, 'Lead remarks & follow-up updated successfully');

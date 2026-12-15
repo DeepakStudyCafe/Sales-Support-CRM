@@ -2,7 +2,8 @@
 
 import React from 'react';
 import { Bell } from 'lucide-react';
-import { useNotifications } from '@/contexts/NotificationContext';
+import { useRouter } from 'next/navigation';
+import { useNotifications, getNotificationTargetUrl } from '@/contexts/NotificationContext';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -16,7 +17,16 @@ import { formatDate } from '@/lib/utils';
 import Link from 'next/link';
 
 export function NotificationBell() {
-  const { notifications, unreadCount, markAsRead, markAllAsRead } = useNotifications();
+  const router = useRouter();
+  const { notifications, unreadCount, markAllAsRead, removeNotification } = useNotifications();
+
+  const handleNotificationClick = async (n: any) => {
+    await removeNotification(n.id);
+    const targetUrl = getNotificationTargetUrl(n);
+    if (targetUrl) {
+      router.push(targetUrl);
+    }
+  };
 
   return (
     <DropdownMenu>
@@ -55,7 +65,7 @@ export function NotificationBell() {
             notifications.slice(0, 5).map((n) => (
               <DropdownMenuItem
                 key={n.id}
-                onClick={() => markAsRead(n.id)}
+                onClick={() => void handleNotificationClick(n)}
                 className={`p-3 flex flex-col items-start gap-1 cursor-pointer transition-colors ${
                   !n.isRead ? 'bg-primary/5 font-medium' : ''
                 }`}
