@@ -52,7 +52,7 @@ export const CRM_MODULES: ModulePermissionOption[] = [
     name: 'Calling, Campaigns & Dialer',
     description: 'Outbound click-to-call, call campaigns, auto-dialer queues, and call history',
     icon: PhoneCall,
-    defaultFor: ['Admin', 'Sales', 'Support'],
+    defaultFor: ['Admin', 'Support'],
   },
   {
     id: 'followups',
@@ -87,7 +87,7 @@ export const CRM_MODULES: ModulePermissionOption[] = [
     name: 'Reports & Analytics',
     description: 'View performance charts, lead conversion metrics, and call audit reports',
     icon: BarChart3,
-    defaultFor: ['Admin', 'Sales', 'Support'],
+    defaultFor: ['Admin', 'Support'],
   },
   {
     id: 'settings',

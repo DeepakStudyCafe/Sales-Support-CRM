@@ -23,6 +23,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import api from '@/services/api';
+import { useAuth } from '@/contexts/AuthContext';
 import { toast } from 'sonner';
 
 interface CreateTicketTabProps {
@@ -38,6 +39,7 @@ export function CreateTicketTab({
   initialLeadId,
   initialCustomerId,
 }: CreateTicketTabProps) {
+  const { user: currentUser } = useAuth();
   const [categories, setCategories] = useState<any[]>([]);
   const [users, setUsers] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -351,6 +353,24 @@ export function CreateTicketTab({
               {/* Contact Input Fields Container (Relative for Dropdown) */}
               <div className="relative">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  {/* Customer Name (First) */}
+                  <div className="space-y-1">
+                    <Label htmlFor="cust_name" className="text-xs font-semibold flex items-center h-4">
+                      Customer Name <span className="text-rose-500 ml-0.5">*</span>
+                    </Label>
+                    <div className="relative">
+                      <User className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground/70 pointer-events-none" />
+                      <Input
+                        id="cust_name"
+                        placeholder="e.g. Rajesh Kumar"
+                        value={formData.customerName}
+                        onChange={handleNameChange}
+                        className="h-8 text-xs bg-background pl-8"
+                        required
+                      />
+                    </div>
+                  </div>
+
                   {/* Phone Number */}
                   <div className="space-y-1">
                     <Label htmlFor="cust_phone" className="text-xs font-semibold flex items-center h-4">
@@ -398,24 +418,6 @@ export function CreateTicketTab({
                           }
                         }}
                         className="h-8 text-xs bg-background pl-8"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Customer Name */}
-                  <div className="space-y-1">
-                    <Label htmlFor="cust_name" className="text-xs font-semibold flex items-center h-4">
-                      Customer Name <span className="text-rose-500 ml-0.5">*</span>
-                    </Label>
-                    <div className="relative">
-                      <User className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground/70 pointer-events-none" />
-                      <Input
-                        id="cust_name"
-                        placeholder="e.g. Rajesh Kumar"
-                        value={formData.customerName}
-                        onChange={handleNameChange}
-                        className="h-8 text-xs bg-background pl-8"
-                        required
                       />
                     </div>
                   </div>
@@ -529,22 +531,8 @@ export function CreateTicketTab({
             </div>
 
             {/* ========================================================================= */}
-            {/* SECTION 2: TICKET SUMMARY & CATEGORY */}
+            {/* SECTION 2: CATEGORY, PRIORITY, ASSIGNMENT & TICKET SUMMARY */}
             {/* ========================================================================= */}
-            <div className="space-y-1.5">
-              <Label htmlFor="ticket_title" className="text-xs font-semibold">
-                Ticket Subject / Summary <span className="text-rose-500">*</span>
-              </Label>
-              <Input
-                id="ticket_title"
-                placeholder="e.g. Payment gateway failure on order checkout"
-                value={formData.title}
-                onChange={(e) => setFormData((prev) => ({ ...prev, title: e.target.value }))}
-                className="h-8 text-xs bg-background"
-                required
-              />
-            </div>
-
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
               {/* Category */}
               <div className="space-y-1">
@@ -586,25 +574,61 @@ export function CreateTicketTab({
                 </Select>
               </div>
 
-              {/* Assigned Executive */}
+              {/* Assigned Executive / Solve Myself */}
               <div className="space-y-1">
-                <Label className="text-xs font-semibold">Assign Support Executive</Label>
+                <div className="flex items-center justify-between gap-2">
+                  <Label className="text-xs font-semibold">Assign Support Executive</Label>
+                  {currentUser?.id && (
+                    <button
+                      type="button"
+                      onClick={() => setFormData((prev) => ({ ...prev, assignedTo: currentUser.id }))}
+                      className={`text-[10px] font-semibold px-2 py-0.5 rounded border transition-colors ${
+                        formData.assignedTo === currentUser.id
+                          ? 'bg-indigo-600 text-white border-indigo-600'
+                          : 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
+                      }`}
+                    >
+                      Solve Myself
+                    </button>
+                  )}
+                </div>
                 <Select
                   value={formData.assignedTo}
                   onValueChange={(val) => setFormData((prev) => ({ ...prev, assignedTo: val }))}
                 >
                   <SelectTrigger className="h-8 text-xs">
-                    <SelectValue placeholder="Assign to an agent..." />
+                    <SelectValue placeholder="Solve myself or assign..." />
                   </SelectTrigger>
                   <SelectContent>
-                    {users.map((u) => (
-                      <SelectItem key={u.id} value={u.id} className="text-xs">
-                        {u.first_name} {u.last_name} ({u.role_name || 'Agent'})
+                    {currentUser?.id && (
+                      <SelectItem value={currentUser.id} className="text-xs font-semibold text-indigo-600">
+                        Assign to Myself ({currentUser.fullName || currentUser.firstName || 'Me'} - I will solve)
                       </SelectItem>
-                    ))}
+                    )}
+                    {users
+                      .filter((u) => u.id !== currentUser?.id)
+                      .map((u) => (
+                        <SelectItem key={u.id} value={u.id} className="text-xs">
+                          {u.first_name} {u.last_name} ({u.role_name || 'Agent'})
+                        </SelectItem>
+                      ))}
                   </SelectContent>
                 </Select>
               </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="ticket_title" className="text-xs font-semibold">
+                Ticket Subject / Summary <span className="text-rose-500">*</span>
+              </Label>
+              <Input
+                id="ticket_title"
+                placeholder="e.g. Payment gateway failure on order checkout"
+                value={formData.title}
+                onChange={(e) => setFormData((prev) => ({ ...prev, title: e.target.value }))}
+                className="h-8 text-xs bg-background"
+                required
+              />
             </div>
 
             {/* Issue Description */}

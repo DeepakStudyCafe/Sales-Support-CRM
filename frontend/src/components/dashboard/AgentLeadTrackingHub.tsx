@@ -420,12 +420,12 @@ export function AgentLeadTrackingHub({ className }: AgentLeadTrackingHubProps) {
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-            {batches.map((b) => {
+            {batches.map((b, idx) => {
               const isSelected = selectedBatchName === b.batch_name;
               const contactedPct = b.total_leads > 0 ? Math.round(((b.contacted_count + b.converted_count) / b.total_leads) * 100) : 0;
               return (
                 <div
-                  key={b.batch_name}
+                  key={`${b.batch_name}-${idx}`}
                   onClick={() => setSelectedBatchName(isSelected ? null : b.batch_name)}
                   className={`p-3.5 rounded-xl border transition-all cursor-pointer flex flex-col justify-between space-y-3 ${
                     isSelected

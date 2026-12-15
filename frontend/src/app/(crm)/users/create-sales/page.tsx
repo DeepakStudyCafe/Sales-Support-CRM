@@ -25,9 +25,7 @@ function CreateSalesUserForm() {
     'leads',
     'opportunities',
     'customers',
-    'calling',
     'followups',
-    'reports',
   ]);
 
   const [formData, setFormData] = useState({
