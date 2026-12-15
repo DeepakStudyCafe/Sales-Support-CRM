@@ -576,22 +576,7 @@ export function CreateTicketTab({
 
               {/* Assigned Executive / Solve Myself */}
               <div className="space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <Label className="text-xs font-semibold">Assign Support Executive</Label>
-                  {currentUser?.id && (
-                    <button
-                      type="button"
-                      onClick={() => setFormData((prev) => ({ ...prev, assignedTo: currentUser.id }))}
-                      className={`text-[10px] font-semibold px-2 py-0.5 rounded border transition-colors ${
-                        formData.assignedTo === currentUser.id
-                          ? 'bg-indigo-600 text-white border-indigo-600'
-                          : 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
-                      }`}
-                    >
-                      Solve Myself
-                    </button>
-                  )}
-                </div>
+                <Label className="text-xs font-semibold">Assign Support Executive</Label>
                 <Select
                   value={formData.assignedTo}
                   onValueChange={(val) => setFormData((prev) => ({ ...prev, assignedTo: val }))}
