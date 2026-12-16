@@ -701,6 +701,19 @@ export default function LeadsPage() {
       },
     },
     {
+      key: 'nextFollowup',
+      header: 'Next Follow-up',
+      cell: (lead: Lead) => {
+        const raw = (lead as any).next_followup_at;
+        if (!raw) return <span className="text-xs text-muted-foreground/60">-</span>;
+        return (
+          <span className="text-xs font-medium text-indigo-600 dark:text-indigo-400 whitespace-nowrap">
+            {formatDate(raw)}
+          </span>
+        );
+      },
+    },
+    {
       key: 'createdAt',
       header: 'Created Date',
       sortable: true,
@@ -1382,6 +1395,7 @@ export default function LeadsPage() {
                           <th className="p-3 font-semibold">Contact Info</th>
                           <th className="p-3 font-semibold w-36">Live Status / Stage</th>
                           <th className="p-3 font-semibold">Remarks & Calling Notes</th>
+                          <th className="p-3 font-semibold">Next Follow-up</th>
                           <th className="p-3 font-semibold text-right w-44">Quick Actions</th>
                         </tr>
                       </thead>
@@ -1499,6 +1513,15 @@ export default function LeadsPage() {
                                         Edit
                                       </span>
                                     </div>
+                                  )}
+                                </td>
+                                <td className="p-3 whitespace-nowrap">
+                                  {(lead as any).next_followup_at ? (
+                                    <span className="text-xs font-medium text-indigo-600 dark:text-indigo-400">
+                                      {formatDate((lead as any).next_followup_at)}
+                                    </span>
+                                  ) : (
+                                    <span className="text-xs text-muted-foreground/60">-</span>
                                   )}
                                 </td>
                                 <td className="p-3 text-right">

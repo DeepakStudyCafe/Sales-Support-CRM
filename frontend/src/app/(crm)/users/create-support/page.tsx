@@ -23,10 +23,10 @@ function CreateSupportUserForm() {
 
   const [selectedModules, setSelectedModules] = useState<string[]>([
     'tickets',
+    'leads',
     'customers',
     'calling',
     'followups',
-    'reports',
   ]);
 
   const [formData, setFormData] = useState({

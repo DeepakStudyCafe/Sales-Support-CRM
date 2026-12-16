@@ -518,19 +518,20 @@ export function AgentLeadTrackingHub({ className }: AgentLeadTrackingHubProps) {
               <th className="py-2.5 px-3 text-left">Assigned To</th>
               <th className="py-2.5 px-3 text-center">Status</th>
               <th className="py-2.5 px-3 text-left">Remarks & Notes</th>
+              <th className="py-2.5 px-3 text-left">Next Follow-up</th>
               <th className="py-2.5 px-3 text-right">Calling & Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y">
             {isLoading ? (
               <tr>
-                <td colSpan={6} className="py-12 text-center text-muted-foreground">
+                <td colSpan={7} className="py-12 text-center text-muted-foreground">
                   Loading leads...
                 </td>
               </tr>
             ) : filteredLeads.length === 0 ? (
               <tr>
-                <td colSpan={6} className="py-12 text-center text-muted-foreground">
+                <td colSpan={7} className="py-12 text-center text-muted-foreground">
                   No leads found matching current criteria.
                 </td>
               </tr>
@@ -640,6 +641,15 @@ export function AgentLeadTrackingHub({ className }: AgentLeadTrackingHubProps) {
                   </td>
 
                   {/* Calling & Actions */}
+                  <td className="py-2.5 px-3 whitespace-nowrap">
+                    {l.next_followup_at ? (
+                      <span className="text-xs font-medium text-indigo-600 dark:text-indigo-400">
+                        {formatDate(l.next_followup_at)}
+                      </span>
+                    ) : (
+                      <span className="text-xs text-muted-foreground/60">-</span>
+                    )}
+                  </td>
                   <td className="py-2.5 px-3 text-right">
                     <div className="flex items-center justify-end gap-1.5">
                       {/* Click to Call */}

@@ -31,7 +31,7 @@ export const CRM_MODULES: ModulePermissionOption[] = [
     name: 'Sales Leads & Pipelines',
     description: 'Create, view, manage, and assign sales leads and pipelines',
     icon: Briefcase,
-    defaultFor: ['Admin', 'Sales'],
+    defaultFor: ['Admin', 'Sales', 'Support'],
   },
   {
     id: 'opportunities',
@@ -87,7 +87,7 @@ export const CRM_MODULES: ModulePermissionOption[] = [
     name: 'Reports & Analytics',
     description: 'View performance charts, lead conversion metrics, and call audit reports',
     icon: BarChart3,
-    defaultFor: ['Admin', 'Support'],
+    defaultFor: ['Admin'],
   },
   {
     id: 'settings',
