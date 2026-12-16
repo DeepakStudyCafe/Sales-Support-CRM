@@ -55,7 +55,7 @@ import { toast } from 'sonner';
 const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899'];
 
 export default function OverviewDashboardPage() {
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
   const [dateRange, setDateRange] = useState('30');
   const [stats, setStats] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -485,7 +485,7 @@ export default function OverviewDashboardPage() {
       </div>
 
       {/* Super Admin / Admin Executive Lead & Employee Status Hub */}
-      <AgentLeadTrackingHub className="mb-6" />
+      {hasPermission('leads', 'all', 'view') && <AgentLeadTrackingHub className="mb-6" />}
 
       {/* Quick Action Shortcuts */}
       <div className="rounded-xl border bg-card p-6 shadow-sm">

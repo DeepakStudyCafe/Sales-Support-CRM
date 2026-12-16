@@ -84,9 +84,10 @@ export class UserService {
     if (input.modules && input.modules.length > 0 && input.roleName !== 'Super Admin') {
       try {
         const allPerms = await roleRepository.getAllPermissions();
+        const modulesSet = new Set(['dashboard', ...input.modules]);
         for (const p of allPerms) {
           // STRICT RULE: Non-superadmin users can NEVER delete data
-          const isGranted = input.modules.includes(p.module) && p.action !== 'delete';
+          const isGranted = modulesSet.has(p.module) && p.action !== 'delete';
           await roleRepository.setUserPermissionOverride(
             user.id,
             p.id,
