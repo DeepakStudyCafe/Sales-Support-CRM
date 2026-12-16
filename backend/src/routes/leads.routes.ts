@@ -5,6 +5,7 @@ import { requirePermission } from '../middleware/permission.middleware';
 const router = Router();
 
 router.get('/stats', requirePermission('dashboard', 'overview', 'view'), (req, res) => leadsController.getDashboardStats(req, res));
+router.get('/statuses', (req, res) => leadsController.getStatuses(req, res));
 router.get('/sources', (req, res) => leadsController.getSources(req, res));
 router.post('/sources', requirePermission('leads', 'all', 'create'), (req, res) => leadsController.createSource(req, res));
 router.get('/batches', requirePermission('leads', 'all', 'view'), (req, res) => leadsController.getBatches(req, res));

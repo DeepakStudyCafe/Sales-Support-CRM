@@ -78,6 +78,7 @@ export function QuickManageModal({
   const [isEditingNotes, setIsEditingNotes] = useState(false);
   const [followUpDate, setFollowUpDate] = useState<string>('');
   const [agentsList, setAgentsList] = useState<any[]>([]);
+  const [leadStatusOptions, setLeadStatusOptions] = useState<string[]>([]);
 
   // Timeline & activities state
   const [activities, setActivities] = useState<any[]>([]);
@@ -106,6 +107,15 @@ export function QuickManageModal({
         setAgentsList(res.data.data);
       }
     }).catch(() => {});
+
+    // Fetch database-driven lead statuses
+    if (entityType === 'lead') {
+      api.get('/leads/statuses').then((res) => {
+        if (res.data?.success && Array.isArray(res.data?.data)) {
+          setLeadStatusOptions(res.data.data.map((s: any) => s.name).filter(Boolean));
+        }
+      }).catch(() => {});
+    }
 
     // Fetch entity activities
     fetchActivities();
@@ -623,10 +633,10 @@ export function QuickManageModal({
                     <SelectContent>
                       {entityType === 'lead' ? (
                         <>
-                          {LEAD_STATUS_OPTIONS.map((opt) => (
+                          {leadStatusOptions.map((opt) => (
                             <SelectItem key={opt} value={opt}>{opt}</SelectItem>
                           ))}
-                          {status && !(LEAD_STATUS_OPTIONS as readonly string[]).includes(status) && (
+                          {status && !leadStatusOptions.includes(status) && (
                             <SelectItem value={status}>{status}</SelectItem>
                           )}
                         </>

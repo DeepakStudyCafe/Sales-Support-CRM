@@ -91,6 +91,40 @@ export class LeadsController {
     sendPaginated(res, result.data, { page, limit, total: result.total, totalPages: Math.ceil(result.total / limit) });
   }
 
+  async getStatuses(req: Request, res: Response): Promise<void> {
+    try {
+      const pool = getPool();
+      await pool.request().query(`
+        IF OBJECT_ID('lead_statuses', 'U') IS NULL
+        BEGIN
+          CREATE TABLE lead_statuses (
+            id UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+            name NVARCHAR(100) NOT NULL UNIQUE,
+            sort_order INT NOT NULL DEFAULT 0,
+            is_active BIT NOT NULL DEFAULT 1,
+            created_at DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+          );
+          INSERT INTO lead_statuses (name, sort_order, is_active) VALUES
+            ('New', 1, 1),
+            ('Assigned', 2, 1),
+            ('Contacted', 3, 1),
+            ('Interested', 4, 1),
+            ('Not connected', 5, 1),
+            ('Not interested', 6, 1),
+            ('Follow-up', 7, 1),
+            ('Converted', 8, 1),
+            ('Lost', 9, 1);
+        END
+      `);
+      const result = await pool.request().query<{ id: string; name: string; sort_order: number }>(
+        'SELECT id, name, sort_order FROM lead_statuses WHERE is_active = 1 ORDER BY sort_order ASC, name ASC'
+      );
+      sendSuccess(res, result.recordset);
+    } catch (err: any) {
+      sendError(res, err.message, 500);
+    }
+  }
+
   async getBatches(req: Request, res: Response): Promise<void> {
     if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
     try {
