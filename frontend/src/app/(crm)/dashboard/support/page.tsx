@@ -10,13 +10,16 @@ import {
   DashboardAgentOption,
   DatePresetValue,
   buildDateQueryParams,
+  formatCardDateRange,
 } from '@/components/dashboard/DashboardFilterBar';
+import { DataTable, ColumnDef } from '@/components/tables/DataTable';
 import { StatusBadge } from '@/components/shared/StatusBadge';
 import { PriorityBadge } from '@/components/shared/PriorityBadge';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useAuth } from '@/contexts/AuthContext';
 import api from '@/services/api';
+import { PaginationMeta } from '@/types/api';
 import { formatDate } from '@/lib/utils';
 import {
   Headphones,
@@ -48,12 +51,21 @@ export default function SupportDashboardPage() {
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [priorityFilter, setPriorityFilter] = useState<string>('all');
   const [categoryId, setCategoryId] = useState<string>('all');
+  const [tableSearch, setTableSearch] = useState<string>('');
 
   const [agents, setAgents] = useState<DashboardAgentOption[]>([]);
   const [categories, setCategories] = useState<Array<{ id: string; name: string }>>([]);
 
   const [stats, setStats] = useState<any>(null);
+  const [tickets, setTickets] = useState<any[]>([]);
+  const [pagination, setPagination] = useState<PaginationMeta>({
+    page: 1,
+    limit: 10,
+    total: 0,
+    totalPages: 1,
+  });
   const [isLoading, setIsLoading] = useState(true);
+  const [isTableLoading, setIsTableLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -74,7 +86,7 @@ export default function SupportDashboardPage() {
       .catch(() => {});
   }, [isAdmin]);
 
-  const loadData = useCallback(async () => {
+  const loadStats = useCallback(async () => {
     setIsLoading(true);
     setLoadError(null);
     try {
@@ -96,9 +108,52 @@ export default function SupportDashboardPage() {
     }
   }, [datePreset, dateFrom, dateTo, isAdmin, assignedTo, statusFilter, priorityFilter, categoryId]);
 
+  const loadTicketsTable = useCallback(async () => {
+    setIsTableLoading(true);
+    try {
+      const dateParams = buildDateQueryParams(datePreset, dateFrom, dateTo);
+      const params: Record<string, any> = {
+        ...dateParams,
+        page: pagination.page,
+        limit: pagination.limit,
+      };
+      if (isAdmin && assignedTo !== 'all') params.assignedTo = assignedTo;
+      if (statusFilter !== 'all') params.status = statusFilter;
+      if (priorityFilter !== 'all') params.priority = priorityFilter;
+      if (categoryId !== 'all') params.categoryId = categoryId;
+      if (tableSearch.trim()) params.search = tableSearch.trim();
+
+      const res = await api.get('/tickets', { params });
+      if (res.data?.success && Array.isArray(res.data?.data)) {
+        setTickets(res.data.data);
+        if (res.data.pagination) setPagination(res.data.pagination);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setIsTableLoading(false);
+    }
+  }, [
+    datePreset,
+    dateFrom,
+    dateTo,
+    pagination.page,
+    pagination.limit,
+    isAdmin,
+    assignedTo,
+    statusFilter,
+    priorityFilter,
+    categoryId,
+    tableSearch,
+  ]);
+
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    loadStats();
+  }, [loadStats]);
+
+  useEffect(() => {
+    loadTicketsTable();
+  }, [loadTicketsTable]);
 
   const handleReset = () => {
     setDatePreset('all');
@@ -108,6 +163,8 @@ export default function SupportDashboardPage() {
     setStatusFilter('all');
     setPriorityFilter('all');
     setCategoryId('all');
+    setTableSearch('');
+    setPagination((prev) => ({ ...prev, page: 1 }));
   };
 
   const activeFilterCount = [
@@ -116,6 +173,7 @@ export default function SupportDashboardPage() {
     statusFilter !== 'all',
     priorityFilter !== 'all',
     categoryId !== 'all',
+    tableSearch.trim() !== '',
   ].filter(Boolean).length;
 
   const total = Number(stats?.total || 0);
@@ -125,10 +183,61 @@ export default function SupportDashboardPage() {
   const resolved = Number(stats?.resolved || 0);
   const overdue = Number(stats?.overdue || 0);
   const slaPct = stats?.sla_compliance_pct ?? 100;
+  const ticketRangeLabel = formatCardDateRange(stats?.dateRange, dateFrom, dateTo);
 
   const byPriority: Array<{ priority: string; count: number }> = Array.isArray(stats?.byPriority) ? stats.byPriority : [];
   const byCategory: Array<{ category: string; count: number }> = Array.isArray(stats?.byCategory) ? stats.byCategory : [];
-  const recentTickets: any[] = Array.isArray(stats?.recentTickets) ? stats.recentTickets : [];
+
+  const columns: ColumnDef<any>[] = [
+    {
+      key: 'ticket_number',
+      header: 'Ticket #',
+      cell: (t: any) => (
+        <Link href="/tickets" className="font-mono font-semibold text-indigo-600 dark:text-indigo-400 hover:underline whitespace-nowrap">
+          {t.ticket_number}
+        </Link>
+      ),
+    },
+    {
+      key: 'title',
+      header: 'Subject',
+      cell: (t: any) => <span className="font-medium text-foreground truncate max-w-[220px] inline-block">{t.title}</span>,
+    },
+    {
+      key: 'customer_name',
+      header: 'Customer',
+      cell: (t: any) => <span className="text-muted-foreground whitespace-nowrap">{t.customer_name || '-'}</span>,
+    },
+    {
+      key: 'category_name',
+      header: 'Category',
+      cell: (t: any) => <span className="text-muted-foreground whitespace-nowrap">{t.category_name || '-'}</span>,
+    },
+    {
+      key: 'priority',
+      header: 'Priority',
+      cell: (t: any) => <PriorityBadge priority={t.priority} />,
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      cell: (t: any) => <StatusBadge status={t.status} />,
+    },
+    {
+      key: 'assigned_to_name',
+      header: 'Assigned To',
+      cell: (t: any) => <span className="text-foreground whitespace-nowrap">{t.assigned_to_name || 'Unassigned'}</span>,
+    },
+    {
+      key: 'resolution_due_at',
+      header: 'SLA Due',
+      cell: (t: any) => (
+        <span className="text-muted-foreground whitespace-nowrap">
+          {t.resolution_due_at ? formatDate(t.resolution_due_at) : '-'}
+        </span>
+      ),
+    },
+  ];
 
   return (
     <div className="space-y-5 pb-10">
@@ -161,23 +270,42 @@ export default function SupportDashboardPage() {
           setDatePreset(p);
           setDateFrom(df);
           setDateTo(dt);
+          setPagination((prev) => ({ ...prev, page: 1 }));
         }}
         dateFrom={dateFrom}
         dateTo={dateTo}
-        onDateFromChange={setDateFrom}
-        onDateToChange={setDateTo}
+        onDateFromChange={(v) => {
+          setDateFrom(v);
+          setPagination((prev) => ({ ...prev, page: 1 }));
+        }}
+        onDateToChange={(v) => {
+          setDateTo(v);
+          setPagination((prev) => ({ ...prev, page: 1 }));
+        }}
         showAgentFilter={isAdmin}
         agents={agents}
         selectedAgent={assignedTo}
-        onAgentChange={setAssignedTo}
+        onAgentChange={(v) => {
+          setAssignedTo(v);
+          setPagination((prev) => ({ ...prev, page: 1 }));
+        }}
         agentLabel="All Support Agents"
         activeFilterCount={activeFilterCount}
         onReset={handleReset}
-        onRefresh={loadData}
-        isLoading={isLoading}
+        onRefresh={() => {
+          loadStats();
+          loadTicketsTable();
+        }}
+        isLoading={isLoading || isTableLoading}
         extraFilters={
           <>
-            <Select value={statusFilter} onValueChange={setStatusFilter}>
+            <Select
+              value={statusFilter}
+              onValueChange={(v) => {
+                setStatusFilter(v);
+                setPagination((prev) => ({ ...prev, page: 1 }));
+              }}
+            >
               <SelectTrigger className="h-8 w-[145px] text-xs bg-background">
                 <SelectValue placeholder="Ticket Status" />
               </SelectTrigger>
@@ -191,7 +319,13 @@ export default function SupportDashboardPage() {
               </SelectContent>
             </Select>
 
-            <Select value={priorityFilter} onValueChange={setPriorityFilter}>
+            <Select
+              value={priorityFilter}
+              onValueChange={(v) => {
+                setPriorityFilter(v);
+                setPagination((prev) => ({ ...prev, page: 1 }));
+              }}
+            >
               <SelectTrigger className="h-8 w-[135px] text-xs bg-background">
                 <SelectValue placeholder="Priority" />
               </SelectTrigger>
@@ -203,7 +337,13 @@ export default function SupportDashboardPage() {
               </SelectContent>
             </Select>
 
-            <Select value={categoryId} onValueChange={setCategoryId}>
+            <Select
+              value={categoryId}
+              onValueChange={(v) => {
+                setCategoryId(v);
+                setPagination((prev) => ({ ...prev, page: 1 }));
+              }}
+            >
               <SelectTrigger className="h-8 w-[150px] text-xs bg-background">
                 <SelectValue placeholder="Category" />
               </SelectTrigger>
@@ -221,7 +361,7 @@ export default function SupportDashboardPage() {
       {loadError && (
         <div className="p-3 rounded-lg border border-destructive/40 bg-card flex items-center justify-between text-xs text-destructive">
           <span className="flex items-center gap-2"><AlertTriangle className="h-4 w-4" />{loadError}</span>
-          <Button variant="outline" size="sm" onClick={loadData}>Retry</Button>
+          <Button variant="outline" size="sm" onClick={loadStats}>Retry</Button>
         </div>
       )}
 
@@ -266,6 +406,7 @@ export default function SupportDashboardPage() {
         <ChartCard
           title="Tickets by Priority"
           description="Urgency distribution across active and historical tickets"
+          dateRangeLabel={ticketRangeLabel}
           isLoading={isLoading}
         >
           {byPriority.length > 0 ? (
@@ -296,6 +437,7 @@ export default function SupportDashboardPage() {
         <ChartCard
           title="Tickets by Category"
           description="Support request breakdown by issue category"
+          dateRangeLabel={ticketRangeLabel}
           isLoading={isLoading}
         >
           {byCategory.length > 0 ? (
@@ -323,62 +465,40 @@ export default function SupportDashboardPage() {
         </ChartCard>
       </div>
 
-      {/* Live Ticket Queue Snapshot */}
-      <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-card shadow-xs overflow-hidden">
-        <div className="flex items-center justify-between px-4 py-3 border-b border-border/60">
+      {/* Full Paginated Support Ticket Queue */}
+      <div className="space-y-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-card p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+        <div className="flex items-center justify-between">
           <div>
             <h3 className="text-sm font-semibold text-foreground">Support Ticket Queue</h3>
-            <p className="text-[11px] text-muted-foreground">Priority & SLA-ordered tickets matching your filters</p>
+            <p className="text-[11px] text-muted-foreground">Live paginated tickets matching your active dashboard filters</p>
           </div>
           <Link href="/tickets" className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1">
             Open Full Queue <ArrowRight className="h-3.5 w-3.5" />
           </Link>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs border-collapse">
-            <thead className="bg-indigo-50/90 dark:bg-slate-900/90 border-b border-border text-indigo-700 dark:text-indigo-300">
-              <tr>
-                <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Ticket #</th>
-                <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Subject</th>
-                <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Customer</th>
-                <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Category</th>
-                <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Priority</th>
-                <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Status</th>
-                <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Assigned To</th>
-                <th className="px-3 py-2.5 font-semibold whitespace-nowrap">SLA Due</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/60 [&>tr:nth-child(odd)]:bg-white [&>tr:nth-child(even)]:bg-slate-50/80 dark:[&>tr:nth-child(odd)]:bg-slate-950 dark:[&>tr:nth-child(even)]:bg-slate-900/40">
-              {isLoading ? (
-                <tr>
-                  <td colSpan={8} className="px-4 py-8 text-center text-muted-foreground">Loading support tickets...</td>
-                </tr>
-              ) : recentTickets.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="px-4 py-8 text-center text-muted-foreground">No tickets found for current filters.</td>
-                </tr>
-              ) : (
-                recentTickets.map((t) => (
-                  <tr key={t.id} className="hover:bg-muted/30 transition-colors">
-                    <td className="px-3 py-2.5 font-mono font-semibold text-indigo-600 dark:text-indigo-400 whitespace-nowrap">
-                      <Link href="/tickets" className="hover:underline">{t.ticket_number}</Link>
-                    </td>
-                    <td className="px-3 py-2.5 font-medium text-foreground max-w-xs truncate">{t.title}</td>
-                    <td className="px-3 py-2.5 text-muted-foreground whitespace-nowrap">{t.customer_name || '-'}</td>
-                    <td className="px-3 py-2.5 text-muted-foreground whitespace-nowrap">{t.category_name || '-'}</td>
-                    <td className="px-3 py-2.5 whitespace-nowrap"><PriorityBadge priority={t.priority} /></td>
-                    <td className="px-3 py-2.5 whitespace-nowrap"><StatusBadge status={t.status} /></td>
-                    <td className="px-3 py-2.5 text-foreground whitespace-nowrap">{t.assigned_to_name || 'Unassigned'}</td>
-                    <td className="px-3 py-2.5 text-muted-foreground whitespace-nowrap">
-                      {t.resolution_due_at ? formatDate(t.resolution_due_at) : '-'}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          columns={columns}
+          data={tickets}
+          pagination={pagination}
+          isLoading={isTableLoading}
+          tableWrapperClassName="max-h-[380px] overflow-auto"
+          onPageChange={(page) => setPagination((prev) => ({ ...prev, page }))}
+          onLimitChange={(limit) => setPagination((prev) => ({ ...prev, limit, page: 1 }))}
+          search={{
+            value: tableSearch,
+            onChange: (val) => {
+              setTableSearch(val);
+              setPagination((prev) => ({ ...prev, page: 1 }));
+            },
+            placeholder: 'Search ticket #, subject, customer...',
+          }}
+          emptyState={{
+            icon: Headphones,
+            title: 'No matching tickets found',
+            description: 'Try changing your date range, status, priority, or category filter.',
+          }}
+        />
       </div>
 
       {/* Helpdesk Shortcuts */}

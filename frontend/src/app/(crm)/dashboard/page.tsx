@@ -10,6 +10,7 @@ import {
   DashboardAgentOption,
   DatePresetValue,
   buildDateQueryParams,
+  formatCardDateRange,
 } from '@/components/dashboard/DashboardFilterBar';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -164,7 +165,13 @@ export default function OverviewDashboardPage() {
   const calls = stats?.calls || {};
   const followUps = stats?.followUps || {};
   const tickets = stats?.tickets || {};
+  const moduleRanges = stats?.moduleRanges || {};
   const leadSourcesCount = Array.isArray(stats?.leadSourceBreakdown) ? stats.leadSourceBreakdown.length : 0;
+
+  const leadsRangeLabel = formatCardDateRange(moduleRanges.leads, dateFrom, dateTo);
+  const callsRangeLabel = formatCardDateRange(moduleRanges.calls, dateFrom, dateTo);
+  const ticketsRangeLabel = formatCardDateRange(moduleRanges.tickets, dateFrom, dateTo);
+  const followUpsRangeLabel = formatCardDateRange(moduleRanges.followUps, dateFrom, dateTo);
 
   const totalLeads = Number(leads.total_leads || 0);
   const convertedLeads = Number(leads.converted_leads || 0);
@@ -329,6 +336,7 @@ export default function OverviewDashboardPage() {
           subtitle="Pipeline volume, active stages, and lead conversions"
           icon={Users}
           iconClassName="text-blue-600 dark:text-blue-400"
+          dateRangeLabel={leadsRangeLabel}
           primaryHref="/dashboard/sales"
           primaryLabel="Sales Dashboard"
           secondaryHref="/leads"
@@ -378,6 +386,7 @@ export default function OverviewDashboardPage() {
             subtitle="Inbound, outbound, answered, and IVR handling"
             icon={PhoneCall}
             iconClassName="text-emerald-600 dark:text-emerald-400"
+            dateRangeLabel={callsRangeLabel}
             primaryHref="/dashboard/calling"
             primaryLabel="Calling Dashboard"
             secondaryHref="/calling/history"
@@ -428,6 +437,7 @@ export default function OverviewDashboardPage() {
             subtitle="Ticket queue status, resolution rate, and SLA tracking"
             icon={Headphones}
             iconClassName="text-violet-600 dark:text-violet-400"
+            dateRangeLabel={ticketsRangeLabel}
             primaryHref="/dashboard/support"
             primaryLabel="Support Dashboard"
             secondaryHref="/tickets"
@@ -477,6 +487,7 @@ export default function OverviewDashboardPage() {
           subtitle="Scheduled callbacks, overdue tasks, and active accounts"
           icon={CalendarCheck}
           iconClassName="text-amber-600 dark:text-amber-400"
+          dateRangeLabel={followUpsRangeLabel}
           primaryHref="/follow-ups"
           primaryLabel="Follow-ups"
           secondaryHref="/customers"
@@ -539,6 +550,7 @@ export default function OverviewDashboardPage() {
                   ? 'Answered vs Missed call volume (latest 30 active days)'
                   : 'Distribution across lead sources'
             }
+            dateRangeLabel={trendMode === 'calls' ? callsRangeLabel : leadsRangeLabel}
             isLoading={isLoading}
             actionSlot={
               <div className="inline-flex items-center rounded-lg border border-border bg-background p-0.5 text-[11px]">
@@ -657,6 +669,7 @@ export default function OverviewDashboardPage() {
         <ChartCard
           title="Lead Status Distribution"
           description="Exact stage breakdown across filtered leads"
+          dateRangeLabel={leadsRangeLabel}
           isLoading={isLoading}
         >
           <div className="h-72 w-full flex flex-col justify-between">
@@ -714,7 +727,18 @@ export default function OverviewDashboardPage() {
       </div>
 
       {/* Super Admin / Admin Executive Lead & Employee Status Hub */}
-      {hasPermission('leads', 'all', 'view') && <AgentLeadTrackingHub />}
+      {hasPermission('leads', 'all', 'view') && (
+        <AgentLeadTrackingHub
+          dateRangeLabel={leadsRangeLabel}
+          externalFilters={{
+            dateFrom,
+            dateTo,
+            assignedTo,
+            sourceId,
+            leadStatus,
+          }}
+        />
+      )}
     </div>
   );
 }

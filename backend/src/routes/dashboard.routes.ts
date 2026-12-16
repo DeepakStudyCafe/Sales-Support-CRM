@@ -175,6 +175,8 @@ router.get('/overview', requirePermission('dashboard', 'overview', 'view'), asyn
         not_interested_leads: number;
         converted_leads: number;
         lost_leads: number;
+        min_date: Date | null;
+        max_date: Date | null;
       }>(`
         SELECT
           COUNT(1) as total_leads,
@@ -183,7 +185,9 @@ router.get('/overview', requirePermission('dashboard', 'overview', 'view'), asyn
           ISNULL(SUM(CASE WHEN l.status = 'Not connected' THEN 1 ELSE 0 END), 0) as not_connected_leads,
           ISNULL(SUM(CASE WHEN l.status = 'Not interested' THEN 1 ELSE 0 END), 0) as not_interested_leads,
           ISNULL(SUM(CASE WHEN l.status IN ('Converted','Won') THEN 1 ELSE 0 END), 0) as converted_leads,
-          ISNULL(SUM(CASE WHEN l.status = 'Lost' THEN 1 ELSE 0 END), 0) as lost_leads
+          ISNULL(SUM(CASE WHEN l.status = 'Lost' THEN 1 ELSE 0 END), 0) as lost_leads,
+          MIN(l.created_at) as min_date,
+          MAX(l.created_at) as max_date
         FROM leads l ${leadWhere}
       `),
       bindBase().query<{ status: string; count: number }>(`
@@ -208,6 +212,8 @@ router.get('/overview', requirePermission('dashboard', 'overview', 'view'), asyn
         inbound_calls: number;
         outbound_calls: number;
         avg_talk_duration: number;
+        min_date: Date | null;
+        max_date: Date | null;
       }>(`
         SELECT
           COUNT(1) as total_calls,
@@ -216,11 +222,13 @@ router.get('/overview', requirePermission('dashboard', 'overview', 'view'), asyn
           ISNULL(SUM(CASE WHEN LOWER(ISNULL(c.status, '')) IN ('managedbyivr','managed_by_ivr') THEN 1 ELSE 0 END), 0) as managed_by_ivr,
           ISNULL(SUM(CASE WHEN LOWER(ISNULL(c.direction, '')) = 'inbound' THEN 1 ELSE 0 END), 0) as inbound_calls,
           ISNULL(SUM(CASE WHEN LOWER(ISNULL(c.direction, '')) = 'outbound' THEN 1 ELSE 0 END), 0) as outbound_calls,
-          ISNULL(AVG(CASE WHEN LOWER(ISNULL(c.status, '')) IN ('answered','completed') AND ISNULL(c.duration, 0) > 0 THEN CAST(c.duration AS FLOAT) END), 0) as avg_talk_duration
+          ISNULL(AVG(CASE WHEN LOWER(ISNULL(c.status, '')) IN ('answered','completed') AND ISNULL(c.duration, 0) > 0 THEN CAST(c.duration AS FLOAT) END), 0) as avg_talk_duration,
+          MIN(c.initiated_at) as min_date,
+          MAX(c.initiated_at) as max_date
         FROM calls c ${callWhere}
       `),
-      bindBase().query<{ total: number }>(`
-        SELECT COUNT(1) as total FROM customers ${custWhere}
+      bindBase().query<{ total: number; min_date: Date | null; max_date: Date | null }>(`
+        SELECT COUNT(1) as total, MIN(created_at) as min_date, MAX(created_at) as max_date FROM customers ${custWhere}
       `),
       bindBase().query<{
         total: number;
@@ -228,6 +236,8 @@ router.get('/overview', requirePermission('dashboard', 'overview', 'view'), asyn
         overdue: number;
         completed: number;
         pending: number;
+        min_date: Date | null;
+        max_date: Date | null;
       }>(`
         SELECT
           COUNT(1) as total,
@@ -239,7 +249,9 @@ router.get('/overview', requirePermission('dashboard', 'overview', 'view'), asyn
             WHEN (status = 'Overdue' OR (scheduled_at < GETUTCDATE() AND status IN ('Pending', 'In Progress')))
             THEN 1 ELSE 0 END), 0) as overdue,
           ISNULL(SUM(CASE WHEN status = 'Completed' THEN 1 ELSE 0 END), 0) as completed,
-          ISNULL(SUM(CASE WHEN status IN ('Pending', 'In Progress') THEN 1 ELSE 0 END), 0) as pending
+          ISNULL(SUM(CASE WHEN status IN ('Pending', 'In Progress') THEN 1 ELSE 0 END), 0) as pending,
+          MIN(scheduled_at) as min_date,
+          MAX(scheduled_at) as max_date
         FROM follow_ups ${fuWhere}
       `),
       bindBase().query<{
@@ -249,6 +261,8 @@ router.get('/overview', requirePermission('dashboard', 'overview', 'view'), asyn
         waiting: number;
         resolved: number;
         overdue: number;
+        min_date: Date | null;
+        max_date: Date | null;
       }>(`
         SELECT
           COUNT(1) as total,
@@ -256,7 +270,9 @@ router.get('/overview', requirePermission('dashboard', 'overview', 'view'), asyn
           ISNULL(SUM(CASE WHEN status = 'In Progress' THEN 1 ELSE 0 END), 0) as in_progress,
           ISNULL(SUM(CASE WHEN status = 'Waiting for Customer' THEN 1 ELSE 0 END), 0) as waiting,
           ISNULL(SUM(CASE WHEN status IN ('Resolved', 'Closed') THEN 1 ELSE 0 END), 0) as resolved,
-          ISNULL(SUM(CASE WHEN resolution_due_at < GETUTCDATE() AND status NOT IN ('Resolved', 'Closed') THEN 1 ELSE 0 END), 0) as overdue
+          ISNULL(SUM(CASE WHEN resolution_due_at < GETUTCDATE() AND status NOT IN ('Resolved', 'Closed') THEN 1 ELSE 0 END), 0) as overdue,
+          MIN(created_at) as min_date,
+          MAX(created_at) as max_date
         FROM tickets ${ticketWhere}
       `),
       bindBase().query<{
@@ -308,15 +324,42 @@ router.get('/overview', requirePermission('dashboard', 'overview', 'view'), asyn
         missed: row.missed,
       }));
 
+    const leadRow = leadsResult.recordset[0];
+    const callRow = callsResult.recordset[0];
+    const custRow = customersResult.recordset[0];
+    const fuRow = fuResult.recordset[0];
+    const ticketRow = ticketsResult.recordset[0];
+
+    const pickMinDate = (...dates: Array<Date | null | undefined>) => {
+      const valid = dates.filter((d): d is Date => !!d && !Number.isNaN(new Date(d).getTime())).map((d) => new Date(d));
+      if (valid.length === 0) return null;
+      return new Date(Math.min(...valid.map((d) => d.getTime())));
+    };
+    const pickMaxDate = (...dates: Array<Date | null | undefined>) => {
+      const valid = dates.filter((d): d is Date => !!d && !Number.isNaN(new Date(d).getTime())).map((d) => new Date(d));
+      if (valid.length === 0) return null;
+      return new Date(Math.max(...valid.map((d) => d.getTime())));
+    };
+
     sendSuccess(res, {
       dateRangeActive: useDateRange,
-      leads: leadsResult.recordset[0] ?? {},
+      moduleRanges: {
+        leads: { minDate: leadRow?.min_date ?? null, maxDate: leadRow?.max_date ?? null },
+        calls: { minDate: callRow?.min_date ?? null, maxDate: callRow?.max_date ?? null },
+        tickets: { minDate: ticketRow?.min_date ?? null, maxDate: ticketRow?.max_date ?? null },
+        followUps: {
+          minDate: pickMinDate(fuRow?.min_date, custRow?.min_date),
+          maxDate: pickMaxDate(fuRow?.max_date, custRow?.max_date),
+        },
+        customers: { minDate: custRow?.min_date ?? null, maxDate: custRow?.max_date ?? null },
+      },
+      leads: leadRow ?? {},
       leadStatusBreakdown: leadStatusResult.recordset ?? [],
       leadSourceBreakdown: leadSourceResult.recordset ?? [],
-      calls: callsResult.recordset[0] ?? {},
-      customers: customersResult.recordset[0]?.total ?? 0,
-      followUps: fuResult.recordset[0] ?? {},
-      tickets: ticketsResult.recordset[0] ?? {},
+      calls: callRow ?? {},
+      customers: custRow?.total ?? 0,
+      followUps: fuRow ?? {},
+      tickets: ticketRow ?? {},
       opportunities: oppsResult.recordset[0] ?? { total_deals: 0, open_value: 0, won_deals: 0, won_value: 0 },
       leadTrend,
       callTrend,
@@ -559,6 +602,8 @@ router.get('/calling', requirePermission('dashboard', 'overview', 'view'), async
         click2call: number;
         avg_duration: number;
         total_duration_sec: number;
+        min_date: Date | null;
+        max_date: Date | null;
       }>(`
         SELECT
           COUNT(1) as total,
@@ -570,7 +615,9 @@ router.get('/calling', requirePermission('dashboard', 'overview', 'view'), async
           ISNULL(SUM(CASE WHEN LOWER(ISNULL(c.direction, '')) = 'outbound' THEN 1 ELSE 0 END), 0) as outbound,
           ${cols.call_type ? "ISNULL(SUM(CASE WHEN c.call_type IN ('Click2Call', 'CTC', 'click_to_call') THEN 1 ELSE 0 END), 0)" : '0'} as click2call,
           ISNULL(AVG(CASE WHEN LOWER(ISNULL(c.status, '')) IN ('answered','completed') AND ISNULL(c.duration, 0) > 0 THEN CAST(c.duration as FLOAT) END), 0) as avg_duration,
-          ISNULL(SUM(CASE WHEN LOWER(ISNULL(c.status, '')) IN ('answered','completed') THEN ISNULL(c.duration, 0) ELSE 0 END), 0) as total_duration_sec
+          ISNULL(SUM(CASE WHEN LOWER(ISNULL(c.status, '')) IN ('answered','completed') THEN ISNULL(c.duration, 0) ELSE 0 END), 0) as total_duration_sec,
+          MIN(c.initiated_at) as min_date,
+          MAX(c.initiated_at) as max_date
         FROM calls c ${whereSql}
       `),
       bind().query<{
@@ -712,8 +759,10 @@ router.get('/calling', requirePermission('dashboard', 'overview', 'view'), async
       },
     };
 
+    const sumRow = summaryRes.recordset[0];
     sendSuccess(res, {
-      summary: summaryRes.recordset[0] ?? {
+      dateRange: { minDate: sumRow?.min_date ?? null, maxDate: sumRow?.max_date ?? null },
+      summary: sumRow ?? {
         total: 0, answered: 0, missed: 0, managed_by_ivr: 0, failed: 0,
         inbound: 0, outbound: 0, click2call: 0, avg_duration: 0, total_duration_sec: 0,
       },

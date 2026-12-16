@@ -31,6 +31,7 @@ import {
   Copy,
   Info,
   SlidersHorizontal,
+  Calendar,
 } from 'lucide-react';
 import api from '@/services/api';
 import { leadService } from '@/services/lead.service';
@@ -38,19 +39,34 @@ import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import { formatDate } from '@/lib/utils';
 
-interface AgentLeadTrackingHubProps {
-  className?: string;
+export interface AgentHubExternalFilters {
+  dateFrom?: string;
+  dateTo?: string;
+  assignedTo?: string;
+  sourceId?: string;
+  leadStatus?: string;
 }
 
-export function AgentLeadTrackingHub({ className }: AgentLeadTrackingHubProps) {
+interface AgentLeadTrackingHubProps {
+  className?: string;
+  externalFilters?: AgentHubExternalFilters;
+  dateRangeLabel?: string;
+}
+
+export function AgentLeadTrackingHub({
+  className,
+  externalFilters,
+  dateRangeLabel,
+}: AgentLeadTrackingHubProps) {
   const { user: currentUser } = useAuth();
   const isAdminOrSuperAdmin = ['Super Admin', 'Admin'].includes(currentUser?.roleName || '');
 
   const [users, setUsers] = useState<any[]>([]);
-  const [selectedUserId, setSelectedUserId] = useState<string>('all');
+  const [selectedUserId, setSelectedUserId] = useState<string>(externalFilters?.assignedTo || 'all');
   const [batches, setBatches] = useState<any[]>([]);
   const [selectedBatchName, setSelectedBatchName] = useState<string | null>(null);
   const [leads, setLeads] = useState<any[]>([]);
+  const [dbStats, setDbStats] = useState<any>(null);
   const [pagination, setPagination] = useState<PaginationMeta>({
     page: 1,
     limit: 10,
@@ -60,7 +76,9 @@ export function AgentLeadTrackingHub({ className }: AgentLeadTrackingHubProps) {
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isLoadingBatches, setIsLoadingBatches] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<string>(externalFilters?.leadStatus || 'all');
+  const [sortBy, setSortBy] = useState<string>('created_at');
+  const [sortOrder, setSortOrder] = useState<'ASC' | 'DESC'>('DESC');
   const [copiedField, setCopiedField] = useState<string | null>(null);
 
   // Floating Remarks Timeline Tooltip (matches Leads Hub)
@@ -138,21 +156,48 @@ export function AgentLeadTrackingHub({ className }: AgentLeadTrackingHubProps) {
       .catch(() => {});
   }, []);
 
-  // 2. Scope non-admins to self
+  // 2. Scope non-admins to self + sync Overview external filters cleanly
   useEffect(() => {
     if (!isAdminOrSuperAdmin && currentUser?.id) {
       setSelectedUserId(currentUser.id);
     }
   }, [isAdminOrSuperAdmin, currentUser]);
 
-  // 3. Fetch Batches
+  useEffect(() => {
+    if (!isAdminOrSuperAdmin) return;
+    if (externalFilters?.assignedTo !== undefined) {
+      setSelectedUserId(externalFilters.assignedTo);
+      setSelectedBatchName(null);
+      setPagination((prev) => ({ ...prev, page: 1 }));
+    }
+  }, [isAdminOrSuperAdmin, externalFilters?.assignedTo]);
+
+  useEffect(() => {
+    if (externalFilters?.leadStatus !== undefined) {
+      setStatusFilter(externalFilters.leadStatus);
+      setPagination((prev) => ({ ...prev, page: 1 }));
+    }
+  }, [externalFilters?.leadStatus]);
+
+  useEffect(() => {
+    setPagination((prev) => ({ ...prev, page: 1 }));
+  }, [externalFilters?.dateFrom, externalFilters?.dateTo, externalFilters?.sourceId]);
+
+  const effectiveSourceId =
+    externalFilters?.sourceId && externalFilters.sourceId !== 'all' ? externalFilters.sourceId : undefined;
+  const effectiveDateFrom = externalFilters?.dateFrom || undefined;
+  const effectiveDateTo = externalFilters?.dateTo || undefined;
+
+  // 3. Fetch Batches with full filter support
   const fetchBatches = useCallback(async () => {
     setIsLoadingBatches(true);
     try {
       const params: Record<string, string> = {};
-      if (selectedUserId !== 'all') {
-        params.assignedTo = selectedUserId;
-      }
+      if (selectedUserId !== 'all') params.assignedTo = selectedUserId;
+      if (effectiveSourceId) params.sourceId = effectiveSourceId;
+      if (statusFilter !== 'all') params.status = statusFilter;
+      if (effectiveDateFrom) params.dateFrom = effectiveDateFrom;
+      if (effectiveDateTo) params.dateTo = effectiveDateTo;
       const res = await api.get('/leads/batches', { params });
       if (res.data?.success && Array.isArray(res.data?.data)) {
         setBatches(res.data.data);
@@ -162,36 +207,69 @@ export function AgentLeadTrackingHub({ className }: AgentLeadTrackingHubProps) {
     } finally {
       setIsLoadingBatches(false);
     }
-  }, [selectedUserId]);
+  }, [selectedUserId, effectiveSourceId, statusFilter, effectiveDateFrom, effectiveDateTo]);
 
   useEffect(() => {
     fetchBatches();
   }, [fetchBatches]);
 
-  // 4. Fetch Leads with real pagination & remark_timeline (exact same service as Leads Hub)
+  // 4. Fetch Leads with real server pagination + DB-wide KPI counts matching ALL active filters
   const fetchLeads = useCallback(async () => {
     setIsLoading(true);
     try {
-      const res = await leadService.getLeads({
-        page: pagination.page,
-        limit: pagination.limit,
-        search: searchQuery || undefined,
-        status: statusFilter !== 'all' ? statusFilter : undefined,
-        assignedTo: selectedUserId !== 'all' ? selectedUserId : undefined,
-        batchName: selectedBatchName || undefined,
-      } as any);
+      const statsParams: Record<string, string> = {};
+      if (selectedUserId !== 'all') statsParams.assignedTo = selectedUserId;
+      if (effectiveSourceId) statsParams.sourceId = effectiveSourceId;
+      if (statusFilter !== 'all') statsParams.status = statusFilter;
+      if (effectiveDateFrom) statsParams.dateFrom = effectiveDateFrom;
+      if (effectiveDateTo) statsParams.dateTo = effectiveDateTo;
+      if (selectedBatchName) statsParams.batchName = selectedBatchName;
+      if (searchQuery) statsParams.search = searchQuery;
+
+      const [res, statsRes] = await Promise.all([
+        leadService.getLeads({
+          page: pagination.page,
+          limit: pagination.limit,
+          search: searchQuery || undefined,
+          status: statusFilter !== 'all' ? statusFilter : undefined,
+          assignedTo: selectedUserId !== 'all' ? selectedUserId : undefined,
+          sourceId: effectiveSourceId,
+          dateFrom: effectiveDateFrom,
+          dateTo: effectiveDateTo,
+          batchName: selectedBatchName || undefined,
+          sortBy,
+          sortOrder,
+        } as any),
+        api.get('/leads/stats', { params: statsParams }).catch(() => null),
+      ]);
+
       if (res.data?.success && Array.isArray(res.data?.data)) {
         setLeads(res.data.data);
         if (res.data.pagination) {
           setPagination(res.data.pagination);
         }
       }
+      if (statsRes?.data?.success && statsRes.data?.data) {
+        setDbStats(statsRes.data.data);
+      }
     } catch {
       toast.error('Failed to load employee leads');
     } finally {
       setIsLoading(false);
     }
-  }, [pagination.page, pagination.limit, searchQuery, statusFilter, selectedUserId, selectedBatchName]);
+  }, [
+    pagination.page,
+    pagination.limit,
+    searchQuery,
+    statusFilter,
+    selectedUserId,
+    effectiveSourceId,
+    effectiveDateFrom,
+    effectiveDateTo,
+    selectedBatchName,
+    sortBy,
+    sortOrder,
+  ]);
 
   useEffect(() => {
     fetchLeads();
@@ -235,15 +313,15 @@ export function AgentLeadTrackingHub({ className }: AgentLeadTrackingHubProps) {
     }
   };
 
-  // Summary strip counts
+  // Summary strip counts across ENTIRE filtered DB dataset (not just current page)
   const metrics = useMemo(() => {
-    const total = pagination.total || leads.length;
-    const contacted = leads.filter((l) => l.status === 'Contacted' || l.status === 'Follow-up').length;
-    const interested = leads.filter((l) => l.status === 'Interested' || l.status === 'Qualified' || l.status === 'Proposal').length;
-    const converted = leads.filter((l) => l.status === 'Converted').length;
-    const lost = leads.filter((l) => l.status === 'Lost' || l.status === 'Not interested').length;
-    return { total, contacted, interested, converted, lost };
-  }, [leads, pagination.total]);
+    const total = dbStats?.total ?? pagination.total ?? leads.length;
+    const newCount = dbStats?.new ?? 0;
+    const active = dbStats?.active ?? 0;
+    const converted = dbStats?.converted ?? 0;
+    const lost = (dbStats?.lost ?? 0) + (dbStats?.not_interested ?? 0);
+    return { total, newCount, active, converted, lost };
+  }, [dbStats, pagination.total, leads.length]);
 
   // Exact Leads Hub Table Columns
   const columns: ColumnDef<any>[] = [
@@ -544,6 +622,15 @@ export function AgentLeadTrackingHub({ className }: AgentLeadTrackingHubProps) {
                 <h3 className="text-sm font-semibold text-foreground">
                   {isAdminOrSuperAdmin ? 'Employee Lead Tracking & Batch Hub' : 'My Assigned Leads & Calling Batches'}
                 </h3>
+                {dateRangeLabel && (
+                  <span
+                    title="Data date range displayed in this section"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 text-[10px] font-medium text-muted-foreground tabular-nums shrink-0"
+                  >
+                    <Calendar className="h-3 w-3 text-indigo-600/80 dark:text-indigo-400" />
+                    {dateRangeLabel}
+                  </span>
+                )}
                 {selectedBatchName && (
                   <Badge variant="outline" className="border-indigo-200 text-indigo-700 dark:text-indigo-300 text-[11px] gap-1 font-mono">
                     <Tag className="h-3 w-3" /> {selectedBatchName}
@@ -559,7 +646,7 @@ export function AgentLeadTrackingHub({ className }: AgentLeadTrackingHubProps) {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           {isAdminOrSuperAdmin && (
             <Select
               value={selectedUserId}
@@ -610,19 +697,19 @@ export function AgentLeadTrackingHub({ className }: AgentLeadTrackingHubProps) {
         </div>
       </div>
 
-      {/* Clean Neutral KPI Strip */}
+      {/* Clean Neutral KPI Strip (Full DB filtered totals) */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
         <div className="p-3 rounded-lg border border-slate-200/70 dark:border-slate-800/80 bg-slate-50/60 dark:bg-slate-900/35">
           <span className="text-[11px] font-medium text-muted-foreground">Total Matching</span>
           <p className="text-xl font-bold text-foreground tabular-nums mt-1">{metrics.total}</p>
         </div>
         <div className="p-3 rounded-lg border border-slate-200/70 dark:border-slate-800/80 bg-slate-50/60 dark:bg-slate-900/35">
-          <span className="text-[11px] font-medium text-muted-foreground">Contacted / Follow-up</span>
-          <p className="text-xl font-bold text-indigo-600 dark:text-indigo-400 tabular-nums mt-1">{metrics.contacted}</p>
+          <span className="text-[11px] font-medium text-muted-foreground">New Leads</span>
+          <p className="text-xl font-bold text-sky-600 dark:text-sky-400 tabular-nums mt-1">{metrics.newCount}</p>
         </div>
         <div className="p-3 rounded-lg border border-slate-200/70 dark:border-slate-800/80 bg-slate-50/60 dark:bg-slate-900/35">
-          <span className="text-[11px] font-medium text-muted-foreground">Interested / Hot</span>
-          <p className="text-xl font-bold text-amber-600 dark:text-amber-400 tabular-nums mt-1">{metrics.interested}</p>
+          <span className="text-[11px] font-medium text-muted-foreground">Active / Follow-up</span>
+          <p className="text-xl font-bold text-indigo-600 dark:text-indigo-400 tabular-nums mt-1">{metrics.active}</p>
         </div>
         <div className="p-3 rounded-lg border border-slate-200/70 dark:border-slate-800/80 bg-slate-50/60 dark:bg-slate-900/35">
           <span className="text-[11px] font-medium text-muted-foreground">Converted</span>
@@ -731,6 +818,11 @@ export function AgentLeadTrackingHub({ className }: AgentLeadTrackingHubProps) {
         tableWrapperClassName="max-h-[420px] overflow-auto"
         onPageChange={(page) => setPagination((prev) => ({ ...prev, page }))}
         onLimitChange={(limit) => setPagination((prev) => ({ ...prev, limit, page: 1 }))}
+        onSort={(col, order) => {
+          const map: Record<string, string> = { name: 'first_name', createdAt: 'created_at' };
+          setSortBy(map[col] || col);
+          setSortOrder(order === 'asc' ? 'ASC' : 'DESC');
+        }}
         search={{
           value: searchQuery,
           onChange: (val) => {

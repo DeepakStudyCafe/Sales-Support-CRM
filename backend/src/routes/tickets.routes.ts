@@ -80,17 +80,24 @@ router.get('/', requirePermission('tickets', 'all', 'view'), async (req: Request
     request.input('user_id', sql.UniqueIdentifier, req.user.userId);
   }
 
-  if (req.query.status) {
+  const isUuidVal = (v?: unknown): v is string =>
+    typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+
+  if (req.query.status && req.query.status !== 'all') {
     where.push('t.status = @status');
     request.input('status', sql.NVarChar, req.query.status as string);
   }
-  if (req.query.priority) {
+  if (req.query.priority && req.query.priority !== 'all') {
     where.push('t.priority = @priority');
     request.input('priority', sql.NVarChar, req.query.priority as string);
   }
-  if (req.query.assignedTo) {
+  if (req.query.categoryId && isUuidVal(req.query.categoryId)) {
+    where.push('t.category_id = @category_id');
+    request.input('category_id', sql.UniqueIdentifier, req.query.categoryId);
+  }
+  if (isAdmin && req.query.assignedTo && isUuidVal(req.query.assignedTo)) {
     where.push('t.assigned_to = @assigned_to');
-    request.input('assigned_to', sql.UniqueIdentifier, req.query.assignedTo as string);
+    request.input('assigned_to', sql.UniqueIdentifier, req.query.assignedTo);
   }
   if (req.query.search) {
     where.push(`(
@@ -100,11 +107,11 @@ router.get('/', requirePermission('tickets', 'all', 'view'), async (req: Request
     )`);
     request.input('search', sql.NVarChar, `%${req.query.search}%`);
   }
-  if (req.query.dateFrom) {
+  if (req.query.dateFrom && req.query.allTime !== 'true') {
     where.push('t.created_at >= @date_from');
     request.input('date_from', sql.DateTime2, parseDateFrom(req.query.dateFrom));
   }
-  if (req.query.dateTo) {
+  if (req.query.dateTo && req.query.allTime !== 'true') {
     where.push('t.created_at <= @date_to');
     request.input('date_to', sql.DateTime2, parseDateTo(req.query.dateTo));
   }
@@ -114,12 +121,13 @@ router.get('/', requirePermission('tickets', 'all', 'view'), async (req: Request
   // Count (separate request to avoid parameter conflicts)
   const countReq = pool.request();
   if (!isAdmin) countReq.input('user_id', sql.UniqueIdentifier, req.user.userId);
-  if (req.query.status) countReq.input('status', sql.NVarChar, req.query.status as string);
-  if (req.query.priority) countReq.input('priority', sql.NVarChar, req.query.priority as string);
-  if (req.query.assignedTo) countReq.input('assigned_to', sql.UniqueIdentifier, req.query.assignedTo as string);
+  if (req.query.status && req.query.status !== 'all') countReq.input('status', sql.NVarChar, req.query.status as string);
+  if (req.query.priority && req.query.priority !== 'all') countReq.input('priority', sql.NVarChar, req.query.priority as string);
+  if (req.query.categoryId && isUuidVal(req.query.categoryId)) countReq.input('category_id', sql.UniqueIdentifier, req.query.categoryId);
+  if (isAdmin && req.query.assignedTo && isUuidVal(req.query.assignedTo)) countReq.input('assigned_to', sql.UniqueIdentifier, req.query.assignedTo);
   if (req.query.search) countReq.input('search', sql.NVarChar, `%${req.query.search}%`);
-  if (req.query.dateFrom) countReq.input('date_from', sql.DateTime2, parseDateFrom(req.query.dateFrom));
-  if (req.query.dateTo) countReq.input('date_to', sql.DateTime2, parseDateTo(req.query.dateTo));
+  if (req.query.dateFrom && req.query.allTime !== 'true') countReq.input('date_from', sql.DateTime2, parseDateFrom(req.query.dateFrom));
+  if (req.query.dateTo && req.query.allTime !== 'true') countReq.input('date_to', sql.DateTime2, parseDateTo(req.query.dateTo));
 
   const countResult = await countReq.query<{ total: number }>(`
     SELECT COUNT(1) as total
@@ -626,6 +634,7 @@ router.get('/stats/support', async (req: Request, res: Response) => {
     const [summaryRes, byPriorityRes, byCategoryRes, recentRes] = await Promise.all([
       q1.r.query<{
         total: number; open: number; in_progress: number; waiting: number; resolved: number; overdue: number;
+        min_date: Date | null; max_date: Date | null;
       }>(`
         SELECT
           COUNT(1) as total,
@@ -633,7 +642,9 @@ router.get('/stats/support', async (req: Request, res: Response) => {
           ISNULL(SUM(CASE WHEN t.status = 'In Progress' THEN 1 ELSE 0 END), 0) as in_progress,
           ISNULL(SUM(CASE WHEN t.status = 'Waiting for Customer' THEN 1 ELSE 0 END), 0) as waiting,
           ISNULL(SUM(CASE WHEN t.status IN ('Resolved', 'Closed') THEN 1 ELSE 0 END), 0) as resolved,
-          ISNULL(SUM(CASE WHEN t.resolution_due_at < GETUTCDATE() AND t.status NOT IN ('Resolved', 'Closed') THEN 1 ELSE 0 END), 0) as overdue
+          ISNULL(SUM(CASE WHEN t.resolution_due_at < GETUTCDATE() AND t.status NOT IN ('Resolved', 'Closed') THEN 1 ELSE 0 END), 0) as overdue,
+          MIN(t.created_at) as min_date,
+          MAX(t.created_at) as max_date
         FROM tickets t ${q1.whereSql}
       `),
       q2.r.query<{ priority: string; count: number }>(`
@@ -653,11 +664,15 @@ router.get('/stats/support', async (req: Request, res: Response) => {
       q4.r.query(`
         SELECT TOP 8
           t.id, t.ticket_number, t.title, t.priority, t.status, t.created_at, t.resolution_due_at,
-          NULLIF(LTRIM(RTRIM(CONCAT(cu.first_name, ' ', ISNULL(cu.last_name, '')))), '') as customer_name,
+          COALESCE(
+            NULLIF(LTRIM(RTRIM(CONCAT(cu.first_name, ' ', ISNULL(cu.last_name, '')))), ''),
+            NULLIF(LTRIM(RTRIM(CONCAT(l.first_name, ' ', ISNULL(l.last_name, '')))), '')
+          ) as customer_name,
           NULLIF(LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))), '') as assigned_to_name,
           tc.name as category_name
         FROM tickets t
         LEFT JOIN customers cu ON t.customer_id = cu.id
+        LEFT JOIN leads l ON t.lead_id = l.id
         LEFT JOIN users u ON t.assigned_to = u.id
         LEFT JOIN ticket_categories tc ON t.category_id = tc.id
         ${q4.whereSql}
@@ -667,11 +682,12 @@ router.get('/stats/support', async (req: Request, res: Response) => {
       `),
     ]);
 
-    const summary = summaryRes.recordset[0] ?? { total: 0, open: 0, in_progress: 0, waiting: 0, resolved: 0, overdue: 0 };
+    const summary = summaryRes.recordset[0] ?? { total: 0, open: 0, in_progress: 0, waiting: 0, resolved: 0, overdue: 0, min_date: null, max_date: null };
     const slaCompliancePct = summary.total > 0 ? Math.round(((summary.total - summary.overdue) / summary.total) * 100) : 100;
 
     sendSuccess(res, {
       ...summary,
+      dateRange: { minDate: summary.min_date, maxDate: summary.max_date },
       sla_compliance_pct: slaCompliancePct,
       byPriority: byPriorityRes.recordset || [],
       byCategory: byCategoryRes.recordset || [],

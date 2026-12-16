@@ -1,6 +1,6 @@
 import React from 'react';
 import Link from 'next/link';
-import { LucideIcon, ArrowRight } from 'lucide-react';
+import { LucideIcon, ArrowRight, Calendar } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 export interface ModuleMetricItem {
@@ -15,6 +15,7 @@ interface ModuleSectionCardProps {
   subtitle: string;
   icon: LucideIcon;
   iconClassName?: string;
+  dateRangeLabel?: string;
   primaryHref?: string;
   primaryLabel?: string;
   secondaryHref?: string;
@@ -29,6 +30,7 @@ export function ModuleSectionCard({
   subtitle,
   icon: Icon,
   iconClassName = 'text-indigo-600',
+  dateRangeLabel,
   primaryHref,
   primaryLabel = 'Open Dashboard',
   secondaryHref,
@@ -40,8 +42,8 @@ export function ModuleSectionCard({
   return (
     <section className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-card shadow-[0_1px_2px_rgba(15,23,42,0.04)] overflow-hidden flex flex-col">
       {/* Header */}
-      <div className="flex items-center justify-between gap-3 px-4 py-3.5 border-b border-border/60">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <div className="flex items-start justify-between gap-3 px-4 py-3.5 border-b border-border/60">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
           <div
             className={cn(
               'h-8 w-8 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 flex items-center justify-center shrink-0',
@@ -50,21 +52,24 @@ export function ModuleSectionCard({
           >
             <Icon className="h-4 w-4" />
           </div>
-          <div className="min-w-0">
-            <h3 className="text-sm font-semibold text-foreground truncate leading-tight">{title}</h3>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h3 className="text-sm font-semibold text-foreground truncate leading-tight">{title}</h3>
+              {dateRangeLabel && (
+                <span
+                  title="Data date range displayed in this card"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 text-[10px] font-medium text-muted-foreground tabular-nums shrink-0"
+                >
+                  <Calendar className="h-3 w-3 text-indigo-600/80 dark:text-indigo-400" />
+                  {dateRangeLabel}
+                </span>
+              )}
+            </div>
             <p className="text-[11px] text-muted-foreground truncate mt-0.5">{subtitle}</p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
-          {secondaryHref && secondaryLabel && (
-            <Link
-              href={secondaryHref}
-              className="text-[11px] font-medium text-muted-foreground hover:text-foreground transition-colors"
-            >
-              {secondaryLabel}
-            </Link>
-          )}
+        <div className="flex items-center gap-2.5 shrink-0 whitespace-nowrap -mt-0.5">
           {primaryHref && (
             <Link
               href={primaryHref}
@@ -72,6 +77,14 @@ export function ModuleSectionCard({
             >
               {primaryLabel}
               <ArrowRight className="h-3 w-3" />
+            </Link>
+          )}
+          {secondaryHref && secondaryLabel && (
+            <Link
+              href={secondaryHref}
+              className="text-[11px] font-medium text-muted-foreground hover:text-foreground transition-colors"
+            >
+              {secondaryLabel}
             </Link>
           )}
         </div>

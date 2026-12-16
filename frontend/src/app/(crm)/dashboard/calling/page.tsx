@@ -10,6 +10,7 @@ import {
   DashboardAgentOption,
   DatePresetValue,
   buildDateQueryParams,
+  formatCardDateRange,
 } from '@/components/dashboard/DashboardFilterBar';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -133,6 +134,7 @@ export default function CallingDashboardPage() {
   const ivrManaged = Number(summary.managed_by_ivr || 0);
   const answerRate = totalCalls > 0 ? Math.round((answered / totalCalls) * 100) : 0;
   const missedRate = totalCalls > 0 ? Math.round((missed / totalCalls) * 100) : 0;
+  const callRangeLabel = formatCardDateRange(data?.dateRange, dateFrom, dateTo);
 
   const channelCards = [
     {
@@ -349,6 +351,7 @@ export default function CallingDashboardPage() {
           <ChartCard
             title="Daily Call Volume Trend"
             description="Answered, Missed, and IVR-managed calls across recent active days"
+            dateRangeLabel={callRangeLabel}
             isLoading={isLoading}
           >
             <div className="h-72 w-full">
@@ -384,6 +387,7 @@ export default function CallingDashboardPage() {
         <ChartCard
           title="Call Note Status & Outcomes"
           description="Post-call note dispositions tagged by agents"
+          dateRangeLabel={callRangeLabel}
           isLoading={isLoading}
         >
           <div className="max-h-72 overflow-y-auto divide-y divide-border/60 pr-1">

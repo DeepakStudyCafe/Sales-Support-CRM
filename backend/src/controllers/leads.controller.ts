@@ -5,6 +5,7 @@ import { leadRepository } from '../repositories/lead.repository';
 import { sendSuccess, sendError, sendPaginated } from '../utils/response';
 import { getPaginationParams } from '../utils/pagination';
 import { getPool, sql } from '../config/database';
+import { parseDateFrom, parseDateTo } from '../utils/date';
 
 const createLeadSchema = z.object({
   first_name: z.string().min(1, 'First name required').max(100),
@@ -76,7 +77,7 @@ export class LeadsController {
       search: req.query.search as string,
       status: req.query.status as string,
       priority: req.query.priority as string,
-      sourceId: req.query.sourceId as string,
+      sourceId: (req.query.sourceId || req.query.source) as string,
       assignedTo: req.query.assignedTo as string,
       batchName: req.query.batchName as string,
       pipelineStage: req.query.pipelineStage as string,
@@ -133,6 +134,10 @@ export class LeadsController {
         assignedTo: req.query.assignedTo as string,
         userId: req.user.userId,
         isAdmin,
+        sourceId: (req.query.sourceId || req.query.source) as string,
+        status: req.query.status as string,
+        dateFrom: req.query.dateFrom as string,
+        dateTo: req.query.dateTo as string,
       });
       sendSuccess(res, batches);
     } catch (err: any) {
@@ -361,12 +366,14 @@ export class LeadsController {
     const stats = await leadService.getDashboardStats({
       userId: req.user.userId,
       isAdmin,
-      dateFrom: req.query.dateFrom ? new Date(req.query.dateFrom as string) : undefined,
-      dateTo: req.query.dateTo ? new Date(req.query.dateTo as string) : undefined,
+      dateFrom: req.query.dateFrom ? parseDateFrom(req.query.dateFrom) : undefined,
+      dateTo: req.query.dateTo ? parseDateTo(req.query.dateTo) : undefined,
       assignedTo: req.query.assignedTo && req.query.assignedTo !== 'all' ? String(req.query.assignedTo) : undefined,
-      sourceId: req.query.sourceId && req.query.sourceId !== 'all' ? String(req.query.sourceId) : undefined,
+      sourceId: (req.query.sourceId || req.query.source) && (req.query.sourceId || req.query.source) !== 'all' ? String(req.query.sourceId || req.query.source) : undefined,
       status: req.query.status && req.query.status !== 'all' ? String(req.query.status) : undefined,
       priority: req.query.priority && req.query.priority !== 'all' ? String(req.query.priority) : undefined,
+      batchName: req.query.batchName ? String(req.query.batchName) : undefined,
+      search: req.query.search ? String(req.query.search) : undefined,
     });
     sendSuccess(res, stats);
   }

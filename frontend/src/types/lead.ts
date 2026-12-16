@@ -88,6 +88,8 @@ export interface LeadFilter {
   status?: LeadStatus[] | LeadStatus | string
   priority?: LeadPriority[] | LeadPriority | string
   source?: LeadSource[] | string
+  sourceId?: string
+  batchName?: string
   assignedTo?: string[] | string
   teamId?: string
   dateFrom?: string

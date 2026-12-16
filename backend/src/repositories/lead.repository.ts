@@ -98,12 +98,12 @@ export class LeadRepository extends BaseRepository {
       request.input('priority', sql.NVarChar, options.priority);
       countRequest.input('priority', sql.NVarChar, options.priority);
     }
-    if (options.sourceId) {
+    if (options.sourceId && isUuid(options.sourceId)) {
       where.push('l.source_id = @source_id');
       request.input('source_id', sql.UniqueIdentifier, options.sourceId);
       countRequest.input('source_id', sql.UniqueIdentifier, options.sourceId);
     }
-    if (options.assignedTo) {
+    if (options.assignedTo && isUuid(options.assignedTo)) {
       where.push('l.assigned_to = @assigned_to');
       request.input('assigned_to', sql.UniqueIdentifier, options.assignedTo);
       countRequest.input('assigned_to', sql.UniqueIdentifier, options.assignedTo);
@@ -395,6 +395,8 @@ export class LeadRepository extends BaseRepository {
     sourceId?: string;
     status?: string;
     priority?: string;
+    batchName?: string;
+    search?: string;
   }): Promise<{
     total: number;
     new: number;
@@ -426,6 +428,18 @@ export class LeadRepository extends BaseRepository {
       if (options.priority) {
         where += ' AND priority = @filterPriority';
         req.input('filterPriority', sql.NVarChar, options.priority);
+      }
+      if (options.batchName) {
+        if (options.batchName === 'General Direct Leads') {
+          where += " AND (batch_name IS NULL OR batch_name = '' OR batch_name = @filterBatchName)";
+        } else {
+          where += ' AND batch_name = @filterBatchName';
+        }
+        req.input('filterBatchName', sql.NVarChar, options.batchName);
+      }
+      if (options.search) {
+        where += ' AND (first_name LIKE @filterSearch OR last_name LIKE @filterSearch OR email LIKE @filterSearch OR phone LIKE @filterSearch OR company LIKE @filterSearch)';
+        req.input('filterSearch', sql.NVarChar, `%${options.search}%`);
       }
       if (options.dateFrom) {
         where += ' AND created_at >= @dateFrom';
@@ -490,7 +504,15 @@ export class LeadRepository extends BaseRepository {
     return result.recordset;
   }
 
-  async getLeadBatches(options: { assignedTo?: string; userId?: string; isAdmin?: boolean }): Promise<any[]> {
+  async getLeadBatches(options: {
+    assignedTo?: string;
+    userId?: string;
+    isAdmin?: boolean;
+    sourceId?: string;
+    status?: string;
+    dateFrom?: string;
+    dateTo?: string;
+  }): Promise<any[]> {
     const pool = getPool();
     const request = pool.request();
     const where: string[] = ['l.deleted_at IS NULL'];
@@ -498,9 +520,25 @@ export class LeadRepository extends BaseRepository {
     if (!options.isAdmin && options.userId) {
       where.push('l.assigned_to = @user_id');
       request.input('user_id', sql.UniqueIdentifier, options.userId);
-    } else if (options.assignedTo && options.assignedTo !== 'all') {
+    } else if (options.assignedTo && options.assignedTo !== 'all' && isUuid(options.assignedTo)) {
       where.push('l.assigned_to = @assigned_to');
       request.input('assigned_to', sql.UniqueIdentifier, options.assignedTo);
+    }
+    if (options.sourceId && options.sourceId !== 'all' && isUuid(options.sourceId)) {
+      where.push('l.source_id = @source_id');
+      request.input('source_id', sql.UniqueIdentifier, options.sourceId);
+    }
+    if (options.status && options.status !== 'all') {
+      where.push('l.status = @status');
+      request.input('status', sql.NVarChar, options.status);
+    }
+    if (options.dateFrom) {
+      where.push('l.created_at >= @date_from');
+      request.input('date_from', sql.DateTime2, parseDateFrom(options.dateFrom));
+    }
+    if (options.dateTo) {
+      where.push('l.created_at <= @date_to');
+      request.input('date_to', sql.DateTime2, parseDateTo(options.dateTo));
     }
 
     const whereClause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
@@ -514,8 +552,8 @@ export class LeadRepository extends BaseRepository {
         SUM(CASE WHEN l.status = 'New' THEN 1 ELSE 0 END) as new_count,
         SUM(CASE WHEN l.status IN ('Contacted', 'Follow-up') THEN 1 ELSE 0 END) as contacted_count,
         SUM(CASE WHEN l.status IN ('Interested', 'Qualified', 'Proposal') THEN 1 ELSE 0 END) as interested_count,
-        SUM(CASE WHEN l.status = 'Converted' THEN 1 ELSE 0 END) as converted_count,
-        SUM(CASE WHEN l.status = 'Lost' THEN 1 ELSE 0 END) as lost_count,
+        SUM(CASE WHEN l.status IN ('Converted', 'Won') THEN 1 ELSE 0 END) as converted_count,
+        SUM(CASE WHEN l.status IN ('Lost', 'Not interested') THEN 1 ELSE 0 END) as lost_count,
         MIN(l.created_at) as first_created_at,
         MAX(l.created_at) as last_created_at
       FROM leads l

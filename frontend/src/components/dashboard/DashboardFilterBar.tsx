@@ -129,6 +129,42 @@ export function formatPresetRangeLabel(
   return 'Custom Range';
 }
 
+const istShortFormatter = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Kolkata',
+  day: '2-digit',
+  month: '2-digit',
+  year: '2-digit',
+});
+
+export function formatShortIstDate(val?: string | Date | null): string {
+  if (!val) return '';
+  const raw = typeof val === 'string' ? val.trim() : val;
+  const d =
+    typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw)
+      ? new Date(`${raw}T00:00:00.000+05:30`)
+      : new Date(raw);
+  if (Number.isNaN(d.getTime())) return '';
+  return istShortFormatter.format(d);
+}
+
+export function formatCardDateRange(
+  range?: { minDate?: string | Date | null; maxDate?: string | Date | null } | null,
+  filterFrom?: string,
+  filterTo?: string
+): string {
+  const minStr = formatShortIstDate(range?.minDate);
+  const maxStr = formatShortIstDate(range?.maxDate);
+  if (minStr && maxStr) {
+    return `${minStr} - ${maxStr}`;
+  }
+  const fFrom = formatShortIstDate(filterFrom);
+  const fTo = formatShortIstDate(filterTo);
+  if (fFrom || fTo) {
+    return `${fFrom || fTo} - ${fTo || fFrom}`;
+  }
+  return 'All Time (No data)';
+}
+
 export function DashboardFilterBar({
   preset,
   onPresetChange,

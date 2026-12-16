@@ -10,7 +10,9 @@ import {
   DashboardAgentOption,
   DatePresetValue,
   buildDateQueryParams,
+  formatCardDateRange,
 } from '@/components/dashboard/DashboardFilterBar';
+import { DataTable, ColumnDef } from '@/components/tables/DataTable';
 import { StatusBadge } from '@/components/shared/StatusBadge';
 import { PriorityBadge } from '@/components/shared/PriorityBadge';
 import { QuickManageModal } from '@/components/shared/QuickManageModal';
@@ -18,7 +20,10 @@ import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useAuth } from '@/contexts/AuthContext';
 import api from '@/services/api';
+import { leadService } from '@/services/lead.service';
+import { PaginationMeta } from '@/types/api';
 import { formatCurrency } from '@/lib/utils';
+import { toast } from 'sonner';
 import {
   Users,
   CheckCircle2,
@@ -29,6 +34,8 @@ import {
   ArrowRight,
   Eye,
   SlidersHorizontal,
+  Copy,
+  Check,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -65,15 +72,27 @@ export default function SalesDashboardPage() {
   const [sourceId, setSourceId] = useState<string>('all');
   const [leadStatus, setLeadStatus] = useState<string>('all');
   const [priority, setPriority] = useState<string>('all');
+  const [tableSearch, setTableSearch] = useState<string>('');
+  const [sortBy, setSortBy] = useState<string>('created_at');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
 
   const [agents, setAgents] = useState<DashboardAgentOption[]>([]);
   const [sources, setSources] = useState<Array<{ id: string; name: string }>>([]);
 
   const [data, setData] = useState<any>(null);
+  const [tableLeads, setTableLeads] = useState<any[]>([]);
+  const [pagination, setPagination] = useState<PaginationMeta>({
+    page: 1,
+    limit: 10,
+    total: 0,
+    totalPages: 1,
+  });
   const [isLoading, setIsLoading] = useState(true);
+  const [isTableLoading, setIsTableLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [rightPanelTab, setRightPanelTab] = useState<'sources' | 'deals'>('sources');
   const [quickManageLead, setQuickManageLead] = useState<any | null>(null);
+  const [copiedField, setCopiedField] = useState<string | null>(null);
 
   useEffect(() => {
     if (isAdmin) {
@@ -93,7 +112,7 @@ export default function SalesDashboardPage() {
       .catch(() => {});
   }, [isAdmin]);
 
-  const loadData = useCallback(async () => {
+  const loadStats = useCallback(async () => {
     setIsLoading(true);
     setLoadError(null);
     try {
@@ -115,9 +134,53 @@ export default function SalesDashboardPage() {
     }
   }, [datePreset, dateFrom, dateTo, isAdmin, assignedTo, sourceId, leadStatus, priority]);
 
+  const loadTable = useCallback(async () => {
+    setIsTableLoading(true);
+    try {
+      const res = await leadService.getLeads({
+        page: pagination.page,
+        limit: pagination.limit,
+        search: tableSearch || undefined,
+        status: leadStatus !== 'all' ? leadStatus : undefined,
+        priority: priority !== 'all' ? priority : undefined,
+        assignedTo: isAdmin && assignedTo !== 'all' ? assignedTo : undefined,
+        sourceId: sourceId !== 'all' ? sourceId : undefined,
+        dateFrom: dateFrom || undefined,
+        dateTo: dateTo || undefined,
+        sortBy,
+        sortOrder,
+      });
+      if (res.data?.success && Array.isArray(res.data?.data)) {
+        setTableLeads(res.data.data);
+        if (res.data.pagination) setPagination(res.data.pagination);
+      }
+    } catch {
+      // Fallback handled by empty table
+    } finally {
+      setIsTableLoading(false);
+    }
+  }, [
+    pagination.page,
+    pagination.limit,
+    tableSearch,
+    leadStatus,
+    priority,
+    isAdmin,
+    assignedTo,
+    sourceId,
+    dateFrom,
+    dateTo,
+    sortBy,
+    sortOrder,
+  ]);
+
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    loadStats();
+  }, [loadStats]);
+
+  useEffect(() => {
+    loadTable();
+  }, [loadTable]);
 
   const handleReset = () => {
     setDatePreset('all');
@@ -127,6 +190,26 @@ export default function SalesDashboardPage() {
     setSourceId('all');
     setLeadStatus('all');
     setPriority('all');
+    setTableSearch('');
+    setPagination((prev) => ({ ...prev, page: 1 }));
+  };
+
+  const handleCopy = async (e: React.MouseEvent, val: string, key: string, label: string) => {
+    e.stopPropagation();
+    if (!val) return;
+    try {
+      await navigator.clipboard.writeText(val);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = val;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    setCopiedField(key);
+    toast.success(`${label} copied`);
+    setTimeout(() => setCopiedField((prev) => (prev === key ? null : prev)), 1500);
   };
 
   const activeFilterCount = [
@@ -135,6 +218,7 @@ export default function SalesDashboardPage() {
     sourceId !== 'all',
     leadStatus !== 'all',
     priority !== 'all',
+    tableSearch.trim() !== '',
   ].filter(Boolean).length;
 
   const leads = data?.leads || {};
@@ -143,17 +227,119 @@ export default function SalesDashboardPage() {
   const byStatus: Array<{ status: string; count: number }> = Array.isArray(leads.byStatus) ? leads.byStatus : [];
   const bySource: Array<{ source: string; count: number }> = Array.isArray(leads.bySource) ? leads.bySource : [];
   const byStage: Array<{ stage: string; count: number; total_value: number }> = Array.isArray(opps.byStage) ? opps.byStage : [];
-  const recentLeads: any[] = Array.isArray(data?.recentLeads) ? data.recentLeads : [];
 
   const totalLeads = Number(leads.total || 0);
   const converted = Number(leads.converted || 0);
   const convRate = totalLeads > 0 ? Math.round((converted / totalLeads) * 100) : 0;
+  const salesRangeLabel = formatCardDateRange(null, dateFrom, dateTo);
+
+  const columns: ColumnDef<any>[] = [
+    {
+      key: 'name',
+      header: 'Lead Name & Company',
+      sortable: true,
+      cell: (lead: any) => {
+        const fullName = `${lead.first_name || ''} ${lead.last_name || ''}`.trim() || 'Unnamed';
+        return (
+          <div className="flex flex-col">
+            <Link href={`/contact-360?id=${lead.id}`} className="font-medium text-foreground hover:text-primary hover:underline whitespace-nowrap">
+              {fullName}
+            </Link>
+            <span className="text-[11px] text-muted-foreground whitespace-nowrap">{lead.company || 'Individual Prospect'}</span>
+          </div>
+        );
+      },
+    },
+    {
+      key: 'phone',
+      header: 'Contact Info',
+      cell: (lead: any) => (
+        <div className="flex flex-col gap-0.5 text-xs">
+          <div className="flex items-center gap-1 whitespace-nowrap">
+            <span className="font-mono text-foreground">{lead.phone || '-'}</span>
+            {lead.phone && (
+              <button
+                type="button"
+                onClick={(e) => handleCopy(e, lead.phone, `sales-ph-${lead.id}`, 'Phone')}
+                className="p-0.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground"
+                title="Copy phone"
+              >
+                {copiedField === `sales-ph-${lead.id}` ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+              </button>
+            )}
+          </div>
+          <span className="text-[11px] text-muted-foreground truncate max-w-[130px]">{lead.email || '-'}</span>
+        </div>
+      ),
+    },
+    {
+      key: 'source',
+      header: 'Source',
+      cell: (lead: any) => <span className="text-xs text-muted-foreground whitespace-nowrap">{lead.source_name || 'Direct'}</span>,
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      sortable: true,
+      cell: (lead: any) => <StatusBadge status={lead.status} />,
+    },
+    {
+      key: 'priority',
+      header: 'Priority',
+      sortable: true,
+      cell: (lead: any) => <PriorityBadge priority={lead.priority} />,
+    },
+    {
+      key: 'assignedTo',
+      header: 'Assigned Agent',
+      cell: (lead: any) => <span className="text-xs text-muted-foreground whitespace-nowrap">{lead.assigned_to_name || 'Unassigned'}</span>,
+    },
+    {
+      key: 'lastRemarks',
+      header: 'Last Remarks',
+      cell: (lead: any) => {
+        const rawTs = lead.last_activity_at || lead.updated_at || lead.created_at;
+        const d = rawTs ? new Date(rawTs) : null;
+        if (!d || isNaN(d.getTime())) return <span className="text-muted-foreground/60">-</span>;
+        const dateStr = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: '2-digit' }).format(d);
+        const timeStr = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true }).format(d);
+        return (
+          <div className="flex flex-col text-xs leading-tight whitespace-nowrap">
+            <span className="text-rose-700 dark:text-rose-300 font-medium">{dateStr}</span>
+            <span className="text-[11px] text-teal-600 dark:text-teal-300 font-mono mt-0.5">{timeStr}</span>
+          </div>
+        );
+      },
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      cell: (lead: any) => (
+        <div className="flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 text-indigo-600 hover:bg-indigo-50 hover:text-indigo-700"
+            onClick={() => setQuickManageLead(lead)}
+            title="Quick Manage, Remarks & Status"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+          </Button>
+          <Link href={`/contact-360?id=${lead.id}`} title="View Client 360° Profile">
+            <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-foreground">
+              <Eye className="h-3.5 w-3.5" />
+            </Button>
+          </Link>
+        </div>
+      ),
+    },
+  ];
 
   return (
     <div className="space-y-5 pb-10">
       <PageHeader
         title="Sales Dashboard"
-        subtitle="Leads funnel, deal value, follow-ups, and conversion tracking"
+        subtitle="Leads funnel, pipeline stages, follow-ups, and conversion tracking"
         breadcrumbs={[
           { label: 'Dashboard', href: '/dashboard' },
           { label: 'Sales Dashboard' },
@@ -182,60 +368,85 @@ export default function SalesDashboardPage() {
           setDatePreset(p);
           setDateFrom(df);
           setDateTo(dt);
+          setPagination((prev) => ({ ...prev, page: 1 }));
         }}
         dateFrom={dateFrom}
         dateTo={dateTo}
-        onDateFromChange={setDateFrom}
-        onDateToChange={setDateTo}
+        onDateFromChange={(v) => {
+          setDateFrom(v);
+          setPagination((prev) => ({ ...prev, page: 1 }));
+        }}
+        onDateToChange={(v) => {
+          setDateTo(v);
+          setPagination((prev) => ({ ...prev, page: 1 }));
+        }}
         showAgentFilter={isAdmin}
         agents={agents}
         selectedAgent={assignedTo}
-        onAgentChange={setAssignedTo}
+        onAgentChange={(v) => {
+          setAssignedTo(v);
+          setPagination((prev) => ({ ...prev, page: 1 }));
+        }}
         agentLabel="All Sales Agents"
         activeFilterCount={activeFilterCount}
         onReset={handleReset}
-        onRefresh={loadData}
-        isLoading={isLoading}
+        onRefresh={() => {
+          loadStats();
+          loadTable();
+        }}
+        isLoading={isLoading || isTableLoading}
         extraFilters={
           <>
-            <Select value={sourceId} onValueChange={setSourceId}>
+            <Select
+              value={sourceId}
+              onValueChange={(v) => {
+                setSourceId(v);
+                setPagination((prev) => ({ ...prev, page: 1 }));
+              }}
+            >
               <SelectTrigger className="h-8 w-[145px] text-xs bg-background">
                 <SelectValue placeholder="All Sources" />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All Sources</SelectItem>
                 {sources.map((s) => (
-                  <SelectItem key={s.id} value={s.id}>
-                    {s.name}
-                  </SelectItem>
+                  <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
 
-            <Select value={leadStatus} onValueChange={setLeadStatus}>
+            <Select
+              value={leadStatus}
+              onValueChange={(v) => {
+                setLeadStatus(v);
+                setPagination((prev) => ({ ...prev, page: 1 }));
+              }}
+            >
               <SelectTrigger className="h-8 w-[140px] text-xs bg-background">
                 <SelectValue placeholder="All Stages" />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All Lead Stages</SelectItem>
                 {['New', 'Assigned', 'Contacted', 'Interested', 'Not connected', 'Not interested', 'Follow-up', 'Converted', 'Lost'].map((st) => (
-                  <SelectItem key={st} value={st}>
-                    {st}
-                  </SelectItem>
+                  <SelectItem key={st} value={st}>{st}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
 
-            <Select value={priority} onValueChange={setPriority}>
+            <Select
+              value={priority}
+              onValueChange={(v) => {
+                setPriority(v);
+                setPagination((prev) => ({ ...prev, page: 1 }));
+              }}
+            >
               <SelectTrigger className="h-8 w-[130px] text-xs bg-background">
                 <SelectValue placeholder="All Priorities" />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All Priorities</SelectItem>
                 {['Low', 'Medium', 'High', 'Urgent', 'Critical'].map((pr) => (
-                  <SelectItem key={pr} value={pr}>
-                    {pr}
-                  </SelectItem>
+                  <SelectItem key={pr} value={pr}>{pr}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
@@ -246,7 +457,7 @@ export default function SalesDashboardPage() {
       {loadError && (
         <div className="p-3 rounded-lg border border-destructive/40 bg-card flex items-center justify-between text-xs text-destructive">
           <span className="flex items-center gap-2"><AlertTriangle className="h-4 w-4" />{loadError}</span>
-          <Button variant="outline" size="sm" onClick={loadData}>Retry</Button>
+          <Button variant="outline" size="sm" onClick={loadStats}>Retry</Button>
         </div>
       )}
 
@@ -263,7 +474,7 @@ export default function SalesDashboardPage() {
         <StatsCard
           title="Active Pipeline"
           value={Number(leads.active || 0)}
-          subtext={`Contacted, Interested & Follow-up stages`}
+          subtext="Contacted, Interested & Follow-up stages"
           icon={TrendingUp}
           iconColor="text-indigo-600"
           isLoading={isLoading}
@@ -291,6 +502,7 @@ export default function SalesDashboardPage() {
         <ChartCard
           title="Lead Pipeline Status Breakdown"
           description="Exact live counts across every CRM lead stage"
+          dateRangeLabel={dateFrom || dateTo ? salesRangeLabel : 'All Time'}
           isLoading={isLoading}
         >
           {byStatus.length > 0 ? (
@@ -307,10 +519,7 @@ export default function SalesDashboardPage() {
                       </span>
                     </div>
                     <div className="h-2 w-full bg-muted rounded-full overflow-hidden">
-                      <div
-                        className={`h-full ${barColor} rounded-full transition-all duration-500`}
-                        style={{ width: `${pct}%` }}
-                      />
+                      <div className={`h-full ${barColor} rounded-full transition-all duration-500`} style={{ width: `${pct}%` }} />
                     </div>
                   </div>
                 );
@@ -333,21 +542,21 @@ export default function SalesDashboardPage() {
             <div className="inline-flex items-center rounded-lg border border-border bg-background p-0.5 text-[11px]">
               <button
                 type="button"
-                onClick={() => setRightPanelTab('deals')}
-                className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
-                  rightPanelTab === 'deals' ? 'bg-indigo-600 text-white' : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                Deal Stages
-              </button>
-              <button
-                type="button"
                 onClick={() => setRightPanelTab('sources')}
                 className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
                   rightPanelTab === 'sources' ? 'bg-indigo-600 text-white' : 'text-muted-foreground hover:text-foreground'
                 }`}
               >
                 Lead Sources
+              </button>
+              <button
+                type="button"
+                onClick={() => setRightPanelTab('deals')}
+                className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                  rightPanelTab === 'deals' ? 'bg-indigo-600 text-white' : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                Deal Stages
               </button>
             </div>
           }
@@ -395,99 +604,45 @@ export default function SalesDashboardPage() {
         </ChartCard>
       </div>
 
-      {/* Recent Leads Table */}
-      <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-card shadow-xs overflow-hidden">
-        <div className="flex items-center justify-between px-4 py-3 border-b border-border/60">
+      {/* Full Paginated Leads Table matching all active Sales Dashboard filters */}
+      <div className="space-y-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-card p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+        <div className="flex items-center justify-between">
           <div>
-            <h3 className="text-sm font-semibold text-foreground">Recent Pipeline Leads</h3>
-            <p className="text-[11px] text-muted-foreground">Latest updated prospects matching your active filters</p>
+            <h3 className="text-sm font-semibold text-foreground">All Matching Sales Leads</h3>
+            <p className="text-[11px] text-muted-foreground">Live paginated view synced with your active dashboard filters</p>
           </div>
           <Link href="/leads" className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1">
-            View All Leads <ArrowRight className="h-3.5 w-3.5" />
+            Open Full Leads Hub <ArrowRight className="h-3.5 w-3.5" />
           </Link>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs border-collapse">
-            <thead className="bg-indigo-50/90 dark:bg-slate-900/90 border-b border-border text-indigo-700 dark:text-indigo-300">
-              <tr>
-                <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Lead Name</th>
-                <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Phone</th>
-                <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Source</th>
-                <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Status</th>
-                <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Priority</th>
-                <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Assigned To</th>
-                <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Last Remarks</th>
-                <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/60 [&>tr:nth-child(odd)]:bg-white [&>tr:nth-child(even)]:bg-slate-50/80 dark:[&>tr:nth-child(odd)]:bg-slate-950 dark:[&>tr:nth-child(even)]:bg-slate-900/40">
-              {isLoading ? (
-                <tr>
-                  <td colSpan={8} className="px-4 py-8 text-center text-muted-foreground">Loading sales leads...</td>
-                </tr>
-              ) : recentLeads.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="px-4 py-8 text-center text-muted-foreground">No leads match current filter criteria.</td>
-                </tr>
-              ) : (
-                recentLeads.map((lead) => {
-                  const fullName = `${lead.first_name || ''} ${lead.last_name || ''}`.trim() || 'Unnamed';
-                  const rawTs = lead.last_remark_at || lead.updated_at || lead.created_at;
-                  const d = rawTs ? new Date(rawTs) : null;
-                  const validD = d && !isNaN(d.getTime()) ? d : null;
-                  const dateStr = validD
-                    ? new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: '2-digit' }).format(validD)
-                    : '-';
-                  const timeStr = validD
-                    ? new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true }).format(validD)
-                    : '';
-                  return (
-                    <tr key={lead.id} className="hover:bg-muted/30 transition-colors">
-                      <td className="px-3 py-2.5 font-medium text-foreground whitespace-nowrap">
-                        <div>{fullName}</div>
-                        {lead.company && <span className="text-[11px] text-muted-foreground">{lead.company}</span>}
-                      </td>
-                      <td className="px-3 py-2.5 font-mono text-foreground whitespace-nowrap">{lead.phone || '-'}</td>
-                      <td className="px-3 py-2.5 text-muted-foreground whitespace-nowrap">{lead.source_name || 'Direct'}</td>
-                      <td className="px-3 py-2.5 whitespace-nowrap"><StatusBadge status={lead.status} /></td>
-                      <td className="px-3 py-2.5 whitespace-nowrap"><PriorityBadge priority={lead.priority} /></td>
-                      <td className="px-3 py-2.5 text-foreground whitespace-nowrap">{lead.assigned_to_name || 'Unassigned'}</td>
-                      <td className="px-3 py-2.5 whitespace-nowrap">
-                        {validD ? (
-                          <div className="flex flex-col text-xs leading-tight">
-                            <span className="text-rose-700 dark:text-rose-300 font-medium">{dateStr}</span>
-                            <span className="text-[11px] text-teal-600 dark:text-teal-300 font-mono mt-0.5">{timeStr}</span>
-                          </div>
-                        ) : (
-                          <span className="text-muted-foreground/60">-</span>
-                        )}
-                      </td>
-                      <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1">
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-7 w-7 text-indigo-600 hover:bg-indigo-50 hover:text-indigo-700"
-                            onClick={() => setQuickManageLead(lead)}
-                            title="Quick Manage, Remarks & Status"
-                          >
-                            <SlidersHorizontal className="h-3.5 w-3.5" />
-                          </Button>
-                          <Link href={`/contact-360?id=${lead.id}`} title="View Client 360° Profile">
-                            <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-foreground">
-                              <Eye className="h-3.5 w-3.5" />
-                            </Button>
-                          </Link>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          columns={columns}
+          data={tableLeads}
+          pagination={pagination}
+          isLoading={isTableLoading}
+          tableWrapperClassName="max-h-[380px] overflow-auto"
+          onPageChange={(page) => setPagination((prev) => ({ ...prev, page }))}
+          onLimitChange={(limit) => setPagination((prev) => ({ ...prev, limit, page: 1 }))}
+          onSort={(col, order) => {
+            const map: Record<string, string> = { name: 'first_name' };
+            setSortBy(map[col] || col);
+            setSortOrder(order);
+          }}
+          search={{
+            value: tableSearch,
+            onChange: (val) => {
+              setTableSearch(val);
+              setPagination((prev) => ({ ...prev, page: 1 }));
+            },
+            placeholder: 'Search matching leads...',
+          }}
+          emptyState={{
+            icon: Users,
+            title: 'No matching leads found',
+            description: 'Try adjusting your date range, agent, source, stage, or priority filters.',
+          }}
+        />
       </div>
 
       {quickManageLead && (
@@ -497,7 +652,8 @@ export default function SalesDashboardPage() {
           entityType="lead"
           entity={quickManageLead}
           onSuccess={() => {
-            loadData();
+            loadStats();
+            loadTable();
           }}
         />
       )}
