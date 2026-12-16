@@ -155,17 +155,17 @@ export class LeadRepository extends BaseRepository {
         ls.name as source_name,
         CONCAT(au.first_name, ' ', au.last_name) as assigned_to_name,
         CONCAT(cu.first_name, ' ', cu.last_name) as created_by_name,
-        nf.next_followup_at
+        la_last.last_activity_at
       FROM leads l
       LEFT JOIN lead_sources ls ON l.source_id = ls.id
       LEFT JOIN users au ON l.assigned_to = au.id
       LEFT JOIN users cu ON l.created_by = cu.id
       OUTER APPLY (
-        SELECT TOP 1 f.scheduled_at as next_followup_at
-        FROM follow_ups f
-        WHERE f.lead_id = l.id AND f.status IN ('Pending', 'In Progress', 'Overdue')
-        ORDER BY f.scheduled_at ASC
-      ) nf
+        SELECT TOP 1 la.created_at as last_activity_at
+        FROM lead_activities la
+        WHERE la.lead_id = l.id
+        ORDER BY la.created_at DESC
+      ) la_last
       ${whereClause}
       ORDER BY ${sortCol} ${sortDir}
       OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY

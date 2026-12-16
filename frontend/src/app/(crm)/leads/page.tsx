@@ -701,15 +701,30 @@ export default function LeadsPage() {
       },
     },
     {
-      key: 'nextFollowup',
-      header: 'Next Follow-up',
+      key: 'lastRemarks',
+      header: 'Last Remarks',
       cell: (lead: Lead) => {
-        const raw = (lead as any).next_followup_at;
+        const raw = (lead as any).last_activity_at || (lead as any).updated_at || (lead as any).created_at;
         if (!raw) return <span className="text-xs text-muted-foreground/60">-</span>;
+        const d = new Date(raw);
+        if (isNaN(d.getTime())) return <span className="text-xs text-muted-foreground/60">-</span>;
+        const dateStr = new Intl.DateTimeFormat('en-GB', {
+          timeZone: 'Asia/Kolkata',
+          day: '2-digit',
+          month: '2-digit',
+          year: '2-digit',
+        }).format(d);
+        const timeStr = new Intl.DateTimeFormat('en-IN', {
+          timeZone: 'Asia/Kolkata',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: true,
+        }).format(d);
         return (
-          <span className="text-xs font-medium text-indigo-600 dark:text-indigo-400 whitespace-nowrap">
-            {formatDate(raw)}
-          </span>
+          <div className="flex flex-col text-xs leading-tight whitespace-nowrap">
+            <span className="text-rose-700 dark:text-rose-300 font-medium">{dateStr}</span>
+            <span className="text-[11px] text-teal-600 dark:text-teal-300 font-mono mt-0.5">{timeStr}</span>
+          </div>
         );
       },
     },
@@ -740,8 +755,8 @@ export default function LeadsPage() {
 
         return (
           <div className="flex flex-col text-xs leading-tight whitespace-nowrap">
-            <span className="text-sky-700 dark:text-sky-300 font-medium">{dateStr}</span>
-            <span className="text-[11px] text-violet-600 dark:text-violet-300 font-mono mt-0.5">{timeStr}</span>
+            <span className="text-rose-700 dark:text-rose-300 font-medium">{dateStr}</span>
+            <span className="text-[11px] text-teal-600 dark:text-teal-300 font-mono mt-0.5">{timeStr}</span>
           </div>
         );
       },
@@ -1395,7 +1410,7 @@ export default function LeadsPage() {
                           <th className="p-3 font-semibold">Contact Info</th>
                           <th className="p-3 font-semibold w-36">Live Status / Stage</th>
                           <th className="p-3 font-semibold">Remarks & Calling Notes</th>
-                          <th className="p-3 font-semibold">Next Follow-up</th>
+                          <th className="p-3 font-semibold">Last Remarks</th>
                           <th className="p-3 font-semibold text-right w-44">Quick Actions</th>
                         </tr>
                       </thead>
@@ -1516,13 +1531,20 @@ export default function LeadsPage() {
                                   )}
                                 </td>
                                 <td className="p-3 whitespace-nowrap">
-                                  {(lead as any).next_followup_at ? (
-                                    <span className="text-xs font-medium text-indigo-600 dark:text-indigo-400">
-                                      {formatDate((lead as any).next_followup_at)}
-                                    </span>
-                                  ) : (
-                                    <span className="text-xs text-muted-foreground/60">-</span>
-                                  )}
+                                  {(() => {
+                                    const raw = (lead as any).last_activity_at || (lead as any).updated_at;
+                                    if (!raw) return <span className="text-xs text-muted-foreground/60">-</span>;
+                                    const d = new Date(raw);
+                                    if (isNaN(d.getTime())) return <span className="text-xs text-muted-foreground/60">-</span>;
+                                    const dateStr = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: '2-digit' }).format(d);
+                                    const timeStr = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true }).format(d);
+                                    return (
+                                      <div className="flex flex-col text-xs leading-tight">
+                                        <span className="text-rose-700 dark:text-rose-300 font-medium">{dateStr}</span>
+                                        <span className="text-[11px] text-teal-600 dark:text-teal-300 font-mono mt-0.5">{timeStr}</span>
+                                      </div>
+                                    );
+                                  })()}
                                 </td>
                                 <td className="p-3 text-right">
                                   <div className="flex items-center justify-end gap-1">

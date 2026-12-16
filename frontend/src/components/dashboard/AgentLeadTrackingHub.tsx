@@ -518,7 +518,7 @@ export function AgentLeadTrackingHub({ className }: AgentLeadTrackingHubProps) {
               <th className="py-2.5 px-3 text-left">Assigned To</th>
               <th className="py-2.5 px-3 text-center">Status</th>
               <th className="py-2.5 px-3 text-left">Remarks & Notes</th>
-              <th className="py-2.5 px-3 text-left">Next Follow-up</th>
+              <th className="py-2.5 px-3 text-left">Last Remarks</th>
               <th className="py-2.5 px-3 text-right">Calling & Actions</th>
             </tr>
           </thead>
@@ -642,13 +642,20 @@ export function AgentLeadTrackingHub({ className }: AgentLeadTrackingHubProps) {
 
                   {/* Calling & Actions */}
                   <td className="py-2.5 px-3 whitespace-nowrap">
-                    {l.next_followup_at ? (
-                      <span className="text-xs font-medium text-indigo-600 dark:text-indigo-400">
-                        {formatDate(l.next_followup_at)}
-                      </span>
-                    ) : (
-                      <span className="text-xs text-muted-foreground/60">-</span>
-                    )}
+                    {(() => {
+                      const raw = l.last_activity_at || l.updated_at;
+                      if (!raw) return <span className="text-xs text-muted-foreground/60">-</span>;
+                      const d = new Date(raw);
+                      if (isNaN(d.getTime())) return <span className="text-xs text-muted-foreground/60">-</span>;
+                      const dateStr = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: '2-digit' }).format(d);
+                      const timeStr = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true }).format(d);
+                      return (
+                        <div className="flex flex-col text-xs leading-tight">
+                          <span className="text-rose-700 dark:text-rose-300 font-medium">{dateStr}</span>
+                          <span className="text-[11px] text-teal-600 dark:text-teal-300 font-mono mt-0.5">{timeStr}</span>
+                        </div>
+                      );
+                    })()}
                   </td>
                   <td className="py-2.5 px-3 text-right">
                     <div className="flex items-center justify-end gap-1.5">
