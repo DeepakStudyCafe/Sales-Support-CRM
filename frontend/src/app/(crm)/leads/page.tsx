@@ -67,6 +67,7 @@ export default function LeadsPage() {
 
   const { user: currentUser } = useAuth();
   const isSuperAdmin = currentUser?.roleName === 'Super Admin';
+  const isAdminOrSuperAdmin = ['Super Admin', 'Admin'].includes(currentUser?.roleName || '');
   const [activeTab, setActiveTab] = useState<'all' | 'add' | 'batches' | 'pipeline' | 'assignment' | 'sources' | 'lost'>(
     tabFromQuery || 'all'
   );
@@ -728,39 +729,43 @@ export default function LeadsPage() {
         );
       },
     },
-    {
-      key: 'createdAt',
-      header: 'Created Date',
-      sortable: true,
-      cell: (lead: Lead) => {
-        const anyLead = lead as any;
-        const rawDate = anyLead.created_at || lead.createdAt;
-        if (!rawDate) return <span className="text-xs text-muted-foreground/60">-</span>;
-        const d = new Date(rawDate);
-        if (isNaN(d.getTime())) return <span className="text-xs text-muted-foreground/60">-</span>;
+    ...(isAdminOrSuperAdmin
+      ? [
+          {
+            key: 'createdAt',
+            header: 'Created Date',
+            sortable: true,
+            cell: (lead: Lead) => {
+              const anyLead = lead as any;
+              const rawDate = anyLead.created_at || lead.createdAt;
+              if (!rawDate) return <span className="text-xs text-muted-foreground/60">-</span>;
+              const d = new Date(rawDate);
+              if (isNaN(d.getTime())) return <span className="text-xs text-muted-foreground/60">-</span>;
 
-        const dateStr = new Intl.DateTimeFormat('en-GB', {
-          timeZone: 'Asia/Kolkata',
-          day: '2-digit',
-          month: '2-digit',
-          year: '2-digit',
-        }).format(d);
+              const dateStr = new Intl.DateTimeFormat('en-GB', {
+                timeZone: 'Asia/Kolkata',
+                day: '2-digit',
+                month: '2-digit',
+                year: '2-digit',
+              }).format(d);
 
-        const timeStr = new Intl.DateTimeFormat('en-IN', {
-          timeZone: 'Asia/Kolkata',
-          hour: '2-digit',
-          minute: '2-digit',
-          hour12: true,
-        }).format(d);
+              const timeStr = new Intl.DateTimeFormat('en-IN', {
+                timeZone: 'Asia/Kolkata',
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: true,
+              }).format(d);
 
-        return (
-          <div className="flex flex-col text-xs leading-tight whitespace-nowrap">
-            <span className="text-rose-700 dark:text-rose-300 font-medium">{dateStr}</span>
-            <span className="text-[11px] text-teal-600 dark:text-teal-300 font-mono mt-0.5">{timeStr}</span>
-          </div>
-        );
-      },
-    },
+              return (
+                <div className="flex flex-col text-xs leading-tight whitespace-nowrap">
+                  <span className="text-sky-700 dark:text-sky-300 font-medium">{dateStr}</span>
+                  <span className="text-[11px] text-violet-600 dark:text-violet-300 font-mono mt-0.5">{timeStr}</span>
+                </div>
+              );
+            },
+          },
+        ]
+      : []),
     {
       key: 'actions',
       header: 'Actions',
