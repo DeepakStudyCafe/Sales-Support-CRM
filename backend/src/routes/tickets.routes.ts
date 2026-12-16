@@ -578,29 +578,108 @@ router.put('/sla/:id', requirePermission('tickets', 'sla', 'manage'), async (req
 // Dashboard stats for support
 router.get('/stats/support', async (req: Request, res: Response) => {
   if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
-  const pool = getPool();
-  const isAdmin = ['Super Admin', 'Admin'].includes(req.user.roleName);
-  const request = pool.request();
-  let where = '';
-  if (!isAdmin) {
-    where = 'WHERE assigned_to = @user_id OR created_by = @user_id';
-    request.input('user_id', sql.UniqueIdentifier, req.user.userId);
+  try {
+    const pool = getPool();
+    const isAdmin = ['Super Admin', 'Admin'].includes(req.user.roleName);
+    const isUuid = (v?: string | null) => !!v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+
+    const bind = () => {
+      const r = pool.request();
+      const clauses: string[] = ['1=1'];
+      if (!isAdmin) {
+        clauses.push('(t.assigned_to = @user_id OR t.created_by = @user_id)');
+        r.input('user_id', sql.UniqueIdentifier, req.user!.userId);
+      } else if (req.query.assignedTo && isUuid(String(req.query.assignedTo))) {
+        clauses.push('t.assigned_to = @filter_assigned_to');
+        r.input('filter_assigned_to', sql.UniqueIdentifier, String(req.query.assignedTo));
+      }
+      if (req.query.priority && req.query.priority !== 'all') {
+        clauses.push('t.priority = @filter_priority');
+        r.input('filter_priority', sql.NVarChar, String(req.query.priority));
+      }
+      if (req.query.status && req.query.status !== 'all') {
+        clauses.push('t.status = @filter_status');
+        r.input('filter_status', sql.NVarChar, String(req.query.status));
+      }
+      if (req.query.categoryId && isUuid(String(req.query.categoryId))) {
+        clauses.push('t.category_id = @filter_category');
+        r.input('filter_category', sql.UniqueIdentifier, String(req.query.categoryId));
+      }
+      if (req.query.dateFrom && req.query.allTime !== 'true') {
+        const df = String(req.query.dateFrom);
+        clauses.push('t.created_at >= @date_from');
+        r.input('date_from', sql.DateTime2, df.includes('T') ? new Date(df) : new Date(`${df}T00:00:00.000+05:30`));
+      }
+      if (req.query.dateTo && req.query.allTime !== 'true') {
+        const dt = String(req.query.dateTo);
+        clauses.push('t.created_at <= @date_to');
+        r.input('date_to', sql.DateTime2, dt.includes('T') ? new Date(dt) : new Date(`${dt}T23:59:59.999+05:30`));
+      }
+      return { r, whereSql: `WHERE ${clauses.join(' AND ')}` };
+    };
+
+    const q1 = bind();
+    const q2 = bind();
+    const q3 = bind();
+    const q4 = bind();
+
+    const [summaryRes, byPriorityRes, byCategoryRes, recentRes] = await Promise.all([
+      q1.r.query<{
+        total: number; open: number; in_progress: number; waiting: number; resolved: number; overdue: number;
+      }>(`
+        SELECT
+          COUNT(1) as total,
+          ISNULL(SUM(CASE WHEN t.status = 'Open' THEN 1 ELSE 0 END), 0) as [open],
+          ISNULL(SUM(CASE WHEN t.status = 'In Progress' THEN 1 ELSE 0 END), 0) as in_progress,
+          ISNULL(SUM(CASE WHEN t.status = 'Waiting for Customer' THEN 1 ELSE 0 END), 0) as waiting,
+          ISNULL(SUM(CASE WHEN t.status IN ('Resolved', 'Closed') THEN 1 ELSE 0 END), 0) as resolved,
+          ISNULL(SUM(CASE WHEN t.resolution_due_at < GETUTCDATE() AND t.status NOT IN ('Resolved', 'Closed') THEN 1 ELSE 0 END), 0) as overdue
+        FROM tickets t ${q1.whereSql}
+      `),
+      q2.r.query<{ priority: string; count: number }>(`
+        SELECT ISNULL(t.priority, 'Medium') as priority, COUNT(1) as count
+        FROM tickets t ${q2.whereSql}
+        GROUP BY ISNULL(t.priority, 'Medium')
+        ORDER BY count DESC
+      `),
+      q3.r.query<{ category: string; count: number }>(`
+        SELECT ISNULL(tc.name, 'Uncategorized') as category, COUNT(1) as count
+        FROM tickets t
+        LEFT JOIN ticket_categories tc ON t.category_id = tc.id
+        ${q3.whereSql}
+        GROUP BY ISNULL(tc.name, 'Uncategorized')
+        ORDER BY count DESC
+      `),
+      q4.r.query(`
+        SELECT TOP 8
+          t.id, t.ticket_number, t.title, t.priority, t.status, t.created_at, t.resolution_due_at,
+          NULLIF(LTRIM(RTRIM(CONCAT(cu.first_name, ' ', ISNULL(cu.last_name, '')))), '') as customer_name,
+          NULLIF(LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))), '') as assigned_to_name,
+          tc.name as category_name
+        FROM tickets t
+        LEFT JOIN customers cu ON t.customer_id = cu.id
+        LEFT JOIN users u ON t.assigned_to = u.id
+        LEFT JOIN ticket_categories tc ON t.category_id = tc.id
+        ${q4.whereSql}
+        ORDER BY
+          CASE WHEN t.resolution_due_at < GETUTCDATE() AND t.status NOT IN ('Resolved','Closed') THEN 0 ELSE 1 END ASC,
+          t.created_at DESC
+      `),
+    ]);
+
+    const summary = summaryRes.recordset[0] ?? { total: 0, open: 0, in_progress: 0, waiting: 0, resolved: 0, overdue: 0 };
+    const slaCompliancePct = summary.total > 0 ? Math.round(((summary.total - summary.overdue) / summary.total) * 100) : 100;
+
+    sendSuccess(res, {
+      ...summary,
+      sla_compliance_pct: slaCompliancePct,
+      byPriority: byPriorityRes.recordset || [],
+      byCategory: byCategoryRes.recordset || [],
+      recentTickets: recentRes.recordset || [],
+    });
+  } catch (err: any) {
+    sendError(res, err.message, 500);
   }
-
-  const result = await request.query<{
-    total: number; open: number; in_progress: number; waiting: number; resolved: number; overdue: number;
-  }>(`
-    SELECT
-      COUNT(1) as total,
-      ISNULL(SUM(CASE WHEN status = 'Open' THEN 1 ELSE 0 END), 0) as [open],
-      ISNULL(SUM(CASE WHEN status = 'In Progress' THEN 1 ELSE 0 END), 0) as in_progress,
-      ISNULL(SUM(CASE WHEN status = 'Waiting for Customer' THEN 1 ELSE 0 END), 0) as waiting,
-      ISNULL(SUM(CASE WHEN status = 'Resolved' THEN 1 ELSE 0 END), 0) as resolved,
-      ISNULL(SUM(CASE WHEN resolution_due_at < GETUTCDATE() AND status NOT IN ('Resolved', 'Closed') THEN 1 ELSE 0 END), 0) as overdue
-    FROM tickets ${where}
-  `);
-
-  sendSuccess(res, result.recordset[0]);
 });
 
 export default router;

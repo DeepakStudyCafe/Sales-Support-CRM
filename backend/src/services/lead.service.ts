@@ -222,7 +222,7 @@ export class LeadService {
     return { ...lead, activities };
   }
 
-  async getDashboardStats(options: { userId?: string; isAdmin: boolean; dateFrom?: Date; dateTo?: Date }) {
+  async getDashboardStats(options: Parameters<typeof leadRepository.getDashboardStats>[0]) {
     return leadRepository.getDashboardStats(options);
   }
 

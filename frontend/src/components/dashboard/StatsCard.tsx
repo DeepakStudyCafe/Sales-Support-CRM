@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils';
 export interface StatsCardProps {
   title: string;
   value: string | number;
+  subtext?: string;
   change?: number;
   changeLabel?: string;
   icon: LucideIcon;
@@ -18,6 +19,7 @@ export interface StatsCardProps {
 export function StatsCard({
   title,
   value,
+  subtext,
   change,
   changeLabel = 'vs last month',
   icon: Icon,
@@ -30,25 +32,28 @@ export function StatsCard({
     <Card
       onClick={onClick}
       className={cn(
-        "group relative overflow-hidden transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:border-indigo-500/30",
+        "group relative overflow-hidden border-slate-200/80 dark:border-slate-800 bg-card shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all duration-150 hover:shadow-sm hover:border-slate-300 dark:hover:border-slate-700",
         onClick && "cursor-pointer active:scale-[0.99]"
       )}
     >
-      <div className="pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-indigo-600/80 dark:bg-indigo-400/80 opacity-0 group-hover:opacity-100 transition-opacity duration-200" />
-      <CardContent className="p-5">
-        <div className="flex items-center justify-between">
-          <p className="text-sm font-medium text-muted-foreground">{title}</p>
-          <div className={cn("p-2.5 rounded-xl bg-indigo-500/10 group-hover:scale-110 transition-transform duration-200", iconColor)}>
-            <Icon className="h-5 w-5" />
+      <CardContent className="p-4 sm:p-5">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-muted-foreground truncate">{title}</p>
+            <div className="mt-2">
+              {isLoading ? (
+                <div className="h-7 w-20 bg-muted animate-pulse rounded" />
+              ) : (
+                <h3 className="text-2xl font-bold tracking-tight text-foreground tabular-nums">{value}</h3>
+              )}
+            </div>
+            {subtext && !isLoading && (
+              <p className="mt-1 text-[11px] text-muted-foreground truncate">{subtext}</p>
+            )}
           </div>
-        </div>
-
-        <div className="mt-3">
-          {isLoading ? (
-            <div className="h-8 w-24 bg-muted animate-pulse rounded" />
-          ) : (
-            <h3 className="text-2xl font-bold tracking-tight text-foreground">{value}</h3>
-          )}
+          <div className={cn("h-9 w-9 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 flex items-center justify-center shrink-0", iconColor)}>
+            <Icon className="h-4 w-4" />
+          </div>
         </div>
 
         {change !== undefined && (

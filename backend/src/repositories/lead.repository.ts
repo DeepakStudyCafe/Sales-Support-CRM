@@ -2,6 +2,9 @@ import { getPool, sql } from '../config/database';
 import { BaseRepository } from './base.repository';
 import { parseDateFrom, parseDateTo } from '../utils/date';
 
+const isUuid = (v?: string | null): boolean =>
+  !!v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+
 export interface LeadRecord {
   id: string;
   first_name: string;
@@ -383,40 +386,101 @@ export class LeadRepository extends BaseRepository {
       `);
   }
 
-  async getDashboardStats(options: { userId?: string; isAdmin: boolean; dateFrom?: Date; dateTo?: Date }): Promise<{
-    total: number; new: number; active: number; qualified: number; converted: number; lost: number;
+  async getDashboardStats(options: {
+    userId?: string;
+    isAdmin: boolean;
+    dateFrom?: Date;
+    dateTo?: Date;
+    assignedTo?: string;
+    sourceId?: string;
+    status?: string;
+    priority?: string;
+  }): Promise<{
+    total: number;
+    new: number;
+    active: number;
+    not_connected: number;
+    not_interested: number;
+    converted: number;
+    lost: number;
+    byStatus: Array<{ status: string; count: number }>;
   }> {
     const pool = getPool();
-    const request = pool.request();
-    let where = 'deleted_at IS NULL';
-    if (!options.isAdmin && options.userId) {
-      where += ' AND assigned_to = @userId';
-      request.input('userId', sql.UniqueIdentifier, options.userId);
-    }
-    if (options.dateFrom) { where += ' AND created_at >= @dateFrom'; request.input('dateFrom', sql.DateTime2, options.dateFrom); }
-    if (options.dateTo) { where += ' AND created_at <= @dateTo'; request.input('dateTo', sql.DateTime2, options.dateTo); }
+    const bindFilters = (req: sql.Request) => {
+      let where = 'deleted_at IS NULL';
+      if (!options.isAdmin && options.userId) {
+        where += ' AND assigned_to = @userId';
+        req.input('userId', sql.UniqueIdentifier, options.userId);
+      } else if (options.isAdmin && options.assignedTo && isUuid(options.assignedTo)) {
+        where += ' AND assigned_to = @filterAssignedTo';
+        req.input('filterAssignedTo', sql.UniqueIdentifier, options.assignedTo);
+      }
+      if (options.sourceId && isUuid(options.sourceId)) {
+        where += ' AND source_id = @filterSourceId';
+        req.input('filterSourceId', sql.UniqueIdentifier, options.sourceId);
+      }
+      if (options.status) {
+        where += ' AND status = @filterStatus';
+        req.input('filterStatus', sql.NVarChar, options.status);
+      }
+      if (options.priority) {
+        where += ' AND priority = @filterPriority';
+        req.input('filterPriority', sql.NVarChar, options.priority);
+      }
+      if (options.dateFrom) {
+        where += ' AND created_at >= @dateFrom';
+        req.input('dateFrom', sql.DateTime2, options.dateFrom);
+      }
+      if (options.dateTo) {
+        where += ' AND created_at <= @dateTo';
+        req.input('dateTo', sql.DateTime2, options.dateTo);
+      }
+      return where;
+    };
 
-    const result = await request.query<{
-      total: number; new_count: number; active_count: number; qualified_count: number; converted_count: number; lost_count: number;
-    }>(`
-      SELECT
-        COUNT(1) as total,
-        SUM(CASE WHEN status = 'New' THEN 1 ELSE 0 END) as new_count,
-        SUM(CASE WHEN status IN ('Assigned', 'Contacted', 'Interested', 'Follow-up') THEN 1 ELSE 0 END) as active_count,
-        SUM(CASE WHEN status = 'Qualified' THEN 1 ELSE 0 END) as qualified_count,
-        SUM(CASE WHEN status = 'Converted' THEN 1 ELSE 0 END) as converted_count,
-        SUM(CASE WHEN status = 'Lost' THEN 1 ELSE 0 END) as lost_count
-      FROM leads WHERE ${where}
-    `);
+    const request = pool.request();
+    const where = bindFilters(request);
+    const sReq = pool.request();
+    bindFilters(sReq);
+
+    const [result, byStatusRes] = await Promise.all([
+      request.query<{
+        total: number;
+        new_count: number;
+        active_count: number;
+        not_connected_count: number;
+        not_interested_count: number;
+        converted_count: number;
+        lost_count: number;
+      }>(`
+        SELECT
+          COUNT(1) as total,
+          ISNULL(SUM(CASE WHEN status = 'New' THEN 1 ELSE 0 END), 0) as new_count,
+          ISNULL(SUM(CASE WHEN status IN ('Assigned', 'Contacted', 'Interested', 'Follow-up', 'Trial', 'Qualified', 'Proposal', 'Negotiation') THEN 1 ELSE 0 END), 0) as active_count,
+          ISNULL(SUM(CASE WHEN status = 'Not connected' THEN 1 ELSE 0 END), 0) as not_connected_count,
+          ISNULL(SUM(CASE WHEN status = 'Not interested' THEN 1 ELSE 0 END), 0) as not_interested_count,
+          ISNULL(SUM(CASE WHEN status IN ('Converted', 'Won') THEN 1 ELSE 0 END), 0) as converted_count,
+          ISNULL(SUM(CASE WHEN status = 'Lost' THEN 1 ELSE 0 END), 0) as lost_count
+        FROM leads WHERE ${where}
+      `),
+      sReq.query<{ status: string; count: number }>(`
+        SELECT ISNULL(NULLIF(LTRIM(RTRIM(status)), ''), 'New') as status, COUNT(1) as count
+        FROM leads WHERE ${where}
+        GROUP BY ISNULL(NULLIF(LTRIM(RTRIM(status)), ''), 'New')
+        ORDER BY count DESC
+      `),
+    ]);
 
     const row = result.recordset[0];
     return {
       total: row?.total ?? 0,
       new: row?.new_count ?? 0,
       active: row?.active_count ?? 0,
-      qualified: row?.qualified_count ?? 0,
+      not_connected: row?.not_connected_count ?? 0,
+      not_interested: row?.not_interested_count ?? 0,
       converted: row?.converted_count ?? 0,
       lost: row?.lost_count ?? 0,
+      byStatus: byStatusRes.recordset || [],
     };
   }
 

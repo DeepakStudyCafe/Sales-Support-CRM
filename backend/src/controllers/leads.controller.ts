@@ -363,6 +363,10 @@ export class LeadsController {
       isAdmin,
       dateFrom: req.query.dateFrom ? new Date(req.query.dateFrom as string) : undefined,
       dateTo: req.query.dateTo ? new Date(req.query.dateTo as string) : undefined,
+      assignedTo: req.query.assignedTo && req.query.assignedTo !== 'all' ? String(req.query.assignedTo) : undefined,
+      sourceId: req.query.sourceId && req.query.sourceId !== 'all' ? String(req.query.sourceId) : undefined,
+      status: req.query.status && req.query.status !== 'all' ? String(req.query.status) : undefined,
+      priority: req.query.priority && req.query.priority !== 'all' ? String(req.query.priority) : undefined,
     });
     sendSuccess(res, stats);
   }

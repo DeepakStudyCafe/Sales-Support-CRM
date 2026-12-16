@@ -18,19 +18,19 @@ export function ChartCard({
   actionSlot,
 }: ChartCardProps) {
   return (
-    <Card className="shadow-sm">
-      <CardHeader className="flex flex-row items-center justify-between pb-4">
-        <div>
-          <CardTitle className="text-base font-semibold text-foreground">{title}</CardTitle>
+    <Card className="border-slate-200/80 dark:border-slate-800 bg-card shadow-[0_1px_2px_rgba(15,23,42,0.04)] overflow-hidden">
+      <CardHeader className="flex flex-row items-center justify-between gap-3 px-4 py-3.5 border-b border-border/60">
+        <div className="min-w-0">
+          <CardTitle className="text-sm font-semibold text-foreground leading-tight">{title}</CardTitle>
           {description && (
-            <CardDescription className="text-xs text-muted-foreground mt-0.5">
+            <CardDescription className="text-[11px] text-muted-foreground mt-0.5 truncate">
               {description}
             </CardDescription>
           )}
         </div>
         {actionSlot}
       </CardHeader>
-      <CardContent>
+      <CardContent className="p-4">
         {isLoading ? (
           <div className="h-64 flex items-center justify-center">
             <LoadingSpinner size="md" />
@@ -42,4 +42,3 @@ export function ChartCard({
     </Card>
   );
 }
-
