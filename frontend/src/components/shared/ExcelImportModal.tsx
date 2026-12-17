@@ -49,7 +49,7 @@ import { toast } from 'sonner';
 export interface ExcelImportModalProps {
   isOpen: boolean;
   onClose: () => void;
-  module: 'leads' | 'customers' | 'tickets';
+  module: 'leads' | 'customers' | 'tickets' | 'demos';
   title?: string;
   onSuccess?: () => void;
 }
@@ -195,6 +195,22 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
     } else if (mod === 'tickets') {
       const t = readField(row, ['Title', 'title']);
       if (!t) errs.push('Title is required');
+    } else if (mod === 'demos') {
+      const dt = readField(row, ['Demo Date & Time', 'Demo Date', 'Date', 'Date & Time', 'demo_date_text']);
+      const client = readField(row, ['Client Name', 'Client', 'Name', 'client_name']);
+      const contact = readField(row, ['Client Contact', 'Contact', 'Phone', 'Mobile', 'client_contact']);
+      const pay = readField(row, ['Payment received', 'Payment Received', 'Payment', 'Amount', 'payment_received']);
+      if (!dt) errs.push('Demo Date & Time is required');
+      if (!client) errs.push('Client Name is required');
+      if (!contact || contact.replace(/\D/g, '').length < 6) {
+        errs.push('Client Contact is required');
+      }
+      if (pay) {
+        const cleaned = pay.replace(/[₹,\s]/g, '');
+        if (cleaned && Number.isNaN(Number(cleaned))) {
+          errs.push('Payment received must be a numeric amount');
+        }
+      }
     }
     return errs;
   };

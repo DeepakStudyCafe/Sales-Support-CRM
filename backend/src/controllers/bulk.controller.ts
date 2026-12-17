@@ -2,6 +2,8 @@ import { Request, Response } from 'express';
 import * as XLSX from 'xlsx';
 import * as sql from 'mssql';
 import { getPool } from '../config/database';
+import { ensureDemoSchema } from '../config/demoSchema';
+import { parseDemoDateTime } from '../utils/demoDate';
 import { sendSuccess, sendError } from '../utils/response';
 import logger from '../utils/logger';
 
@@ -211,6 +213,51 @@ export class BulkController {
             { Rule: 'Priority', Requirement: 'Low, Medium, High, Critical' },
             { Rule: 'Status', Requirement: 'Open, In Progress, Waiting for Customer, Resolved, Closed' },
             { Rule: 'Category', Requirement: 'Technical Issue, Billing, Feature Request, Account & Access' }
+          ];
+          break;
+
+        case 'demos':
+          headers = [
+            'Demo Date & Time',
+            'Client Name',
+            'Client Contact',
+            'Technical Person',
+            'Status',
+            'Payment received',
+            'Agent Name',
+            'Source',
+          ];
+          sampleData = [
+            {
+              'Demo Date & Time': '10 Dec (4:30 - 5:30 pm)',
+              'Client Name': 'SANTOSH ADHALE',
+              'Client Contact': '9822742328',
+              'Technical Person': 'Isha',
+              'Status': 'Payment done',
+              'Payment received': 11799,
+              'Agent Name': 'Mahima',
+              'Source': 'Masterclass',
+            },
+            {
+              'Demo Date & Time': '7 Dec (12:00-1:00 pm)',
+              'Client Name': 'Vikram Garg',
+              'Client Contact': '9899945826',
+              'Technical Person': 'Hardeep',
+              'Status': 'Demo Done',
+              'Payment received': '',
+              'Agent Name': 'Mahima',
+              'Source': 'NIRC',
+            },
+          ];
+          instructions = [
+            { Rule: 'Demo Date & Time', Requirement: 'Required, e.g. 10 Dec (4:30 - 5:30 pm), 9 Dec, or dd/mm/yy' },
+            { Rule: 'Client Name', Requirement: 'Required, full name of the client' },
+            { Rule: 'Client Contact', Requirement: 'Required, client phone number' },
+            { Rule: 'Technical Person', Requirement: 'Optional, e.g. Isha, Hardeep, Rahul, Siddhant' },
+            { Rule: 'Status', Requirement: 'Payment done, Demo Done, Half Demo, Scheduled, Pending, Cancelled' },
+            { Rule: 'Payment received', Requirement: 'Optional numeric amount (leave blank if unpaid)' },
+            { Rule: 'Agent Name', Requirement: 'Optional, e.g. Mahima, Sunita' },
+            { Rule: 'Source', Requirement: 'Optional, e.g. Masterclass, NIRC, Ultimate Member' },
           ];
           break;
 
@@ -530,6 +577,72 @@ export class BulkController {
             errors.push({ row: rowNum, field: 'Database', message: insertErr.message });
           }
         }
+      } else if (module.toLowerCase() === 'demos') {
+        await ensureDemoSchema();
+        for (let i = 0; i < rows.length; i++) {
+          const r = rows[i];
+          const rowNum = Number(r._rowNumber) || (i + 2);
+
+          const rawDateVal = r['Demo Date & Time'] ?? r['demo_date_text'] ?? r['Date'] ?? r['Demo Date'] ?? getImportField(r, ['Demo Date & Time', 'Demo Date', 'Date', 'Date & Time', 'demo_date_text']);
+          const clientName = getImportField(r, ['Client Name', 'Client', 'Name', 'client_name']);
+          const clientContact = getImportField(r, ['Client Contact', 'Contact', 'Phone', 'Mobile', 'client_contact']);
+          const technicalPerson = getImportField(r, ['Technical Person', 'Technical', 'Tech Person', 'technical_person']);
+          const status = getImportField(r, ['Status', 'Demo Status', 'status']) || 'Demo Done';
+          const rawPayment = getImportField(r, ['Payment received', 'Payment Received', 'Payment', 'Amount', 'payment_received']);
+          const agentName = getImportField(r, ['Agent Name', 'Agent', 'agent_name']);
+          const source = getImportField(r, ['Source', 'Lead Source', 'source']);
+
+          if (!clientName) {
+            errors.push({ row: rowNum, field: 'Client Name', message: 'Client Name is required' });
+            continue;
+          }
+          if (!clientContact) {
+            errors.push({ row: rowNum, field: 'Client Contact', message: 'Client Contact is required' });
+            continue;
+          }
+
+          const parsedDt = parseDemoDateTime(rawDateVal);
+          if (!parsedDt.demoDateText) {
+            errors.push({ row: rowNum, field: 'Demo Date & Time', message: 'Demo Date & Time is required' });
+            continue;
+          }
+
+          let paymentVal: number | null = null;
+          if (rawPayment) {
+            const num = Number(rawPayment.replace(/[₹,\s]/g, ''));
+            if (!Number.isNaN(num) && Number.isFinite(num) && num >= 0) {
+              paymentVal = Math.round(num * 100) / 100;
+            }
+          }
+
+          try {
+            await pool.request()
+              .input('demo_date_text', sql.NVarChar, parsedDt.demoDateText)
+              .input('demo_date', sql.Date, parsedDt.demoDate)
+              .input('demo_time_slot', sql.NVarChar, parsedDt.demoTimeSlot)
+              .input('client_name', sql.NVarChar, clientName)
+              .input('client_contact', sql.NVarChar, clientContact)
+              .input('technical_person', sql.NVarChar, technicalPerson || null)
+              .input('status', sql.NVarChar, status)
+              .input('payment_received', sql.Decimal(14, 2), paymentVal)
+              .input('agent_name', sql.NVarChar, agentName || null)
+              .input('source', sql.NVarChar, source || null)
+              .input('created_by', sql.UniqueIdentifier, currentUserId)
+              .query(`
+                INSERT INTO demos (
+                  demo_date_text, demo_date, demo_time_slot, client_name, client_contact,
+                  technical_person, status, payment_received, agent_name, source, created_by
+                )
+                VALUES (
+                  @demo_date_text, @demo_date, @demo_time_slot, @client_name, @client_contact,
+                  @technical_person, @status, @payment_received, @agent_name, @source, @created_by
+                )
+              `);
+            importedCount++;
+          } catch (insertErr: any) {
+            errors.push({ row: rowNum, field: 'Database', message: insertErr.message });
+          }
+        }
       } else {
         sendError(res, `Bulk import not supported for module: ${module}`, 400);
         return;
@@ -731,6 +844,31 @@ export class BulkController {
           query += ` ORDER BY f.scheduled_at ASC`;
           break;
 
+        case 'demos':
+          await ensureDemoSchema();
+          query = `
+            SELECT
+              d.demo_date_text AS [Demo Date & Time],
+              d.client_name AS [Client Name],
+              d.client_contact AS [Client Contact],
+              ISNULL(d.technical_person, '') AS [Technical Person],
+              d.status AS [Status],
+              d.payment_received AS [Payment received],
+              ISNULL(d.agent_name, '') AS [Agent Name],
+              ISNULL(d.source, '') AS [Source]
+            FROM demos d
+            WHERE d.deleted_at IS NULL
+          `;
+          if (Array.isArray(ids) && ids.length > 0) {
+            query += ` AND d.id IN ('${ids.map(id => id.replace(/'/g, "''")).join("','")}')`;
+          }
+          if (status && status !== 'all') {
+            query += ` AND LOWER(LTRIM(RTRIM(d.status))) = LOWER(LTRIM(RTRIM(@status)))`;
+            request.input('status', sql.NVarChar, status);
+          }
+          query += ` ORDER BY ISNULL(d.demo_date, CAST(d.created_at AS DATE)) DESC, d.created_at DESC`;
+          break;
+
         default:
           sendError(res, `Export not supported for module: ${module}`, 400);
           return;
@@ -902,6 +1040,22 @@ export class BulkController {
             const r = await pool.request()
               .input('team', sql.UniqueIdentifier, teamId)
               .query(`UPDATE users SET team_id = @team, updated_at = GETUTCDATE() WHERE id IN (${inClause})`);
+            affectedCount = r.rowsAffected[0];
+          }
+          break;
+
+        case 'demos':
+          await ensureDemoSchema();
+          if (action === 'status') {
+            const { status } = payload || {};
+            if (!status) { sendError(res, 'status is required', 400); return; }
+            const r = await pool.request()
+              .input('status', sql.NVarChar, status)
+              .query(`UPDATE demos SET status = @status, updated_at = GETUTCDATE() WHERE id IN (${inClause}) AND deleted_at IS NULL`);
+            affectedCount = r.rowsAffected[0];
+          } else if (action === 'delete') {
+            const r = await pool.request()
+              .query(`UPDATE demos SET deleted_at = GETUTCDATE(), updated_at = GETUTCDATE() WHERE id IN (${inClause}) AND deleted_at IS NULL`);
             affectedCount = r.rowsAffected[0];
           }
           break;

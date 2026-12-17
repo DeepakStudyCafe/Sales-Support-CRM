@@ -44,6 +44,8 @@ import {
   Mail,
   Palette,
   Activity,
+  MonitorPlay,
+  ClipboardCheck,
 } from 'lucide-react';
 
 export interface SubMenuItem {
@@ -101,6 +103,15 @@ export const menuItems: MenuItem[] = [
       { title: 'Quotations', href: '/quotations', icon: FileText, module: 'quotations', submodule: 'all' },
       { title: 'Customers', href: '/customers', icon: UserCheck, module: 'customers', submodule: 'all' },
       { title: 'Follow-ups', href: '/follow-ups', icon: CalendarCheck, module: 'followups', submodule: 'all' },
+    ],
+  },
+  {
+    title: 'Demo Status',
+    icon: MonitorPlay,
+    module: 'demos',
+    children: [
+      { title: 'All Demos', href: '/demos', icon: ClipboardCheck, module: 'demos', submodule: 'all' },
+      { title: 'Create Demo', href: '/demos/create', icon: PlusCircle, module: 'demos', submodule: 'all', action: 'create' },
     ],
   },
   {

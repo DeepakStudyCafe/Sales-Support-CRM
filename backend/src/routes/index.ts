@@ -22,6 +22,7 @@ import automationRoutes from './automation.routes';
 import teamsRoutes from './teams.routes';
 import bulkRoutes from './bulk.routes';
 import contact360Routes from './contact360.routes';
+import demosRoutes from './demos.routes';
 
 const router = Router();
 
@@ -43,6 +44,7 @@ router.use('/users', usersRoutes);
 router.use('/roles', rolesRoutes);
 router.use('/teams', teamsRoutes);
 router.use('/leads', leadsRoutes);
+router.use('/demos', demosRoutes);
 router.use('/customers', customersRoutes);
 router.use('/opportunities', opportunitiesRoutes);
 router.use('/quotations', quotationsRoutes);
