@@ -411,22 +411,6 @@ export class BulkController {
             continue;
           }
 
-          // Check duplicate email if email is provided
-          if (email) {
-            const dupCheck = await pool.request()
-              .input('email', sql.NVarChar, email)
-              .query('SELECT TOP 1 id, first_name, last_name FROM leads WHERE email = @email AND deleted_at IS NULL');
-            if (dupCheck.recordset.length > 0) {
-              const existingName = `${dupCheck.recordset[0].first_name || ''} ${dupCheck.recordset[0].last_name || ''}`.trim();
-              errors.push({
-                row: rowNum,
-                field: 'Email',
-                message: `Email '${email}' already exists in CRM (lead: ${existingName || 'Existing Record'}). Change email or leave blank.`
-              });
-              continue;
-            }
-          }
-
           // Preserve exact Source value entered in Excel by creating missing lead_sources automatically; leave null if blank
           const sourceId = sourceName
             ? await resolveOrCreateLookupId(
