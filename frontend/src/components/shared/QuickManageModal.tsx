@@ -36,23 +36,9 @@ import {
 } from 'lucide-react';
 import api from '@/services/api';
 import { leadService } from '@/services/lead.service';
+import { DEFAULT_LEAD_STATUSES, fetchLeadStatuses } from '@/lib/leadStatuses';
 import { toast } from 'sonner';
 import Link from 'next/link';
-
-const LEAD_STATUS_OPTIONS = [
-  'New',
-  'Assigned',
-  'Contacted',
-  'Interested',
-  'Follow-up',
-  'Trial',
-  'Qualified',
-  'Proposal',
-  'Negotiation',
-  'Won',
-  'Converted',
-  'Lost',
-] as const;
 
 export interface QuickManageModalProps {
   isOpen: boolean;
@@ -71,6 +57,7 @@ export function QuickManageModal({
 }: QuickManageModalProps) {
   const [activeTab, setActiveTab] = useState<'manage' | 'timeline'>('manage');
   const [status, setStatus] = useState<string>('');
+  const [leadStatus, setLeadStatus] = useState<string>('New');
   const [priority, setPriority] = useState<string>('Medium');
   const [assignedTo, setAssignedTo] = useState<string>('');
   const [remarks, setRemarks] = useState<string>('');
@@ -78,7 +65,7 @@ export function QuickManageModal({
   const [isEditingNotes, setIsEditingNotes] = useState(false);
   const [followUpDate, setFollowUpDate] = useState<string>('');
   const [agentsList, setAgentsList] = useState<any[]>([]);
-  const [leadStatusOptions, setLeadStatusOptions] = useState<string[]>([]);
+  const [leadStatusOptions, setLeadStatusOptions] = useState<string[]>([...DEFAULT_LEAD_STATUSES]);
 
   // Timeline & activities state
   const [activities, setActivities] = useState<any[]>([]);
@@ -92,7 +79,8 @@ export function QuickManageModal({
     if (!isOpen || !entity) return;
 
     setStatus(entity.status || (entityType === 'lead' ? 'New' : entityType === 'ticket' ? 'Open' : 'Pending'));
-    setPriority(entity.priority || 'Medium');
+    setLeadStatus(entity.lead_status || 'New');
+    setPriority(entity.lead_priority || entity.priority || 'Medium');
     setAssignedTo(entity.assigned_to || entity.assignedTo || '');
     setRemarks('');
     setNotes(entity.notes || entity.description || '');
@@ -108,13 +96,9 @@ export function QuickManageModal({
       }
     }).catch(() => {});
 
-    // Fetch database-driven lead statuses
-    if (entityType === 'lead') {
-      api.get('/leads/statuses').then((res) => {
-        if (res.data?.success && Array.isArray(res.data?.data)) {
-          setLeadStatusOptions(res.data.data.map((s: any) => s.name).filter(Boolean));
-        }
-      }).catch(() => {});
+    // Fetch database-driven lead statuses for both Lead Hub and Lead-linked Follow-ups
+    if (entityType === 'lead' || (entityType === 'task' && entity.lead_id)) {
+      fetchLeadStatuses().then((list) => setLeadStatusOptions(list));
     }
 
     // Fetch entity activities
@@ -298,6 +282,7 @@ export function QuickManageModal({
       toast.success('Remark added to timeline');
       setNewTimelineNote('');
       fetchActivities();
+      if (onSuccess) onSuccess();
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to post note');
     } finally {
@@ -367,21 +352,23 @@ export function QuickManageModal({
 
         toast.success('Ticket status & remarks updated successfully');
       } else if (entityType === 'task') {
-        // Task / Follow-up update
+        // Task / Follow-up update + sync remarks & lead status back to Leads Hub
+        const isoFollowUp = followUpDate && !Number.isNaN(new Date(followUpDate).getTime())
+          ? new Date(followUpDate).toISOString()
+          : followUpDate || undefined;
         const taskPayload: any = {
           priority,
         };
         if (status !== entity.status) taskPayload.status = status;
-        if (assignedTo) taskPayload.assignedTo = assignedTo;
-        if (notes) taskPayload.description = notes;
+        if (assignedTo && assignedTo !== (entity.assigned_to || entity.assignedTo)) taskPayload.assignedTo = assignedTo;
+        if (notes !== (entity.notes || entity.description || '')) taskPayload.description = notes;
+        if (remarks.trim()) taskPayload.remarks = remarks.trim();
+        if (entity.lead_id && leadStatus !== (entity.lead_status || 'New')) taskPayload.leadStatus = leadStatus;
+        if (isoFollowUp) taskPayload.followUpAt = isoFollowUp;
 
         await api.put(`/follow-ups/${entity.id}`, taskPayload);
 
-        if (status === 'Completed' && entity.status !== 'Completed') {
-          await api.patch(`/follow-ups/${entity.id}/complete`).catch(() => {});
-        }
-
-        toast.success('Task details updated successfully');
+        toast.success(entity.lead_id ? 'Follow-up & Lead synced successfully' : 'Task details updated successfully');
       }
 
       if (onSuccess) onSuccess();
@@ -525,7 +512,11 @@ export function QuickManageModal({
                     </>
                   )}
                 </span>
-                <StatusBadge status={status || entity.status} />
+                {entityType === 'task' ? (
+                  <StatusBadge status={entity.lead_id ? (leadStatus || entity.lead_status || 'New') : (status || entity.status)} />
+                ) : (
+                  <StatusBadge status={status || entity.status} />
+                )}
                 <PriorityBadge priority={priority || entity.priority} />
               </div>
 
@@ -624,40 +615,49 @@ export function QuickManageModal({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="space-y-1.5">
                   <Label className="text-xs font-semibold text-foreground">
-                    {entityType === 'lead' ? 'Lead Status' : entityType === 'ticket' ? 'Ticket Status' : 'Task Status'}
+                    {entityType === 'ticket' ? 'Ticket Status' : 'Lead Status'}
                   </Label>
-                  <Select value={status} onValueChange={setStatus}>
-                    <SelectTrigger className="h-9 text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {entityType === 'lead' ? (
-                        <>
-                          {leadStatusOptions.map((opt) => (
-                            <SelectItem key={opt} value={opt}>{opt}</SelectItem>
-                          ))}
-                          {status && !leadStatusOptions.includes(status) && (
-                            <SelectItem value={status}>{status}</SelectItem>
-                          )}
-                        </>
-                      ) : entityType === 'ticket' ? (
-                        <>
-                          <SelectItem value="Open">Open</SelectItem>
-                          <SelectItem value="In Progress">In Progress</SelectItem>
-                          <SelectItem value="Waiting for Customer">Waiting for Customer</SelectItem>
-                          <SelectItem value="Resolved">Resolved</SelectItem>
-                          <SelectItem value="Closed">Closed</SelectItem>
-                        </>
-                      ) : (
-                        <>
-                          <SelectItem value="Pending">Pending</SelectItem>
-                          <SelectItem value="In Progress">In Progress</SelectItem>
-                          <SelectItem value="Completed">Completed</SelectItem>
-                          <SelectItem value="Cancelled">Cancelled</SelectItem>
-                        </>
-                      )}
-                    </SelectContent>
-                  </Select>
+                  {entityType === 'task' && entity.lead_id ? (
+                    <Select value={leadStatus} onValueChange={setLeadStatus}>
+                      <SelectTrigger className="h-9 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {leadStatusOptions.map((opt) => (
+                          <SelectItem key={opt} value={opt}>{opt}</SelectItem>
+                        ))}
+                        {leadStatus && !leadStatusOptions.includes(leadStatus) && (
+                          <SelectItem value={leadStatus}>{leadStatus}</SelectItem>
+                        )}
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <Select value={status} onValueChange={setStatus}>
+                      <SelectTrigger className="h-9 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {entityType === 'ticket' ? (
+                          <>
+                            <SelectItem value="Open">Open</SelectItem>
+                            <SelectItem value="In Progress">In Progress</SelectItem>
+                            <SelectItem value="Waiting for Customer">Waiting for Customer</SelectItem>
+                            <SelectItem value="Resolved">Resolved</SelectItem>
+                            <SelectItem value="Closed">Closed</SelectItem>
+                          </>
+                        ) : (
+                          <>
+                            {leadStatusOptions.map((opt) => (
+                              <SelectItem key={opt} value={opt}>{opt}</SelectItem>
+                            ))}
+                            {status && !leadStatusOptions.includes(status) && (
+                              <SelectItem value={status}>{status}</SelectItem>
+                            )}
+                          </>
+                        )}
+                      </SelectContent>
+                    </Select>
+                  )}
                 </div>
 
                 <div className="space-y-1.5">

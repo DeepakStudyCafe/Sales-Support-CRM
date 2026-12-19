@@ -15,7 +15,7 @@ const createLeadSchema = z.object({
   alt_phone: z.string().optional(),
   company: z.string().max(200).optional(),
   source_id: z.string().uuid().optional(),
-  status: z.enum(['New', 'Assigned', 'Contacted', 'Interested', 'Follow-up', 'Trial', 'Qualified', 'Proposal', 'Negotiation', 'Won', 'Converted', 'Lost']).optional(),
+  status: z.string().min(1).max(100).optional(),
   priority: z.enum(['Low', 'Medium', 'High', 'Urgent', 'Critical']).optional(),
   pipeline_stage: z.string().optional(),
   assigned_to: z.string().uuid().optional(),
@@ -113,8 +113,13 @@ export class LeadsController {
             ('Not connected', 5, 1),
             ('Not interested', 6, 1),
             ('Follow-up', 7, 1),
-            ('Converted', 8, 1),
-            ('Lost', 9, 1);
+            ('Wrong/invalid number', 8, 1),
+            ('Converted', 9, 1),
+            ('Lost', 10, 1);
+        END
+        IF NOT EXISTS (SELECT 1 FROM lead_statuses WHERE LOWER(LTRIM(RTRIM(name))) = 'wrong/invalid number')
+        BEGIN
+          INSERT INTO lead_statuses (name, sort_order, is_active) VALUES ('Wrong/invalid number', 8, 1);
         END
       `);
       const result = await pool.request().query<{ id: string; name: string; sort_order: number }>(

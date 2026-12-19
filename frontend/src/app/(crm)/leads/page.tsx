@@ -59,6 +59,7 @@ import { LeadAssignmentTab } from '@/components/leads/LeadAssignmentTab';
 import { LeadSourcesTab } from '@/components/leads/LeadSourcesTab';
 import { LostLeadsTab } from '@/components/leads/LostLeadsTab';
 import { QuickManageModal } from '@/components/shared/QuickManageModal';
+import { DEFAULT_LEAD_STATUSES, fetchLeadStatuses } from '@/lib/leadStatuses';
 
 export default function LeadsPage() {
   const router = useRouter();
@@ -99,6 +100,7 @@ export default function LeadsPage() {
   const [dateFrom, setDateFrom] = useState<string>('');
   const [dateTo, setDateTo] = useState<string>('');
   const [sourcesList, setSourcesList] = useState<any[]>([]);
+  const [leadStatusOptions, setLeadStatusOptions] = useState<string[]>([...DEFAULT_LEAD_STATUSES]);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [isAllFilteredSelected, setIsAllFilteredSelected] = useState(false);
@@ -212,6 +214,7 @@ export default function LeadsPage() {
         }
       })
       .catch(() => {});
+    fetchLeadStatuses().then((list) => setLeadStatusOptions(list));
   }, []);
 
   const handleDatePresetChange = (preset: string) => {
@@ -1062,35 +1065,39 @@ export default function LeadsPage() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All Status</SelectItem>
-                  <SelectItem value="New">New</SelectItem>
-                  <SelectItem value="Assigned">Assigned</SelectItem>
-                  <SelectItem value="Contacted">Contacted</SelectItem>
-                  <SelectItem value="Interested">Interested</SelectItem>
-                  <SelectItem value="Qualified">Qualified</SelectItem>
-                  <SelectItem value="Converted">Converted</SelectItem>
-                  <SelectItem value="Lost">Lost</SelectItem>
-                </SelectContent>
-              </Select>
-
-              <Select
-                value={sourceFilter}
-                onValueChange={(val) => {
-                  setSourceFilter(val);
-                  setPagination((prev) => ({ ...prev, page: 1 }));
-                }}
-              >
-                <SelectTrigger className="w-[130px] h-9 text-xs">
-                  <SelectValue placeholder="Source" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Sources</SelectItem>
-                  {sourcesList.map((s) => (
-                    <SelectItem key={s.id} value={s.id}>
-                      {s.name}
+                  {leadStatusOptions.map((st) => (
+                    <SelectItem key={st} value={st}>
+                      {st}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
+
+              {(assignedToFilter !== 'all' ||
+                statusFilter !== 'all' ||
+                datePreset !== 'all' ||
+                dateFrom !== '' ||
+                dateTo !== '') && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setAssignedToFilter('all');
+                    setStatusFilter('all');
+                    setSourceFilter('all');
+                    setDatePreset('all');
+                    setDateFrom('');
+                    setDateTo('');
+                    setPagination((prev) => ({ ...prev, page: 1 }));
+                  }}
+                  className="h-9 px-2.5 text-xs bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-100 hover:text-rose-700 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800/60 dark:hover:bg-rose-950/70 gap-1"
+                  title="Clear all active filters"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Clear
+                </Button>
+              )}
             </div>
           }
         />
@@ -1373,12 +1380,11 @@ export default function LeadsPage() {
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="all">All Stages ({batchLeads.length})</SelectItem>
-                      <SelectItem value="New">New</SelectItem>
-                      <SelectItem value="Contacted">Contacted</SelectItem>
-                      <SelectItem value="Interested">Interested</SelectItem>
-                      <SelectItem value="Qualified">Qualified</SelectItem>
-                      <SelectItem value="Converted">Converted</SelectItem>
-                      <SelectItem value="Lost">Lost</SelectItem>
+                      {leadStatusOptions.map((st) => (
+                        <SelectItem key={st} value={st}>
+                          {st}
+                        </SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                 </div>
@@ -1474,12 +1480,14 @@ export default function LeadsPage() {
                                       <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
-                                      <SelectItem value="New">New</SelectItem>
-                                      <SelectItem value="Contacted">Contacted</SelectItem>
-                                      <SelectItem value="Interested">Interested</SelectItem>
-                                      <SelectItem value="Qualified">Qualified</SelectItem>
-                                      <SelectItem value="Converted">Converted</SelectItem>
-                                      <SelectItem value="Lost">Lost</SelectItem>
+                                      {leadStatusOptions.map((st) => (
+                                        <SelectItem key={st} value={st}>
+                                          {st}
+                                        </SelectItem>
+                                      ))}
+                                      {lead.status && !leadStatusOptions.includes(lead.status) && (
+                                        <SelectItem value={lead.status}>{lead.status}</SelectItem>
+                                      )}
                                     </SelectContent>
                                   </Select>
                                 </td>
@@ -1710,11 +1718,11 @@ export default function LeadsPage() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="New">New</SelectItem>
-                  <SelectItem value="Contacted">Contacted</SelectItem>
-                  <SelectItem value="Interested">Interested</SelectItem>
-                  <SelectItem value="Qualified">Qualified</SelectItem>
-                  <SelectItem value="Lost">Lost</SelectItem>
+                  {leadStatusOptions.map((st) => (
+                    <SelectItem key={st} value={st}>
+                      {st}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>

@@ -78,6 +78,17 @@ export default function SalesDashboardPage() {
 
   const [agents, setAgents] = useState<DashboardAgentOption[]>([]);
   const [sources, setSources] = useState<Array<{ id: string; name: string }>>([]);
+  const [leadStatuses, setLeadStatuses] = useState<string[]>([
+    'New',
+    'Assigned',
+    'Contacted',
+    'Interested',
+    'Not connected',
+    'Not interested',
+    'Follow-up',
+    'Converted',
+    'Lost',
+  ]);
 
   const [data, setData] = useState<any>(null);
   const [tableLeads, setTableLeads] = useState<any[]>([]);
@@ -108,6 +119,15 @@ export default function SalesDashboardPage() {
       .get('/leads/sources')
       .then((res) => {
         if (res.data?.success && Array.isArray(res.data?.data)) setSources(res.data.data);
+      })
+      .catch(() => {});
+    api
+      .get('/leads/statuses')
+      .then((res) => {
+        if (res.data?.success && Array.isArray(res.data?.data)) {
+          const list = res.data.data.map((s: any) => s.name).filter(Boolean);
+          if (list.length > 0) setLeadStatuses(list);
+        }
       })
       .catch(() => {});
   }, [isAdmin]);
@@ -427,7 +447,7 @@ export default function SalesDashboardPage() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All Lead Stages</SelectItem>
-                {['New', 'Assigned', 'Contacted', 'Interested', 'Not connected', 'Not interested', 'Follow-up', 'Converted', 'Lost'].map((st) => (
+                {leadStatuses.map((st) => (
                   <SelectItem key={st} value={st}>{st}</SelectItem>
                 ))}
               </SelectContent>

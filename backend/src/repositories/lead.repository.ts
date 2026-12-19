@@ -123,12 +123,12 @@ export class LeadRepository extends BaseRepository {
       countRequest.input('pipeline_stage', sql.NVarChar, options.pipelineStage);
     }
     if (options.dateFrom) {
-      where.push('l.created_at >= @date_from');
+      where.push('COALESCE(la_last.last_activity_at, l.updated_at, l.created_at) >= @date_from');
       request.input('date_from', sql.DateTime2, parseDateFrom(options.dateFrom));
       countRequest.input('date_from', sql.DateTime2, parseDateFrom(options.dateFrom));
     }
     if (options.dateTo) {
-      where.push('l.created_at <= @date_to');
+      where.push('COALESCE(la_last.last_activity_at, l.updated_at, l.created_at) <= @date_to');
       request.input('date_to', sql.DateTime2, parseDateTo(options.dateTo));
       countRequest.input('date_to', sql.DateTime2, parseDateTo(options.dateTo));
     }
@@ -149,8 +149,17 @@ export class LeadRepository extends BaseRepository {
     request.input('limit', sql.Int, options.limit);
     request.input('offset', sql.Int, offset);
 
+    const lastActivityApply = `
+      OUTER APPLY (
+        SELECT TOP 1 la.created_at as last_activity_at
+        FROM lead_activities la
+        WHERE la.lead_id = l.id
+        ORDER BY la.created_at DESC
+      ) la_last
+    `;
+
     const countResult = await countRequest.query<{ total: number }>(
-      `SELECT COUNT(1) as total FROM leads l ${whereClause}`
+      `SELECT COUNT(1) as total FROM leads l ${lastActivityApply} ${whereClause}`
     );
 
     const dataResult = await request.query<LeadRecord>(`
@@ -163,12 +172,7 @@ export class LeadRepository extends BaseRepository {
       LEFT JOIN lead_sources ls ON l.source_id = ls.id
       LEFT JOIN users au ON l.assigned_to = au.id
       LEFT JOIN users cu ON l.created_by = cu.id
-      OUTER APPLY (
-        SELECT TOP 1 la.created_at as last_activity_at
-        FROM lead_activities la
-        WHERE la.lead_id = l.id
-        ORDER BY la.created_at DESC
-      ) la_last
+      ${lastActivityApply}
       ${whereClause}
       ORDER BY ${sortCol} ${sortDir}
       OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY
@@ -582,7 +586,7 @@ export class LeadRepository extends BaseRepository {
     }
     if (status) {
       request.input('status', sql.NVarChar, status);
-      setClauses.push('status = @status');
+      setClauses.push('status = @status', 'pipeline_stage = @status');
     }
 
     await request.query(`UPDATE leads SET ${setClauses.join(', ')} WHERE id = @id`);

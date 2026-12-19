@@ -268,9 +268,9 @@ export function ProgressiveDialerWidget({ onLeadProcessed, className }: Progress
             { label: 'Interested', status: 'Interested', color: 'border-blue-500/40 hover:bg-blue-500/10' },
             { label: 'Follow-up Required', status: 'Follow-up', color: 'border-amber-500/40 hover:bg-amber-500/10' },
             { label: 'Converted to Deal', status: 'Converted', color: 'border-emerald-500/40 hover:bg-emerald-500/10' },
-            { label: 'Busy / Unreachable', status: 'Contacted', color: 'border-zinc-400/40 hover:bg-zinc-500/10' },
-            { label: 'Wrong Number', status: 'Lost', color: 'border-rose-400/40 hover:bg-rose-500/10' },
-            { label: 'Not Interested', status: 'Lost', color: 'border-red-500/40 hover:bg-red-500/10' },
+            { label: 'Not Connected', status: 'Not connected', color: 'border-zinc-400/40 hover:bg-zinc-500/10' },
+            { label: 'Wrong Number', status: 'Wrong/invalid number', color: 'border-rose-400/40 hover:bg-rose-500/10' },
+            { label: 'Not Interested', status: 'Not interested', color: 'border-red-500/40 hover:bg-red-500/10' },
           ].map((d) => {
             const isSelected = selectedOutcome === d.label;
             return (

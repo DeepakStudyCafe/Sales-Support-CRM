@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from '@/components/ui/card';
 import { AlertCircle, CheckCircle2, UserPlus, Sparkles } from 'lucide-react';
 import { leadService } from '@/services/lead.service';
+import { DEFAULT_LEAD_STATUSES, fetchLeadStatuses } from '@/lib/leadStatuses';
 import api from '@/services/api';
 import { toast } from 'sonner';
 import Link from 'next/link';
@@ -21,6 +22,7 @@ interface AddLeadTabProps {
 export function AddLeadTab({ onSuccess, onCancel }: AddLeadTabProps) {
   const [sources, setSources] = useState<{ id: string; name: string }[]>([]);
   const [users, setUsers] = useState<{ id: string; first_name: string; last_name: string }[]>([]);
+  const [leadStatusOptions, setLeadStatusOptions] = useState<string[]>([...DEFAULT_LEAD_STATUSES]);
   const [isLoading, setIsLoading] = useState(false);
   const [duplicateLead, setDuplicateLead] = useState<any>(null);
 
@@ -54,6 +56,8 @@ export function AddLeadTab({ onSuccess, onCancel }: AddLeadTabProps) {
         if (userRes.data?.success && userRes.data.data) {
           setUsers(userRes.data.data);
         }
+        const statuses = await fetchLeadStatuses();
+        setLeadStatusOptions(statuses);
       } catch {
         // Ignored
       }
@@ -297,12 +301,11 @@ export function AddLeadTab({ onSuccess, onCancel }: AddLeadTabProps) {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="New" className="text-xs">New</SelectItem>
-                      <SelectItem value="Assigned" className="text-xs">Assigned</SelectItem>
-                      <SelectItem value="Contacted" className="text-xs">Contacted</SelectItem>
-                      <SelectItem value="Interested" className="text-xs">Interested</SelectItem>
-                      <SelectItem value="Follow-up" className="text-xs">Follow-up</SelectItem>
-                      <SelectItem value="Qualified" className="text-xs">Qualified</SelectItem>
+                      {leadStatusOptions.map((st) => (
+                        <SelectItem key={st} value={st} className="text-xs">
+                          {st}
+                        </SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                 </div>

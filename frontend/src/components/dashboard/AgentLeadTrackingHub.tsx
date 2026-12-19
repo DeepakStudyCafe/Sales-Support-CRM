@@ -38,6 +38,7 @@ import { leadService } from '@/services/lead.service';
 import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import { formatDate } from '@/lib/utils';
+import { DEFAULT_LEAD_STATUSES, fetchLeadStatuses } from '@/lib/leadStatuses';
 
 export interface AgentHubExternalFilters {
   dateFrom?: string;
@@ -77,6 +78,7 @@ export function AgentLeadTrackingHub({
   const [isLoadingBatches, setIsLoadingBatches] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<string>(externalFilters?.leadStatus || 'all');
+  const [leadStatusOptions, setLeadStatusOptions] = useState<string[]>([...DEFAULT_LEAD_STATUSES]);
   const [sortBy, setSortBy] = useState<string>('created_at');
   const [sortOrder, setSortOrder] = useState<'ASC' | 'DESC'>('DESC');
   const [copiedField, setCopiedField] = useState<string | null>(null);
@@ -154,6 +156,7 @@ export function AgentLeadTrackingHub({
         }
       })
       .catch(() => {});
+    fetchLeadStatuses().then((list) => setLeadStatusOptions(list));
   }, []);
 
   // 2. Scope non-admins to self + sync Overview external filters cleanly
@@ -844,15 +847,11 @@ export function AgentLeadTrackingHub({
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All Status</SelectItem>
-              <SelectItem value="New">New</SelectItem>
-              <SelectItem value="Assigned">Assigned</SelectItem>
-              <SelectItem value="Contacted">Contacted</SelectItem>
-              <SelectItem value="Interested">Interested</SelectItem>
-              <SelectItem value="Not connected">Not connected</SelectItem>
-              <SelectItem value="Not interested">Not interested</SelectItem>
-              <SelectItem value="Follow-up">Follow-up</SelectItem>
-              <SelectItem value="Converted">Converted</SelectItem>
-              <SelectItem value="Lost">Lost</SelectItem>
+              {leadStatusOptions.map((st) => (
+                <SelectItem key={st} value={st}>
+                  {st}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
         }

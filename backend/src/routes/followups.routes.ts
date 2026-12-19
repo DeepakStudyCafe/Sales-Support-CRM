@@ -4,9 +4,22 @@ import { sendSuccess, sendError, sendPaginated } from '../utils/response';
 import { requirePermission } from '../middleware/permission.middleware';
 import { getPaginationParams } from '../utils/pagination';
 import { notificationService } from '../services/notification.service';
+import { leadRepository } from '../repositories/lead.repository';
+import { parseDateFrom, parseDateTo } from '../utils/date';
 import { z } from 'zod';
 
 const router = Router();
+
+const isUuid = (v?: unknown): v is string =>
+  typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+
+function getIstDayBounds(): { todayStart: Date; todayEnd: Date; now: Date } {
+  const now = new Date();
+  const istNowStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now);
+  const todayStart = new Date(`${istNowStr}T00:00:00.000+05:30`);
+  const todayEnd = new Date(`${istNowStr}T23:59:59.999+05:30`);
+  return { todayStart, todayEnd, now };
+}
 
 const createFollowUpSchema = z.object({
   type: z.string().optional().default('Task'),
@@ -14,87 +27,215 @@ const createFollowUpSchema = z.object({
   description: z.string().optional().nullable(),
   scheduledAt: z.string().min(1, 'Scheduled date and time is required'),
   assignedTo: z.string().optional().nullable(),
-  priority: z.enum(['Low', 'Medium', 'High', 'Urgent']).optional().default('Medium'),
+  priority: z.enum(['Low', 'Medium', 'High', 'Urgent', 'Critical']).optional().default('Medium'),
   leadId: z.string().optional().nullable(),
   customerId: z.string().optional().nullable(),
   ticketId: z.string().optional().nullable(),
   callId: z.string().optional().nullable(),
 });
 
-// List follow-ups
+const updateFollowUpSchema = createFollowUpSchema.partial().extend({
+  status: z.string().min(1).max(100).optional(),
+  remarks: z.string().optional().nullable(),
+  leadStatus: z.string().min(1).max(100).optional().nullable(),
+  followUpAt: z.string().optional().nullable(),
+});
+
+// List follow-ups (enriched with synced Lead Hub data & remark timeline)
 router.get('/', requirePermission('followups', 'all', 'view'), async (req: Request, res: Response) => {
   if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
   const { page, limit } = getPaginationParams(req.query);
   const offset = (page - 1) * limit;
   const pool = getPool();
-  const request = pool.request();
   const isAdmin = ['Super Admin', 'Admin'].includes(req.user.roleName);
-  const where: string[] = [];
 
-  if (!isAdmin) {
-    where.push('f.assigned_to = @user_id');
-    request.input('user_id', sql.UniqueIdentifier, req.user.userId);
-  }
+  const filterParam =
+    (req.query.filter as string) ||
+    (req.query.dueToday === 'true' ? 'today' : '') ||
+    (req.query.upcoming === 'true' ? 'upcoming' : '') ||
+    (req.query.overdue === 'true' ? 'overdue' : '');
 
-  const filter = req.query.filter as string;
-  const now = new Date();
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const todayEnd = new Date(todayStart.getTime() + 24 * 60 * 60 * 1000 - 1);
+  const { todayStart, todayEnd, now } = getIstDayBounds();
+  const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+  const leadStatus = typeof req.query.leadStatus === 'string' && req.query.leadStatus !== 'all' ? req.query.leadStatus.trim() : '';
+  const filterAssignedTo = isAdmin && isUuid(req.query.assignedTo) ? req.query.assignedTo : '';
+  const sourceId = isUuid(req.query.sourceId || req.query.source) ? String(req.query.sourceId || req.query.source) : '';
+  const dateFrom = typeof req.query.dateFrom === 'string' ? req.query.dateFrom.trim() : '';
+  const dateTo = typeof req.query.dateTo === 'string' ? req.query.dateTo.trim() : '';
 
-  if (filter === 'today') {
-    where.push('f.scheduled_at BETWEEN @today_start AND @today_end');
-    request.input('today_start', sql.DateTime2, todayStart);
-    request.input('today_end', sql.DateTime2, todayEnd);
-  } else if (filter === 'upcoming') {
-    where.push('f.scheduled_at > @now AND f.status = \'Pending\'');
-    request.input('now', sql.DateTime2, now);
-  } else if (filter === 'overdue') {
-    where.push('f.scheduled_at < @now AND f.status IN (\'Pending\', \'In Progress\')');
-    request.input('now', sql.DateTime2, now);
-  } else if (filter === 'completed') {
-    where.push('f.status = \'Completed\'');
-  }
+  const buildRequest = () => {
+    const r = pool.request();
+    const where: string[] = ['(l.id IS NULL OR l.deleted_at IS NULL)'];
 
-  if (req.query.status) {
-    where.push('f.status = @status');
-    request.input('status', sql.NVarChar, req.query.status as string);
-  }
-  if (req.query.priority) {
-    where.push('f.priority = @priority');
-    request.input('priority', sql.NVarChar, req.query.priority as string);
-  }
+    if (!isAdmin) {
+      where.push('f.assigned_to = @user_id');
+      r.input('user_id', sql.UniqueIdentifier, req.user!.userId);
+    } else if (filterAssignedTo) {
+      where.push('f.assigned_to = @filter_assigned_to');
+      r.input('filter_assigned_to', sql.UniqueIdentifier, filterAssignedTo);
+    }
 
-  const whereClause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+    if (filterParam === 'today') {
+      where.push('f.scheduled_at BETWEEN @today_start AND @today_end');
+      r.input('today_start', sql.DateTime2, todayStart);
+      r.input('today_end', sql.DateTime2, todayEnd);
+    } else if (filterParam === 'upcoming') {
+      where.push("f.scheduled_at > @now AND f.status IN ('Pending', 'In Progress')");
+      r.input('now', sql.DateTime2, now);
+    } else if (filterParam === 'overdue') {
+      where.push("f.scheduled_at < @now AND f.status IN ('Pending', 'In Progress')");
+      r.input('now', sql.DateTime2, now);
+    } else if (filterParam === 'completed') {
+      where.push("f.status = 'Completed'");
+    }
 
-  // Count
-  const countReq = pool.request();
-  if (!isAdmin) countReq.input('user_id', sql.UniqueIdentifier, req.user.userId);
-  if (filter === 'today') { countReq.input('today_start', sql.DateTime2, todayStart); countReq.input('today_end', sql.DateTime2, todayEnd); }
-  if (filter === 'upcoming' || filter === 'overdue') countReq.input('now', sql.DateTime2, now);
-  if (req.query.status) countReq.input('status', sql.NVarChar, req.query.status as string);
-  if (req.query.priority) countReq.input('priority', sql.NVarChar, req.query.priority as string);
+    if (req.query.status && req.query.status !== 'all') {
+      where.push('f.status = @status');
+      r.input('status', sql.NVarChar, req.query.status as string);
+    }
+    if (req.query.priority && req.query.priority !== 'all') {
+      where.push('f.priority = @priority');
+      r.input('priority', sql.NVarChar, req.query.priority as string);
+    }
+    if (leadStatus) {
+      where.push('l.status = @lead_status');
+      r.input('lead_status', sql.NVarChar, leadStatus);
+    }
+    if (sourceId) {
+      where.push('l.source_id = @source_id');
+      r.input('source_id', sql.UniqueIdentifier, sourceId);
+    }
+    if (dateFrom) {
+      where.push('COALESCE(la_last.last_activity_at, l.updated_at, f.updated_at, f.created_at) >= @date_from');
+      r.input('date_from', sql.DateTime2, parseDateFrom(dateFrom));
+    }
+    if (dateTo) {
+      where.push('COALESCE(la_last.last_activity_at, l.updated_at, f.updated_at, f.created_at) <= @date_to');
+      r.input('date_to', sql.DateTime2, parseDateTo(dateTo));
+    }
+    if (search) {
+      where.push(`(
+        f.title LIKE @search OR
+        l.first_name LIKE @search OR
+        l.last_name LIKE @search OR
+        l.phone LIKE @search OR
+        l.email LIKE @search OR
+        l.company LIKE @search OR
+        cu.first_name LIKE @search OR
+        cu.last_name LIKE @search OR
+        cu.phone LIKE @search
+      )`);
+      r.input('search', sql.NVarChar, `%${search}%`);
+    }
 
-  const countResult = await countReq.query<{ total: number }>(`SELECT COUNT(1) as total FROM follow_ups f ${whereClause}`);
+    return { r, whereClause: `WHERE ${where.join(' AND ')}` };
+  };
 
-  request.input('limit', sql.Int, limit);
-  request.input('offset', sql.Int, offset);
+  const countQ = buildRequest();
+  const dataQ = buildRequest();
 
-  const dataResult = await request.query(`
-    SELECT f.*,
-      CONCAT(au.first_name, ' ', au.last_name) as assigned_to_name,
-      l.first_name + ISNULL(' ' + l.last_name, '') as lead_name,
-      cu.first_name + ISNULL(' ' + cu.last_name, '') as customer_name
+  const lastActivityApply = `
+    OUTER APPLY (
+      SELECT TOP 1 la.created_at as last_activity_at
+      FROM lead_activities la
+      WHERE la.lead_id = f.lead_id
+      ORDER BY la.created_at DESC
+    ) la_last
+  `;
+
+  const countResult = await countQ.r.query<{ total: number }>(`
+    SELECT COUNT(1) as total
     FROM follow_ups f
-    LEFT JOIN users au ON f.assigned_to = au.id
     LEFT JOIN leads l ON f.lead_id = l.id
     LEFT JOIN customers cu ON f.customer_id = cu.id
-    ${whereClause}
-    ORDER BY f.scheduled_at ASC
+    ${lastActivityApply}
+    ${countQ.whereClause}
+  `);
+
+  dataQ.r.input('limit', sql.Int, limit);
+  dataQ.r.input('offset', sql.Int, offset);
+
+  const dataResult = await dataQ.r.query(`
+    SELECT f.*,
+      CONCAT(au.first_name, ' ', au.last_name) as assigned_to_name,
+      CONCAT(cu_user.first_name, ' ', cu_user.last_name) as created_by_name,
+      l.first_name,
+      l.last_name,
+      l.first_name + ISNULL(' ' + l.last_name, '') as lead_name,
+      l.company,
+      l.phone,
+      l.email,
+      l.status as lead_status,
+      l.priority as lead_priority,
+      l.notes,
+      l.batch_name,
+      l.source_id,
+      ls.name as source_name,
+      l.assigned_to as lead_assigned_to,
+      l.created_at as lead_created_at,
+      l.updated_at as lead_updated_at,
+      cu.first_name + ISNULL(' ' + cu.last_name, '') as customer_name,
+      cu.company as customer_company,
+      cu.phone as customer_phone,
+      cu.email as customer_email,
+      la_last.last_activity_at
+    FROM follow_ups f
+    LEFT JOIN users au ON f.assigned_to = au.id
+    LEFT JOIN users cu_user ON f.created_by = cu_user.id
+    LEFT JOIN leads l ON f.lead_id = l.id
+    LEFT JOIN lead_sources ls ON l.source_id = ls.id
+    LEFT JOIN customers cu ON f.customer_id = cu.id
+    ${lastActivityApply}
+    ${dataQ.whereClause}
+    ORDER BY f.scheduled_at ASC, f.created_at DESC
     OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY
   `);
 
+  const rows = dataResult.recordset as Array<Record<string, any>>;
+  const leadIds = Array.from(new Set(rows.map((row) => row.lead_id).filter(Boolean))) as string[];
+
+  if (leadIds.length > 0) {
+    const actReq = pool.request();
+    const idPlaceholders = leadIds.map((lid, idx) => {
+      actReq.input(`lid_${idx}`, sql.UniqueIdentifier, lid);
+      return `@lid_${idx}`;
+    });
+    const actRes = await actReq.query<{
+      id: string;
+      lead_id: string;
+      description: string;
+      performed_by_name: string | null;
+      created_at: Date;
+    }>(`
+      SELECT la.id, la.lead_id, la.description,
+        NULLIF(LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))), '') as performed_by_name,
+        la.created_at
+      FROM lead_activities la
+      LEFT JOIN users u ON la.performed_by = u.id
+      WHERE la.activity_type = 'NOTE'
+        AND la.lead_id IN (${idPlaceholders.join(', ')})
+      ORDER BY la.created_at ASC
+    `);
+
+    const byLead = new Map<string, any[]>();
+    for (const act of actRes.recordset) {
+      const list = byLead.get(act.lead_id) || [];
+      list.push({
+        id: act.id,
+        description: act.description,
+        performed_by_name: act.performed_by_name || 'System',
+        created_at: act.created_at,
+      });
+      byLead.set(act.lead_id, list);
+    }
+
+    for (const row of rows) {
+      row.remark_timeline = row.lead_id ? byLead.get(row.lead_id) || [] : [];
+    }
+  }
+
   const total = countResult.recordset[0]?.total ?? 0;
-  sendPaginated(res, dataResult.recordset, { page, limit, total, totalPages: Math.ceil(total / limit) });
+  sendPaginated(res, rows, { page, limit, total, totalPages: Math.ceil(total / limit) });
 });
 
 // Create follow-up
@@ -119,6 +260,7 @@ router.post('/', requirePermission('followups', 'all', 'create'), async (req: Re
   const sanitizeUuid = (val?: string | null) => (val && val.trim().length > 10 ? val.trim() : null);
 
   const pool = getPool();
+  const leadId = sanitizeUuid(parsed.data.leadId);
   const result = await pool.request()
     .input('type', sql.NVarChar, parsed.data.type || 'Task')
     .input('title', sql.NVarChar, parsed.data.title)
@@ -126,7 +268,7 @@ router.post('/', requirePermission('followups', 'all', 'create'), async (req: Re
     .input('scheduled_at', sql.DateTime2, scheduledDate)
     .input('assigned_to', sql.UniqueIdentifier, assignedTo)
     .input('priority', sql.NVarChar, parsed.data.priority || 'Medium')
-    .input('lead_id', sql.UniqueIdentifier, sanitizeUuid(parsed.data.leadId))
+    .input('lead_id', sql.UniqueIdentifier, leadId)
     .input('customer_id', sql.UniqueIdentifier, sanitizeUuid(parsed.data.customerId))
     .input('ticket_id', sql.UniqueIdentifier, sanitizeUuid(parsed.data.ticketId))
     .input('call_id', sql.UniqueIdentifier, sanitizeUuid(parsed.data.callId))
@@ -136,6 +278,28 @@ router.post('/', requirePermission('followups', 'all', 'create'), async (req: Re
       OUTPUT INSERTED.id
       VALUES (@type, @title, @description, @scheduled_at, @assigned_to, @priority, @lead_id, @customer_id, @ticket_id, @call_id, @created_by)
     `);
+
+  // Log activity on the linked lead when scheduled into follow-ups
+  if (leadId) {
+    try {
+      const schedIst = new Intl.DateTimeFormat('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+      }).format(scheduledDate);
+      await leadRepository.addActivity({
+        leadId,
+        activityType: 'FOLLOW_UP',
+        description: `Follow-up scheduled for ${schedIst}${parsed.data.description ? ` — ${parsed.data.description}` : ''}`,
+        performedBy: req.user.userId,
+        metadata: { followUpId: result.recordset[0].id, scheduledAt: scheduledDate.toISOString() },
+      });
+    } catch {}
+  }
 
   // Notify assignee
   if (assignedTo !== req.user.userId) {
@@ -153,27 +317,103 @@ router.post('/', requirePermission('followups', 'all', 'create'), async (req: Re
   sendSuccess(res, { id: result.recordset[0].id }, 'Follow-up created successfully', 201);
 });
 
-// Update follow-up
+// Update follow-up (and sync linked Lead remarks, status, priority, assignee)
 router.put('/:id', requirePermission('followups', 'all', 'edit'), async (req: Request, res: Response) => {
   if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
-  const parsed = createFollowUpSchema.partial().safeParse(req.body);
+  const parsed = updateFollowUpSchema.safeParse(req.body);
   if (!parsed.success) {
     sendError(res, 'Validation failed', 400, parsed.error.flatten().fieldErrors as Record<string, string[]>);
     return;
   }
 
   const pool = getPool();
+  const existingRes = await pool.request()
+    .input('id', sql.UniqueIdentifier, req.params.id)
+    .query<{ id: string; lead_id: string | null; status: string; description: string | null; assigned_to: string | null; title: string }>(`
+      SELECT id, lead_id, status, description, assigned_to, title FROM follow_ups WHERE id = @id
+    `);
+  const existing = existingRes.recordset[0];
+  if (!existing) {
+    sendError(res, 'Follow-up not found', 404);
+    return;
+  }
+
+  const cleanRemarks = parsed.data.remarks ? parsed.data.remarks.trim() : '';
+  const cleanLeadStatus = parsed.data.leadStatus ? parsed.data.leadStatus.trim() : '';
+
   const setClauses: string[] = ['updated_at = GETUTCDATE()'];
   const request = pool.request().input('id', sql.UniqueIdentifier, req.params.id);
 
   if (parsed.data.title) { setClauses.push('title = @title'); request.input('title', sql.NVarChar, parsed.data.title); }
-  if (parsed.data.description !== undefined) { setClauses.push('description = @description'); request.input('description', sql.NVarChar, parsed.data.description ?? null); }
+  if (parsed.data.description !== undefined) {
+    setClauses.push('description = @description');
+    request.input('description', sql.NVarChar, parsed.data.description ?? null);
+  } else if (cleanRemarks && !existing.lead_id) {
+    const mergedDesc = existing.description ? `${existing.description}\n${cleanRemarks}` : cleanRemarks;
+    setClauses.push('description = @description');
+    request.input('description', sql.NVarChar, mergedDesc);
+  }
   if (parsed.data.scheduledAt) { setClauses.push('scheduled_at = @scheduled_at'); request.input('scheduled_at', sql.DateTime2, new Date(parsed.data.scheduledAt)); }
-  if (parsed.data.assignedTo) { setClauses.push('assigned_to = @assigned_to'); request.input('assigned_to', sql.UniqueIdentifier, parsed.data.assignedTo); }
+  if (parsed.data.assignedTo && isUuid(parsed.data.assignedTo)) {
+    setClauses.push('assigned_to = @assigned_to');
+    request.input('assigned_to', sql.UniqueIdentifier, parsed.data.assignedTo);
+  }
   if (parsed.data.priority) { setClauses.push('priority = @priority'); request.input('priority', sql.NVarChar, parsed.data.priority); }
+  if (parsed.data.status) {
+    setClauses.push('status = @status');
+    request.input('status', sql.NVarChar, parsed.data.status);
+    if (parsed.data.status === 'Completed' && existing.status !== 'Completed') {
+      setClauses.push('completed_at = GETUTCDATE()', 'completed_by = @completed_by');
+      request.input('completed_by', sql.UniqueIdentifier, req.user.userId);
+    }
+  }
 
   await request.query(`UPDATE follow_ups SET ${setClauses.join(', ')} WHERE id = @id`);
-  sendSuccess(res, null, 'Follow-up updated');
+
+  // Sync remarks, leadStatus, priority, assignedTo, and next follow-up callback back to the linked lead
+  if (existing.lead_id) {
+    if (cleanRemarks || cleanLeadStatus) {
+      await leadRepository.updateRemarks(existing.lead_id, cleanRemarks, cleanLeadStatus || undefined, req.user.userId);
+    }
+
+    const leadUpdateFields: string[] = [];
+    const leadReq = pool.request().input('lead_id', sql.UniqueIdentifier, existing.lead_id);
+    if (parsed.data.priority) {
+      leadUpdateFields.push('priority = @priority');
+      leadReq.input('priority', sql.NVarChar, parsed.data.priority);
+    }
+    if (parsed.data.assignedTo && isUuid(parsed.data.assignedTo)) {
+      leadUpdateFields.push('assigned_to = @assigned_to');
+      leadReq.input('assigned_to', sql.UniqueIdentifier, parsed.data.assignedTo);
+    }
+    if (leadUpdateFields.length > 0) {
+      leadUpdateFields.push('updated_at = GETUTCDATE()');
+      await leadReq.query(`UPDATE leads SET ${leadUpdateFields.join(', ')} WHERE id = @lead_id AND deleted_at IS NULL`);
+    }
+
+    if (parsed.data.followUpAt) {
+      const rawNext = String(parsed.data.followUpAt).trim();
+      const hasTz = /([Zz]|[+-]\d{2}:?\d{2})$/.test(rawNext);
+      const parsedNext = new Date(hasTz ? rawNext : `${rawNext}:00+05:30`.replace(/:00:00\+05:30$/, ':00+05:30'));
+      if (!Number.isNaN(parsedNext.getTime())) {
+        try {
+          await pool.request()
+            .input('title', sql.NVarChar, existing.title || 'Follow-up Callback')
+            .input('desc', sql.NVarChar, cleanRemarks || 'Scheduled follow-up callback')
+            .input('sched', sql.DateTime2, parsedNext)
+            .input('assigned', sql.UniqueIdentifier, (parsed.data.assignedTo && isUuid(parsed.data.assignedTo)) ? parsed.data.assignedTo : (existing.assigned_to || req.user.userId))
+            .input('lead_id', sql.UniqueIdentifier, existing.lead_id)
+            .input('created_by', sql.UniqueIdentifier, req.user.userId)
+            .query(`
+              INSERT INTO follow_ups (id, title, description, scheduled_at, assigned_to, lead_id, type, priority, status, created_by, created_at, updated_at)
+              VALUES (NEWID(), @title, @desc, @sched, @assigned, @lead_id, 'Callback', 'Medium', 'Pending', @created_by, GETUTCDATE(), GETUTCDATE())
+            `);
+        } catch {}
+      }
+    }
+  }
+
+  sendSuccess(res, null, 'Follow-up updated and synced with lead');
 });
 
 // Complete follow-up
@@ -196,9 +436,7 @@ router.get('/stats', async (req: Request, res: Response) => {
   const pool = getPool();
   const isAdmin = ['Super Admin', 'Admin'].includes(req.user.roleName);
   const request = pool.request();
-  const now = new Date();
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const todayEnd = new Date(todayStart.getTime() + 24 * 60 * 60 * 1000 - 1);
+  const { todayStart, todayEnd, now } = getIstDayBounds();
 
   let where = '';
   if (!isAdmin) {
@@ -213,7 +451,7 @@ router.get('/stats', async (req: Request, res: Response) => {
   const result = await request.query<{ today: number; upcoming: number; overdue: number; completed: number }>(`
     SELECT
       ISNULL(SUM(CASE WHEN scheduled_at BETWEEN @today_start AND @today_end AND status IN ('Pending', 'In Progress') THEN 1 ELSE 0 END), 0) as today,
-      ISNULL(SUM(CASE WHEN scheduled_at > @today_end AND status = 'Pending' THEN 1 ELSE 0 END), 0) as upcoming,
+      ISNULL(SUM(CASE WHEN scheduled_at > @today_end AND status IN ('Pending', 'In Progress') THEN 1 ELSE 0 END), 0) as upcoming,
       ISNULL(SUM(CASE WHEN scheduled_at < @now AND status IN ('Pending', 'In Progress') THEN 1 ELSE 0 END), 0) as overdue,
       ISNULL(SUM(CASE WHEN status = 'Completed' THEN 1 ELSE 0 END), 0) as completed
     FROM follow_ups ${where}

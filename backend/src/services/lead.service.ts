@@ -126,6 +126,20 @@ export class LeadService {
       status: lead.status === 'New' ? 'Assigned' : lead.status,
     });
 
+    // Keep open follow-ups for this lead assigned to the new owner
+    try {
+      const pool = (await import('../config/database')).getPool();
+      const { sql } = await import('../config/database');
+      await pool.request()
+        .input('lead_id', sql.UniqueIdentifier, leadId)
+        .input('assigned_to', sql.UniqueIdentifier, assignedTo)
+        .query(`
+          UPDATE follow_ups
+          SET assigned_to = @assigned_to, updated_at = GETUTCDATE()
+          WHERE lead_id = @lead_id AND status IN ('Pending', 'In Progress')
+        `);
+    } catch {}
+
     await leadRepository.recordAssignment({
       leadId,
       assignedFrom: prevAssignee ?? undefined,

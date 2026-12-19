@@ -7,44 +7,57 @@ import { PriorityBadge } from '@/components/shared/PriorityBadge';
 import { LoadingSpinner } from '@/components/shared/LoadingSpinner';
 import { Phone, ArrowRight, User, Plus, RefreshCw, Kanban } from 'lucide-react';
 import api from '@/services/api';
+import { DEFAULT_LEAD_STATUSES, fetchLeadStatuses } from '@/lib/leadStatuses';
 import Link from 'next/link';
 import { toast } from 'sonner';
 
-const STAGES = [
-  { id: 'New', title: 'New Leads', color: 'border-t-blue-500', pill: 'bg-blue-50 text-blue-700' },
-  { id: 'Contacted', title: 'Contacted', color: 'border-t-sky-500', pill: 'bg-sky-50 text-sky-700' },
-  { id: 'Interested', title: 'Interested', color: 'border-t-amber-500', pill: 'bg-amber-50 text-amber-700' },
-  { id: 'Follow-up', title: 'Follow-up Required', color: 'border-t-purple-500', pill: 'bg-purple-50 text-purple-700' },
-  { id: 'Qualified', title: 'Qualified Deals', color: 'border-t-emerald-500', pill: 'bg-emerald-50 text-emerald-700' },
-  { id: 'Converted', title: 'Converted Customers', color: 'border-t-teal-600', pill: 'bg-teal-50 text-teal-700' },
-];
+const STAGE_STYLE_MAP: Record<string, { color: string; pill: string }> = {
+  new: { color: 'border-t-sky-500', pill: 'bg-sky-50 text-sky-700' },
+  assigned: { color: 'border-t-indigo-500', pill: 'bg-indigo-50 text-indigo-700' },
+  contacted: { color: 'border-t-amber-500', pill: 'bg-amber-50 text-amber-700' },
+  interested: { color: 'border-t-teal-500', pill: 'bg-teal-50 text-teal-700' },
+  'not connected': { color: 'border-t-slate-400', pill: 'bg-slate-100 text-slate-700' },
+  'not interested': { color: 'border-t-red-500', pill: 'bg-red-50 text-red-700' },
+  'follow-up': { color: 'border-t-purple-500', pill: 'bg-purple-50 text-purple-700' },
+  converted: { color: 'border-t-emerald-500', pill: 'bg-emerald-50 text-emerald-700' },
+  lost: { color: 'border-t-rose-500', pill: 'bg-rose-50 text-rose-700' },
+};
 
 interface LeadPipelineTabProps {
   onAddLead?: () => void;
 }
 
 export function LeadPipelineTab({ onAddLead }: LeadPipelineTabProps) {
+  const [stageNames, setStageNames] = useState<string[]>([...DEFAULT_LEAD_STATUSES]);
   const [leadsByStage, setLeadsByStage] = useState<Record<string, any[]>>({});
   const [isLoading, setIsLoading] = useState(true);
+
+  const stages = stageNames.map((name) => {
+    const style = STAGE_STYLE_MAP[name.toLowerCase()] || {
+      color: 'border-t-slate-400',
+      pill: 'bg-slate-100 text-slate-700',
+    };
+    return { id: name, title: name, ...style };
+  });
 
   const fetchLeads = async () => {
     setIsLoading(true);
     try {
-      const res = await api.get('/leads?limit=150');
+      const [statusList, res] = await Promise.all([
+        fetchLeadStatuses(),
+        api.get('/leads?limit=150'),
+      ]);
+      setStageNames(statusList);
       if (res.data?.success && res.data.data) {
-        const grouped: Record<string, any[]> = {
-          New: [],
-          Contacted: [],
-          Interested: [],
-          'Follow-up': [],
-          Qualified: [],
-          Converted: [],
-        };
+        const grouped: Record<string, any[]> = {};
+        for (const st of statusList) {
+          grouped[st] = [];
+        }
 
         res.data.data.forEach((lead: any) => {
-          if (grouped[lead.status]) {
-            grouped[lead.status].push(lead);
-          }
+          const st = lead.status || 'New';
+          if (!grouped[st]) grouped[st] = [];
+          grouped[st].push(lead);
         });
         setLeadsByStage(grouped);
       }
@@ -114,13 +127,13 @@ export function LeadPipelineTab({ onAddLead }: LeadPipelineTabProps) {
           <LoadingSpinner size="lg" text="Loading visual pipeline board..." />
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3.5 overflow-x-auto pb-4">
-          {STAGES.map((stage) => {
+        <div className="flex gap-3.5 overflow-x-auto pb-4">
+          {stages.map((stage) => {
             const stageLeads = leadsByStage[stage.id] || [];
             return (
               <div
                 key={stage.id}
-                className={`flex flex-col rounded-xl border border-t-4 bg-slate-50/50 dark:bg-slate-900/40 p-3 min-w-[210px] border-slate-200 dark:border-slate-800 ${stage.color}`}
+                className={`flex flex-col rounded-xl border border-t-4 bg-slate-50/50 dark:bg-slate-900/40 p-3 min-w-[235px] w-[235px] shrink-0 border-slate-200 dark:border-slate-800 ${stage.color}`}
               >
                 {/* Stage Header */}
                 <div className="flex items-center justify-between mb-3 px-1">
@@ -174,13 +187,13 @@ export function LeadPipelineTab({ onAddLead }: LeadPipelineTabProps) {
                           </span>
 
                           {/* Quick stage advance */}
-                          {stage.id !== 'Converted' && (
+                          {stage.id !== 'Converted' && stage.id !== 'Lost' && (
                             <button
                               type="button"
                               onClick={() => {
-                                const currentIndex = STAGES.findIndex((s) => s.id === stage.id);
-                                if (currentIndex < STAGES.length - 1) {
-                                  moveStage(lead.id, stage.id, STAGES[currentIndex + 1].id);
+                                const currentIndex = stages.findIndex((s) => s.id === stage.id);
+                                if (currentIndex < stages.length - 1) {
+                                  moveStage(lead.id, stage.id, stages[currentIndex + 1].id);
                                 }
                               }}
                               className="text-[10px] font-bold text-indigo-600 hover:text-indigo-700 flex items-center gap-0.5 transition-colors"
