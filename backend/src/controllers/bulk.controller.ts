@@ -3,6 +3,7 @@ import * as XLSX from 'xlsx';
 import * as sql from 'mssql';
 import { getPool } from '../config/database';
 import { ensureDemoSchema } from '../config/demoSchema';
+import { ensureFutureUpdatesSchema } from '../config/futureUpdatesSchema';
 import { parseDemoDateTime } from '../utils/demoDate';
 import { sendSuccess, sendError } from '../utils/response';
 import logger from '../utils/logger';
@@ -258,6 +259,43 @@ export class BulkController {
             { Rule: 'Payment received', Requirement: 'Optional numeric amount (leave blank if unpaid)' },
             { Rule: 'Agent Name', Requirement: 'Optional, e.g. Mahima, Sunita' },
             { Rule: 'Source', Requirement: 'Optional, e.g. Masterclass, NIRC, Ultimate Member' },
+          ];
+          break;
+
+        case 'future-updates':
+          headers = [
+            'S No.',
+            'Tools to be added',
+            'Status',
+            'Website',
+            'Assigned to',
+            'Priority',
+          ];
+          sampleData = [
+            {
+              'S No.': 1,
+              'Tools to be added': 'GSTR 2A downloader',
+              'Status': 'Done By Anas',
+              'Website': 'automationcafe tool',
+              'Assigned to': 'Anas',
+              'Priority': 'High',
+            },
+            {
+              'S No.': 2,
+              'Tools to be added': 'Payment Transaction Log lagege',
+              'Status': 'Pending',
+              'Website': 'automationcafe dashboard',
+              'Assigned to': 'Rohit',
+              'Priority': 'Medium',
+            },
+          ];
+          instructions = [
+            { Rule: 'S No.', Requirement: 'Optional serial number (auto-assigned sequentially if left blank)' },
+            { Rule: 'Tools to be added', Requirement: 'Required description of tool, feature, or issue update' },
+            { Rule: 'Status', Requirement: 'Optional status, e.g. Pending, In Progress, Done, Done By Anas (defaults to Pending)' },
+            { Rule: 'Website', Requirement: 'Optional target website/portal, e.g. automationcafe tool, automationcafe dashboard' },
+            { Rule: 'Assigned to', Requirement: 'Optional developer/team member, e.g. Anas, Rohit, sagar/Rahul' },
+            { Rule: 'Priority', Requirement: 'Optional priority, e.g. High, Medium, Low, Urgent' },
           ];
           break;
 
@@ -643,6 +681,61 @@ export class BulkController {
             errors.push({ row: rowNum, field: 'Database', message: insertErr.message });
           }
         }
+      } else if (module.toLowerCase() === 'future-updates') {
+        await ensureFutureUpdatesSchema();
+        const maxRes = await pool.request().query<{ next_sno: number }>(
+          'SELECT ISNULL(MAX(serial_no), 0) as next_sno FROM future_updates WHERE deleted_at IS NULL'
+        );
+        let runningSerial = maxRes.recordset[0]?.next_sno ?? 0;
+
+        for (let i = 0; i < rows.length; i++) {
+          const r = rows[i];
+          const rowNum = Number(r._rowNumber) || (i + 2);
+
+          const rawSno = getImportField(r, ['S No.', 'S No', 'SNo', 'Sr No', 'Serial No', 'serial_no']);
+          const toolName = getImportField(r, ['Tools to be added', 'Tool', 'Feature', 'Update', 'Description', 'tool_name']);
+          const status = getImportField(r, ['Status', 'status']) || 'Pending';
+          const website = getImportField(r, ['Website', 'website', 'Portal', 'Platform']);
+          const assignedToName = getImportField(r, ['Assigned to', 'Assigned To', 'Assignee', 'Developer', 'assigned_to_name']);
+          const priority = getImportField(r, ['Priority', 'priority']);
+
+          if (!toolName) {
+            errors.push({ row: rowNum, field: 'Tools to be added', message: 'Tools to be added is required' });
+            continue;
+          }
+
+          let serialNo: number;
+          const parsedSno = rawSno ? Math.floor(Number(rawSno)) : NaN;
+          if (Number.isFinite(parsedSno) && parsedSno > 0) {
+            serialNo = parsedSno;
+            if (serialNo > runningSerial) runningSerial = serialNo;
+          } else {
+            runningSerial += 1;
+            serialNo = runningSerial;
+          }
+
+          try {
+            await pool.request()
+              .input('serial_no', sql.Int, serialNo)
+              .input('tool_name', sql.NVarChar, toolName)
+              .input('status', sql.NVarChar, status)
+              .input('website', sql.NVarChar, website || null)
+              .input('assigned_to_name', sql.NVarChar, assignedToName || null)
+              .input('priority', sql.NVarChar, priority || null)
+              .input('created_by', sql.UniqueIdentifier, currentUserId)
+              .query(`
+                INSERT INTO future_updates (
+                  serial_no, tool_name, status, website, assigned_to_name, priority, created_by
+                )
+                VALUES (
+                  @serial_no, @tool_name, @status, @website, @assigned_to_name, @priority, @created_by
+                )
+              `);
+            importedCount++;
+          } catch (insertErr: any) {
+            errors.push({ row: rowNum, field: 'Database', message: insertErr.message });
+          }
+        }
       } else {
         sendError(res, `Bulk import not supported for module: ${module}`, 400);
         return;
@@ -869,6 +962,29 @@ export class BulkController {
           query += ` ORDER BY ISNULL(d.demo_date, CAST(d.created_at AS DATE)) DESC, d.created_at DESC`;
           break;
 
+        case 'future-updates':
+          await ensureFutureUpdatesSchema();
+          query = `
+            SELECT
+              fu.serial_no AS [S No.],
+              fu.tool_name AS [Tools to be added],
+              fu.status AS [Status],
+              ISNULL(fu.website, '') AS [Website],
+              ISNULL(fu.assigned_to_name, '') AS [Assigned to],
+              ISNULL(fu.priority, '') AS [Priority]
+            FROM future_updates fu
+            WHERE fu.deleted_at IS NULL
+          `;
+          if (Array.isArray(ids) && ids.length > 0) {
+            query += ` AND fu.id IN ('${ids.map(id => id.replace(/'/g, "''")).join("','")}')`;
+          }
+          if (status && status !== 'all') {
+            query += ` AND LOWER(LTRIM(RTRIM(fu.status))) = LOWER(LTRIM(RTRIM(@status)))`;
+            request.input('status', sql.NVarChar, status);
+          }
+          query += ` ORDER BY fu.serial_no ASC, fu.created_at DESC`;
+          break;
+
         default:
           sendError(res, `Export not supported for module: ${module}`, 400);
           return;
@@ -1056,6 +1172,28 @@ export class BulkController {
           } else if (action === 'delete') {
             const r = await pool.request()
               .query(`UPDATE demos SET deleted_at = GETUTCDATE(), updated_at = GETUTCDATE() WHERE id IN (${inClause}) AND deleted_at IS NULL`);
+            affectedCount = r.rowsAffected[0];
+          }
+          break;
+
+        case 'future-updates':
+          await ensureFutureUpdatesSchema();
+          if (action === 'status') {
+            const { status } = payload || {};
+            if (!status) { sendError(res, 'status is required', 400); return; }
+            const r = await pool.request()
+              .input('status', sql.NVarChar, status)
+              .query(`UPDATE future_updates SET status = @status, updated_at = GETUTCDATE() WHERE id IN (${inClause}) AND deleted_at IS NULL`);
+            affectedCount = r.rowsAffected[0];
+          } else if (action === 'priority') {
+            const { priority } = payload || {};
+            const r = await pool.request()
+              .input('priority', sql.NVarChar, priority || null)
+              .query(`UPDATE future_updates SET priority = @priority, updated_at = GETUTCDATE() WHERE id IN (${inClause}) AND deleted_at IS NULL`);
+            affectedCount = r.rowsAffected[0];
+          } else if (action === 'delete') {
+            const r = await pool.request()
+              .query(`UPDATE future_updates SET deleted_at = GETUTCDATE(), updated_at = GETUTCDATE() WHERE id IN (${inClause}) AND deleted_at IS NULL`);
             affectedCount = r.rowsAffected[0];
           }
           break;

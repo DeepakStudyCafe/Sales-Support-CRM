@@ -43,6 +43,7 @@ interface DashboardFilterBarProps {
   selectedAgent?: string;
   onAgentChange?: (val: string) => void;
   agentLabel?: string;
+  leadingSlot?: React.ReactNode;
   extraFilters?: React.ReactNode;
   activeFilterCount?: number;
   onReset: () => void;
@@ -177,6 +178,7 @@ export function DashboardFilterBar({
   selectedAgent = 'all',
   onAgentChange,
   agentLabel = 'All Executives',
+  leadingSlot,
   extraFilters,
   activeFilterCount = 0,
   onReset,
@@ -242,6 +244,8 @@ export function DashboardFilterBar({
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
+        {leadingSlot}
+
         {/* Date Period Preset */}
         <Select value={preset} onValueChange={(v) => handlePresetSelect(v as DatePresetValue)}>
           <SelectTrigger className="h-8 w-[142px] text-xs bg-background">

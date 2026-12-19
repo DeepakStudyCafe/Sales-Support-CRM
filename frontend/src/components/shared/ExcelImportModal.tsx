@@ -49,7 +49,7 @@ import { toast } from 'sonner';
 export interface ExcelImportModalProps {
   isOpen: boolean;
   onClose: () => void;
-  module: 'leads' | 'customers' | 'tickets' | 'demos';
+  module: 'leads' | 'customers' | 'tickets' | 'demos' | 'future-updates';
   title?: string;
   onSuccess?: () => void;
 }
@@ -211,6 +211,9 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
           errs.push('Payment received must be a numeric amount');
         }
       }
+    } else if (mod === 'future-updates') {
+      const toolName = readField(row, ['Tools to be added', 'Tool', 'Feature', 'Update', 'Description', 'tool_name']);
+      if (!toolName) errs.push('Tools to be added is required');
     }
     return errs;
   };
