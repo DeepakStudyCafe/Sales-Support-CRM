@@ -450,6 +450,18 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
     setPagination((p) => ({ ...p, page: 1 }));
   };
 
+  const activePresetDays = (() => {
+    if (!dateFrom || !dateTo) return null;
+    const istNowMs = Date.now() + 5.5 * 3600 * 1000;
+    const todayStr = new Date(istNowMs).toISOString().split('T')[0];
+    if (dateTo !== todayStr) return null;
+    for (const d of [0, 7, 30]) {
+      const f = new Date(istNowMs - d * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+      if (dateFrom === f) return d;
+    }
+    return null;
+  })();
+
   const handleCopy = async (value: string, key: string, label: string) => {
     if (!value) return;
     try {
@@ -842,97 +854,105 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
         }
       />
 
-      {/* Live Database KPI Strip with % (updates across full DB on every filter change) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card className="border-border shadow-xs">
-          <CardContent className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-xs text-muted-foreground font-medium">Total {meta.label}</p>
-              <div className="flex items-baseline gap-2 mt-1">
-                <span className="text-2xl font-bold text-foreground">{summary.filteredTotal}</span>
-                <Badge variant="outline" className="text-[11px] bg-indigo-50 text-indigo-700 border-indigo-200 font-semibold">
+      {/* Clean KPI Strip (aligned with CRM StatsCard design, plain inline % text) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <Card className="border-slate-200/80 dark:border-slate-800 bg-card shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:shadow-sm hover:border-slate-300 dark:hover:border-slate-700 transition-all duration-150">
+          <CardContent className="p-3.5 sm:p-4 flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-muted-foreground truncate">Total {meta.label}</p>
+              <div className="flex items-baseline gap-2 mt-1.5">
+                <span className="text-2xl font-bold tracking-tight text-foreground tabular-nums">
+                  {summary.filteredTotal}
+                </span>
+                <span className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 tabular-nums">
                   {summary.filteredSharePct}%
-                </Badge>
+                </span>
               </div>
-              <p className="text-[11px] text-muted-foreground mt-1">
+              <p className="text-[11px] text-muted-foreground mt-1 truncate">
                 of {summary.baselineTotal} total in database
               </p>
             </div>
-            <div className="p-2.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400">
+            <div className="h-9 w-9 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 flex items-center justify-center shrink-0 text-indigo-600 dark:text-indigo-400">
               {renderModeIcon()}
             </div>
           </CardContent>
         </Card>
 
-        <Card className="border-border shadow-xs">
-          <CardContent className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-xs text-muted-foreground font-medium">Answered Calls</p>
-              <div className="flex items-baseline gap-2 mt-1">
-                <span className="text-2xl font-bold text-foreground">{summary.answeredCount}</span>
-                <Badge variant="outline" className="text-[11px] bg-emerald-50 text-emerald-700 border-emerald-200 font-semibold">
+        <Card className="border-slate-200/80 dark:border-slate-800 bg-card shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:shadow-sm hover:border-slate-300 dark:hover:border-slate-700 transition-all duration-150">
+          <CardContent className="p-3.5 sm:p-4 flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-muted-foreground truncate">Answered Calls</p>
+              <div className="flex items-baseline gap-2 mt-1.5">
+                <span className="text-2xl font-bold tracking-tight text-foreground tabular-nums">
+                  {summary.answeredCount}
+                </span>
+                <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums">
                   {summary.answeredPct}%
-                </Badge>
+                </span>
               </div>
-              <p className="text-[11px] text-muted-foreground mt-1">
+              <p className="text-[11px] text-muted-foreground mt-1 truncate">
                 Avg Talk: {formatDur(summary.avgAnswerSeconds)}
               </p>
             </div>
-            <div className="p-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400">
-              <CheckCircle2 className="h-5 w-5" />
+            <div className="h-9 w-9 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 flex items-center justify-center shrink-0 text-emerald-600 dark:text-emerald-400">
+              <CheckCircle2 className="h-4 w-4" />
             </div>
           </CardContent>
         </Card>
 
-        <Card className="border-border shadow-xs">
-          <CardContent className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-xs text-muted-foreground font-medium">Missed / Unanswered</p>
-              <div className="flex items-baseline gap-2 mt-1">
-                <span className="text-2xl font-bold text-foreground">{summary.missedCount}</span>
-                <Badge variant="outline" className="text-[11px] bg-rose-50 text-rose-700 border-rose-200 font-semibold">
+        <Card className="border-slate-200/80 dark:border-slate-800 bg-card shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:shadow-sm hover:border-slate-300 dark:hover:border-slate-700 transition-all duration-150">
+          <CardContent className="p-3.5 sm:p-4 flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-muted-foreground truncate">Missed / Unanswered</p>
+              <div className="flex items-baseline gap-2 mt-1.5">
+                <span className="text-2xl font-bold tracking-tight text-foreground tabular-nums">
+                  {summary.missedCount}
+                </span>
+                <span className="text-xs font-semibold text-rose-600 dark:text-rose-400 tabular-nums">
                   {summary.missedPct}%
-                </Badge>
+                </span>
               </div>
-              <p className="text-[11px] text-muted-foreground mt-1">
+              <p className="text-[11px] text-muted-foreground mt-1 truncate">
                 Total Duration: {formatDur(summary.totalDurationSeconds)}
               </p>
             </div>
-            <div className="p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400">
-              <PhoneMissed className="h-5 w-5" />
+            <div className="h-9 w-9 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 flex items-center justify-center shrink-0 text-rose-600 dark:text-rose-400">
+              <PhoneMissed className="h-4 w-4" />
             </div>
           </CardContent>
         </Card>
 
-        <Card className="border-border shadow-xs">
-          <CardContent className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-xs text-muted-foreground font-medium">Recordings & Notes</p>
-              <div className="flex items-baseline gap-2 mt-1">
-                <span className="text-2xl font-bold text-foreground">{summary.recordingCount}</span>
-                <Badge variant="outline" className="text-[11px] bg-sky-50 text-sky-700 border-sky-200 font-semibold">
+        <Card className="border-slate-200/80 dark:border-slate-800 bg-card shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:shadow-sm hover:border-slate-300 dark:hover:border-slate-700 transition-all duration-150">
+          <CardContent className="p-3.5 sm:p-4 flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-muted-foreground truncate">Recordings & Notes</p>
+              <div className="flex items-baseline gap-2 mt-1.5">
+                <span className="text-2xl font-bold tracking-tight text-foreground tabular-nums">
+                  {summary.recordingCount}
+                </span>
+                <span className="text-xs font-semibold text-sky-600 dark:text-sky-400 tabular-nums">
                   {summary.recordingPct}%
-                </Badge>
+                </span>
               </div>
-              <p className="text-[11px] text-muted-foreground mt-1">
+              <p className="text-[11px] text-muted-foreground mt-1 truncate">
                 Notes: {summary.notedCount} ({summary.notedPct}%)
               </p>
             </div>
-            <div className="p-2.5 rounded-lg bg-sky-50 dark:bg-sky-950/40 text-sky-600 dark:text-sky-400">
-              <Volume2 className="h-5 w-5" />
+            <div className="h-9 w-9 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 flex items-center justify-center shrink-0 text-sky-600 dark:text-sky-400">
+              <Volume2 className="h-4 w-4" />
             </div>
           </CardContent>
         </Card>
       </div>
 
-      {/* Filters Toolbar Above Table (matching project's Leads Hub / DataTable style) */}
-      <div className="rounded-xl border border-border bg-card p-3.5 shadow-xs space-y-3">
-        {/* Row 1: Compact Search + Filter By Date Range */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+      {/* Compact Balanced 2-Row Filter Toolbar (zero orphan search row, zero 3rd overflow row) */}
+      <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-card p-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-2">
+        {/* Row 1: Compact Search + 4 Primary Filters */}
+        <div className="flex flex-wrap items-center gap-2">
           <div className="relative w-full sm:w-72 shrink-0">
-            <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+            <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
             <Input
-              className="pl-9 h-9 text-xs"
+              className="pl-8 h-8 text-xs bg-background"
               placeholder="Search caller, phone, agent, flow..."
               value={search}
               onChange={(e) => {
@@ -942,93 +962,6 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
             />
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap shrink-0">
-            <span className="text-xs font-medium text-muted-foreground flex items-center gap-1 whitespace-nowrap">
-              <Calendar className="h-3.5 w-3.5 text-indigo-600" />
-              Filter By:
-            </span>
-            <Input
-              type="date"
-              aria-label="Date from"
-              className="h-9 text-xs w-[134px]"
-              value={dateFrom}
-              onChange={(e) => {
-                setDateFrom(e.target.value);
-                setPagination((p) => ({ ...p, page: 1 }));
-              }}
-            />
-            <span className="text-xs text-muted-foreground">-</span>
-            <Input
-              type="date"
-              aria-label="Date to"
-              className="h-9 text-xs w-[134px]"
-              value={dateTo}
-              onChange={(e) => {
-                setDateTo(e.target.value);
-                setPagination((p) => ({ ...p, page: 1 }));
-              }}
-            />
-            {(dateFrom || dateTo) && (
-              <Badge variant="outline" className="h-9 px-2.5 text-[11px] font-mono bg-indigo-50 text-indigo-700 border-indigo-200 whitespace-nowrap">
-                {formatYmdToDdMmYy(dateFrom) || '...'} - {formatYmdToDdMmYy(dateTo) || '...'}
-              </Badge>
-            )}
-            <div className="inline-flex items-center rounded-lg border border-border bg-muted/40 p-0.5 h-9">
-              <Button variant="ghost" size="sm" onClick={() => applyDatePreset(0)} className="h-7 px-2 text-xs">
-                Today
-              </Button>
-              <Button variant="ghost" size="sm" onClick={() => applyDatePreset(7)} className="h-7 px-2 text-xs">
-                7D
-              </Button>
-              <Button variant="ghost" size="sm" onClick={() => applyDatePreset(30)} className="h-7 px-2 text-xs">
-                30D
-              </Button>
-            </div>
-          </div>
-        </div>
-
-        {/* Row 2: Dropdown Filters (Did no., Last Flow, Call Status, Note Status, Tag, All) */}
-        <div className="flex flex-wrap items-center gap-2 pt-0.5">
-          <Select
-            value={didFilter}
-            onValueChange={(v) => {
-              setDidFilter(v);
-              setPagination((p) => ({ ...p, page: 1 }));
-            }}
-          >
-            <SelectTrigger className="h-9 text-xs w-[160px]">
-              <SelectValue placeholder="Did no." />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">Did no. (All)</SelectItem>
-              {filterOptions.dids.map((d) => (
-                <SelectItem key={d} value={d}>
-                  {d}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          <Select
-            value={flowFilter}
-            onValueChange={(v) => {
-              setFlowFilter(v);
-              setPagination((p) => ({ ...p, page: 1 }));
-            }}
-          >
-            <SelectTrigger className="h-9 text-xs w-[160px]">
-              <SelectValue placeholder="Last Flow" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">Last Flow (All)</SelectItem>
-              {filterOptions.flows.map((f) => (
-                <SelectItem key={f} value={f}>
-                  {f}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
           <Select
             value={statusFilter}
             onValueChange={(v) => {
@@ -1036,7 +969,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
               setPagination((p) => ({ ...p, page: 1 }));
             }}
           >
-            <SelectTrigger className="h-9 text-xs w-[150px]">
+            <SelectTrigger className="h-8 text-xs flex-1 min-w-[130px] bg-background gap-1.5">
               <SelectValue placeholder="Call Status" />
             </SelectTrigger>
             <SelectContent>
@@ -1059,7 +992,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
               setPagination((p) => ({ ...p, page: 1 }));
             }}
           >
-            <SelectTrigger className="h-9 text-xs w-[155px]">
+            <SelectTrigger className="h-8 text-xs flex-1 min-w-[125px] bg-background gap-1.5">
               <SelectValue placeholder="Agent" />
             </SelectTrigger>
             <SelectContent>
@@ -1079,7 +1012,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
               setPagination((p) => ({ ...p, page: 1 }));
             }}
           >
-            <SelectTrigger className="h-9 text-xs w-[155px]">
+            <SelectTrigger className="h-8 text-xs flex-1 min-w-[135px] bg-background gap-1.5">
               <SelectValue placeholder="Note Status" />
             </SelectTrigger>
             <SelectContent>
@@ -1095,34 +1028,13 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
           </Select>
 
           <Select
-            value={tagFilter}
-            onValueChange={(v) => {
-              setTagFilter(v);
-              setPagination((p) => ({ ...p, page: 1 }));
-            }}
-          >
-            <SelectTrigger className="h-9 text-xs w-[140px]">
-              <SelectValue placeholder="Tag" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">Tag (All)</SelectItem>
-              <SelectItem value="__blocked__">Blocked</SelectItem>
-              {filterOptions.tags.map((t) => (
-                <SelectItem key={t} value={t}>
-                  {t}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          <Select
             value={allFilter}
             onValueChange={(v) => {
               setAllFilter(v);
               setPagination((p) => ({ ...p, page: 1 }));
             }}
           >
-            <SelectTrigger className="h-9 text-xs w-[165px]">
+            <SelectTrigger className="h-8 text-xs flex-1 min-w-[135px] bg-background gap-1.5">
               <SelectValue placeholder="All" />
             </SelectTrigger>
             <SelectContent>
@@ -1146,15 +1058,130 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
               )}
             </SelectContent>
           </Select>
+        </div>
+
+        {/* Row 2: Date Controls (below Search) + Did no., Last Flow, Tag & Clear */}
+        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-border/50">
+          <div className="flex items-center gap-1.5 flex-wrap sm:flex-nowrap shrink-0">
+            <span className="text-[11px] font-medium text-muted-foreground flex items-center gap-1 whitespace-nowrap">
+              <Calendar className="h-3.5 w-3.5 text-muted-foreground" />
+              Date:
+            </span>
+            <div className="inline-flex items-center rounded-lg border border-border/80 bg-muted/50 p-0.5 h-8">
+              {[
+                { label: 'Today', days: 0 },
+                { label: '7D', days: 7 },
+                { label: '30D', days: 30 },
+              ].map((p) => {
+                const isActive = activePresetDays === p.days;
+                return (
+                  <button
+                    key={p.label}
+                    type="button"
+                    onClick={() => applyDatePreset(p.days)}
+                    className={`h-6 px-2.5 rounded-md text-[11px] transition-all ${
+                      isActive
+                        ? 'bg-background text-foreground shadow-xs font-semibold'
+                        : 'text-muted-foreground hover:text-foreground font-medium'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                );
+              })}
+            </div>
+            <Input
+              type="date"
+              aria-label="Date from"
+              className="h-8 text-xs w-[124px] bg-background"
+              value={dateFrom}
+              onChange={(e) => {
+                setDateFrom(e.target.value);
+                setPagination((p) => ({ ...p, page: 1 }));
+              }}
+            />
+            <span className="text-xs text-muted-foreground">-</span>
+            <Input
+              type="date"
+              aria-label="Date to"
+              className="h-8 text-xs w-[124px] bg-background"
+              value={dateTo}
+              onChange={(e) => {
+                setDateTo(e.target.value);
+                setPagination((p) => ({ ...p, page: 1 }));
+              }}
+            />
+          </div>
+
+          <Select
+            value={didFilter}
+            onValueChange={(v) => {
+              setDidFilter(v);
+              setPagination((p) => ({ ...p, page: 1 }));
+            }}
+          >
+            <SelectTrigger className="h-8 text-xs flex-1 min-w-[120px] bg-background gap-1.5">
+              <SelectValue placeholder="Did no." />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Did no. (All)</SelectItem>
+              {filterOptions.dids.map((d) => (
+                <SelectItem key={d} value={d}>
+                  {d}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+
+          <Select
+            value={flowFilter}
+            onValueChange={(v) => {
+              setFlowFilter(v);
+              setPagination((p) => ({ ...p, page: 1 }));
+            }}
+          >
+            <SelectTrigger className="h-8 text-xs flex-1 min-w-[135px] bg-background gap-1.5">
+              <SelectValue placeholder="Last Flow" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Last Flow (All)</SelectItem>
+              {filterOptions.flows.map((f) => (
+                <SelectItem key={f} value={f}>
+                  {f}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+
+          <Select
+            value={tagFilter}
+            onValueChange={(v) => {
+              setTagFilter(v);
+              setPagination((p) => ({ ...p, page: 1 }));
+            }}
+          >
+            <SelectTrigger className="h-8 text-xs flex-1 min-w-[110px] bg-background gap-1.5">
+              <SelectValue placeholder="Tag" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Tag (All)</SelectItem>
+              <SelectItem value="__blocked__">Blocked</SelectItem>
+              {filterOptions.tags.map((t) => (
+                <SelectItem key={t} value={t}>
+                  {t}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
 
           {hasActiveFilters && (
             <Button
               variant="ghost"
               size="sm"
               onClick={resetAllFilters}
-              className="h-9 px-2.5 text-xs text-rose-600 hover:text-rose-700 hover:bg-rose-50 gap-1 ml-auto"
+              className="h-8 px-2.5 text-xs bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-100 hover:text-rose-700 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800/60 gap-1 shrink-0"
             >
-              <X className="h-3.5 w-3.5" /> Reset Filters
+              <X className="h-3.5 w-3.5" /> Clear
             </Button>
           )}
         </div>
