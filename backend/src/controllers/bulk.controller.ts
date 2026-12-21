@@ -4,6 +4,8 @@ import * as sql from 'mssql';
 import { getPool } from '../config/database';
 import { ensureDemoSchema } from '../config/demoSchema';
 import { ensureFutureUpdatesSchema } from '../config/futureUpdatesSchema';
+import { invalidateDemoCache } from '../utils/demoCache';
+import { invalidateLeadAnalyticsCache } from '../utils/leadAnalyticsCache';
 import { parseDemoDateTime } from '../utils/demoDate';
 import { sendSuccess, sendError } from '../utils/response';
 import logger from '../utils/logger';
@@ -481,6 +483,7 @@ export class BulkController {
             errors.push({ row: rowNum, field: 'Database', message: insertErr.message });
           }
         }
+        await invalidateLeadAnalyticsCache();
       } else if (module.toLowerCase() === 'customers') {
         for (let i = 0; i < rows.length; i++) {
           const r = rows[i];
@@ -665,6 +668,7 @@ export class BulkController {
             errors.push({ row: rowNum, field: 'Database', message: insertErr.message });
           }
         }
+        await invalidateDemoCache();
       } else if (module.toLowerCase() === 'future-updates') {
         await ensureFutureUpdatesSchema();
         const maxRes = await pool.request().query<{ next_sno: number }>(
@@ -1041,6 +1045,7 @@ export class BulkController {
               .query(`UPDATE leads SET deleted_at = GETUTCDATE(), updated_at = GETUTCDATE() WHERE id IN (${inClause}) AND deleted_at IS NULL`);
             affectedCount = r.rowsAffected[0];
           }
+          await invalidateLeadAnalyticsCache();
           break;
 
         case 'customers':
@@ -1158,6 +1163,7 @@ export class BulkController {
               .query(`UPDATE demos SET deleted_at = GETUTCDATE(), updated_at = GETUTCDATE() WHERE id IN (${inClause}) AND deleted_at IS NULL`);
             affectedCount = r.rowsAffected[0];
           }
+          await invalidateDemoCache();
           break;
 
         case 'future-updates':

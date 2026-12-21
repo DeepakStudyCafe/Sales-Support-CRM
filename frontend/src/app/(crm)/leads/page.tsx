@@ -47,6 +47,7 @@ import {
   Info,
   SlidersHorizontal,
   Copy,
+  BarChart3,
 } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams, useRouter } from 'next/navigation';
@@ -839,6 +840,17 @@ export default function LeadsPage() {
         ]}
         actions={
           <div className="flex items-center gap-2">
+            <Link href="/leads/analytics">
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-9 gap-1.5 text-xs border-indigo-600/30 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/30"
+              >
+                <BarChart3 className="h-3.5 w-3.5" />
+                Leads Analytics
+              </Button>
+            </Link>
+
             <Button
               variant="outline"
               size="sm"

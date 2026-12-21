@@ -32,6 +32,8 @@ import {
   Copy,
   Check,
   Calendar,
+  X,
+  BarChart3,
 } from 'lucide-react';
 
 interface DemoRecord {
@@ -407,6 +409,17 @@ export default function DemoStatusPage() {
         ]}
         actions={
           <div className="flex items-center gap-2 flex-wrap">
+            <Link href="/demos/analytics">
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-9 gap-1.5 text-xs border-indigo-600/30 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/30"
+              >
+                <BarChart3 className="h-3.5 w-3.5" />
+                Demo Analytics
+              </Button>
+            </Link>
+
             {canCreate && (
               <Button
                 variant="outline"
@@ -418,13 +431,6 @@ export default function DemoStatusPage() {
                 Upload Demo Data
               </Button>
             )}
-
-            <ExcelExportButton
-              module="demos"
-              selectedIds={selectedIds}
-              filterParams={{ status: statusFilter }}
-              label="Export Excel"
-            />
 
             {canCreate && (
               <Link href="/demos/create">
@@ -594,6 +600,20 @@ export default function DemoStatusPage() {
                 <SelectItem value="__none__">No Source</SelectItem>
               </SelectContent>
             </Select>
+
+            {activeFilterCount > 0 && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={handleResetFilters}
+                className="h-8 px-2.5 text-xs bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-100 hover:text-rose-700 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800/60 dark:hover:bg-rose-950/70 gap-1"
+                title="Clear all filters"
+              >
+                <X className="h-3.5 w-3.5" />
+                Clear
+              </Button>
+            )}
           </>
         }
       />
@@ -654,6 +674,14 @@ export default function DemoStatusPage() {
           },
           placeholder: 'Search client, contact, tech person, agent, source...',
         }}
+        extraActionsSlot={
+          <ExcelExportButton
+            module="demos"
+            selectedIds={selectedIds}
+            filterParams={{ status: statusFilter }}
+            label="Export Excel"
+          />
+        }
         emptyState={{
           icon: MonitorPlay,
           title: 'No demo records found',
@@ -661,6 +689,7 @@ export default function DemoStatusPage() {
           actionLabel: canCreate ? 'Upload Demo Data' : undefined,
           onAction: canCreate ? () => setIsImportModalOpen(true) : undefined,
         }}
+        tableWrapperClassName="min-h-[600px] max-h-[calc(100vh-170px)] overflow-auto"
       />
 
       {/* Bulk Excel Import Modal */}

@@ -6,6 +6,7 @@ import { sendSuccess, sendError, sendPaginated } from '../utils/response';
 import { getPaginationParams } from '../utils/pagination';
 import { getPool, sql } from '../config/database';
 import { parseDateFrom, parseDateTo } from '../utils/date';
+import { getLeadAnalyticsCached, invalidateLeadAnalyticsCache } from '../utils/leadAnalyticsCache';
 
 const createLeadSchema = z.object({
   first_name: z.string().min(1, 'First name required').max(100),
@@ -197,6 +198,7 @@ export class LeadsController {
         }
       }
 
+      await invalidateLeadAnalyticsCache();
       sendSuccess(res, updated, 'Lead remarks & follow-up updated successfully');
     } catch (err: any) {
       sendError(res, err.message, 400);
@@ -234,6 +236,7 @@ export class LeadsController {
         return;
       }
 
+      await invalidateLeadAnalyticsCache();
       sendSuccess(res, result.lead, 'Lead created successfully', 201);
     } catch (err) {
       sendError(res, (err as Error).message, 400);
@@ -251,6 +254,7 @@ export class LeadsController {
     try {
       const { skipDuplicateCheck, ...updateData } = parsed.data;
       const lead = await leadService.updateLead(req.params.id, updateData, req.user.userId);
+      await invalidateLeadAnalyticsCache();
       sendSuccess(res, lead, 'Lead updated successfully');
     } catch (err) {
       sendError(res, (err as Error).message, 400);
@@ -261,6 +265,7 @@ export class LeadsController {
     if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
     try {
       await leadService.deleteLead(req.params.id, req.user.userId);
+      await invalidateLeadAnalyticsCache();
       sendSuccess(res, null, 'Lead deleted successfully');
     } catch (err) {
       sendError(res, (err as Error).message, 404);
@@ -277,6 +282,7 @@ export class LeadsController {
 
     try {
       const lead = await leadService.assignLead(req.params.id, parsed.data.assignedTo, req.user.userId, parsed.data.reason);
+      await invalidateLeadAnalyticsCache();
       sendSuccess(res, lead, 'Lead assigned successfully');
     } catch (err) {
       sendError(res, (err as Error).message, 400);
@@ -292,6 +298,7 @@ export class LeadsController {
     }
 
     const results = await leadService.bulkAssign(parsed.data.leadIds, parsed.data.assignedTo, req.user.userId);
+    await invalidateLeadAnalyticsCache();
     sendSuccess(res, { results }, `Bulk assignment processed`);
   }
 
@@ -305,6 +312,7 @@ export class LeadsController {
 
     try {
       const result = await leadService.convertToCustomer(req.params.id, req.user.userId, parsed.data);
+      await invalidateLeadAnalyticsCache();
       sendSuccess(res, result, 'Lead converted to customer successfully');
     } catch (err) {
       sendError(res, (err as Error).message, 400);
@@ -325,6 +333,7 @@ export class LeadsController {
         lost_reason: parsed.data.lostReason,
         lost_at: new Date(),
       } as Parameters<typeof leadService.updateLead>[1], req.user.userId);
+      await invalidateLeadAnalyticsCache();
       sendSuccess(res, lead, 'Lead marked as lost');
     } catch (err) {
       sendError(res, (err as Error).message, 400);
@@ -386,6 +395,329 @@ export class LeadsController {
   async getActivities(req: Request, res: Response): Promise<void> {
     const activities = await leadRepository.getActivities(req.params.id);
     sendSuccess(res, activities);
+  }
+
+  async getAnalytics(req: Request, res: Response): Promise<void> {
+    if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
+    try {
+      const isAdmin = ['Super Admin', 'Admin'].includes(req.user.roleName);
+      const userId = req.user.userId;
+      const dateFromRaw = req.query.dateFrom ? String(req.query.dateFrom).trim() : '';
+      const dateToRaw = req.query.dateTo ? String(req.query.dateTo).trim() : '';
+
+      const cacheKey = `analytics:${JSON.stringify({
+        scope: isAdmin ? 'admin' : userId,
+        dateFrom: dateFromRaw,
+        dateTo: dateToRaw,
+      })}`;
+
+      const payload = await getLeadAnalyticsCached(cacheKey, async () => {
+        const pool = getPool();
+
+        const lastRemarksTsExpr = 'COALESCE(la_last.last_activity_at, l.updated_at, l.created_at)';
+        const lastRemarksIstDateExpr = `CAST(${lastRemarksTsExpr} AT TIME ZONE 'UTC' AT TIME ZONE 'India Standard Time' AS DATE)`;
+        const lastRemarksIstHourExpr = `DATEPART(HOUR, ${lastRemarksTsExpr} AT TIME ZONE 'UTC' AT TIME ZONE 'India Standard Time')`;
+
+        const baseJoins = `
+          FROM leads l
+          LEFT JOIN lead_sources ls ON l.source_id = ls.id
+          LEFT JOIN users au ON l.assigned_to = au.id
+          OUTER APPLY (
+            SELECT TOP 1 la.created_at as last_activity_at
+            FROM lead_activities la
+            WHERE la.lead_id = l.id
+            ORDER BY la.created_at DESC
+          ) la_last
+          OUTER APPLY (
+            SELECT COUNT(1) as note_count
+            FROM lead_activities la_n
+            WHERE la_n.lead_id = l.id AND la_n.activity_type = 'NOTE'
+          ) note_stats
+        `;
+
+        const bind = () => {
+          const r = pool.request();
+          const where: string[] = ['l.deleted_at IS NULL'];
+          if (!isAdmin && userId) {
+            where.push('l.assigned_to = @user_id');
+            r.input('user_id', sql.UniqueIdentifier, userId);
+          }
+          if (dateFromRaw) {
+            where.push(`${lastRemarksTsExpr} >= @date_from`);
+            r.input('date_from', sql.DateTime2, parseDateFrom(dateFromRaw));
+          }
+          if (dateToRaw) {
+            where.push(`${lastRemarksTsExpr} <= @date_to`);
+            r.input('date_to', sql.DateTime2, parseDateTo(dateToRaw));
+          }
+          return { r, whereSql: `WHERE ${where.join(' AND ')}` };
+        };
+
+        const qSummary = bind();
+        const qDate = bind();
+        const qStatus = bind();
+        const qAgent = bind();
+        const qBatch = bind();
+        const qSource = bind();
+        const qPriority = bind();
+        const qHour = bind();
+
+        const [
+          summaryRes,
+          dateRes,
+          statusRes,
+          agentRes,
+          batchRes,
+          sourceRes,
+          priorityRes,
+          hourRes,
+        ] = await Promise.all([
+          qSummary.r.query<{
+            total: number;
+            converted: number;
+            interested: number;
+            lost: number;
+            with_remarks: number;
+            without_remarks: number;
+            total_remarks_logged: number;
+            min_date: Date | null;
+            max_date: Date | null;
+          }>(`
+            SELECT
+              COUNT(1) as total,
+              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('converted','won') THEN 1 ELSE 0 END), 0) as converted,
+              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('interested','follow-up','qualified','proposal','negotiation') THEN 1 ELSE 0 END), 0) as interested,
+              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('lost','not interested','wrong/invalid number') THEN 1 ELSE 0 END), 0) as lost,
+              ISNULL(SUM(CASE WHEN ISNULL(note_stats.note_count, 0) > 0 OR NULLIF(LTRIM(RTRIM(ISNULL(l.notes,''))), '') IS NOT NULL THEN 1 ELSE 0 END), 0) as with_remarks,
+              ISNULL(SUM(CASE WHEN ISNULL(note_stats.note_count, 0) = 0 AND NULLIF(LTRIM(RTRIM(ISNULL(l.notes,''))), '') IS NULL THEN 1 ELSE 0 END), 0) as without_remarks,
+              ISNULL(SUM(ISNULL(note_stats.note_count, 0)), 0) as total_remarks_logged,
+              MIN(${lastRemarksIstDateExpr}) as min_date,
+              MAX(${lastRemarksIstDateExpr}) as max_date
+            ${baseJoins}
+            ${qSummary.whereSql}
+          `),
+          qDate.r.query<{
+            iso_date: Date;
+            total: number;
+            converted: number;
+            interested: number;
+            contacted: number;
+            lost: number;
+          }>(`
+            SELECT
+              ${lastRemarksIstDateExpr} as iso_date,
+              COUNT(1) as total,
+              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('converted','won') THEN 1 ELSE 0 END), 0) as converted,
+              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('interested','follow-up','qualified','proposal','negotiation') THEN 1 ELSE 0 END), 0) as interested,
+              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) = 'contacted' THEN 1 ELSE 0 END), 0) as contacted,
+              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('lost','not interested','wrong/invalid number') THEN 1 ELSE 0 END), 0) as lost
+            ${baseJoins}
+            ${qDate.whereSql}
+            GROUP BY ${lastRemarksIstDateExpr}
+            ORDER BY ${lastRemarksIstDateExpr} ASC
+          `),
+          qStatus.r.query<{
+            status: string;
+            total: number;
+            with_remarks: number;
+          }>(`
+            SELECT
+              COALESCE(NULLIF(LTRIM(RTRIM(l.status)), ''), 'Unspecified') as status,
+              COUNT(1) as total,
+              ISNULL(SUM(CASE WHEN ISNULL(note_stats.note_count, 0) > 0 OR NULLIF(LTRIM(RTRIM(ISNULL(l.notes,''))), '') IS NOT NULL THEN 1 ELSE 0 END), 0) as with_remarks
+            ${baseJoins}
+            ${qStatus.whereSql}
+            GROUP BY COALESCE(NULLIF(LTRIM(RTRIM(l.status)), ''), 'Unspecified')
+            ORDER BY total DESC
+          `),
+          qAgent.r.query<{
+            name: string;
+            total: number;
+            interested: number;
+            converted: number;
+            lost: number;
+            total_remarks_logged: number;
+          }>(`
+            SELECT
+              COALESCE(NULLIF(LTRIM(RTRIM(CONCAT(au.first_name, ' ', ISNULL(au.last_name, '')))), ''), 'Unassigned') as name,
+              COUNT(1) as total,
+              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('interested','follow-up','qualified','proposal','negotiation') THEN 1 ELSE 0 END), 0) as interested,
+              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('converted','won') THEN 1 ELSE 0 END), 0) as converted,
+              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('lost','not interested','wrong/invalid number') THEN 1 ELSE 0 END), 0) as lost,
+              ISNULL(SUM(ISNULL(note_stats.note_count, 0)), 0) as total_remarks_logged
+            ${baseJoins}
+            ${qAgent.whereSql}
+            GROUP BY COALESCE(NULLIF(LTRIM(RTRIM(CONCAT(au.first_name, ' ', ISNULL(au.last_name, '')))), ''), 'Unassigned')
+            ORDER BY total DESC, converted DESC
+          `),
+          qBatch.r.query<{
+            name: string;
+            total: number;
+            interested: number;
+            converted: number;
+            lost: number;
+          }>(`
+            SELECT
+              COALESCE(NULLIF(LTRIM(RTRIM(l.batch_name)), ''), 'General Direct Leads') as name,
+              COUNT(1) as total,
+              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('interested','follow-up','qualified','proposal','negotiation') THEN 1 ELSE 0 END), 0) as interested,
+              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('converted','won') THEN 1 ELSE 0 END), 0) as converted,
+              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('lost','not interested','wrong/invalid number') THEN 1 ELSE 0 END), 0) as lost
+            ${baseJoins}
+            ${qBatch.whereSql}
+            GROUP BY COALESCE(NULLIF(LTRIM(RTRIM(l.batch_name)), ''), 'General Direct Leads')
+            ORDER BY total DESC, converted DESC
+          `),
+          qSource.r.query<{
+            name: string;
+            total: number;
+            interested: number;
+            converted: number;
+            lost: number;
+          }>(`
+            SELECT
+              COALESCE(NULLIF(LTRIM(RTRIM(ls.name)), ''), 'Direct / Blank') as name,
+              COUNT(1) as total,
+              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('interested','follow-up','qualified','proposal','negotiation') THEN 1 ELSE 0 END), 0) as interested,
+              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('converted','won') THEN 1 ELSE 0 END), 0) as converted,
+              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('lost','not interested','wrong/invalid number') THEN 1 ELSE 0 END), 0) as lost
+            ${baseJoins}
+            ${qSource.whereSql}
+            GROUP BY COALESCE(NULLIF(LTRIM(RTRIM(ls.name)), ''), 'Direct / Blank')
+            ORDER BY total DESC, converted DESC
+          `),
+          qPriority.r.query<{
+            priority: string;
+            total: number;
+            interested: number;
+            converted: number;
+          }>(`
+            SELECT
+              COALESCE(NULLIF(LTRIM(RTRIM(l.priority)), ''), 'Unspecified') as priority,
+              COUNT(1) as total,
+              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('interested','follow-up','qualified','proposal','negotiation') THEN 1 ELSE 0 END), 0) as interested,
+              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('converted','won') THEN 1 ELSE 0 END), 0) as converted
+            ${baseJoins}
+            ${qPriority.whereSql}
+            GROUP BY COALESCE(NULLIF(LTRIM(RTRIM(l.priority)), ''), 'Unspecified')
+            ORDER BY total DESC
+          `),
+          qHour.r.query<{
+            ist_hour: number;
+            total: number;
+            interested: number;
+            converted: number;
+          }>(`
+            SELECT
+              ${lastRemarksIstHourExpr} as ist_hour,
+              COUNT(1) as total,
+              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('interested','follow-up','qualified','proposal','negotiation') THEN 1 ELSE 0 END), 0) as interested,
+              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('converted','won') THEN 1 ELSE 0 END), 0) as converted
+            ${baseJoins}
+            ${qHour.whereSql}
+            GROUP BY ${lastRemarksIstHourExpr}
+            ORDER BY ${lastRemarksIstHourExpr} ASC
+          `),
+        ]);
+
+        const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        const formatDateLabel = (rawDate: Date | string) => {
+          const iso = new Date(rawDate).toISOString().slice(0, 10);
+          const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+          if (!m) return iso;
+          return `${Number(m[3])} ${months[Number(m[2]) - 1] || m[2]}`;
+        };
+
+        const formatHourLabel = (h: number) => {
+          const hour = Number(h || 0);
+          const suffix = hour >= 12 ? 'PM' : 'AM';
+          const h12 = hour % 12 === 0 ? 12 : hour % 12;
+          const next = (hour + 1) % 24;
+          const nextSuffix = next >= 12 ? 'PM' : 'AM';
+          const next12 = next % 12 === 0 ? 12 : next % 12;
+          return `${h12} ${suffix} - ${next12} ${nextSuffix}`;
+        };
+
+        const s = summaryRes.recordset[0] ?? {
+          total: 0,
+          converted: 0,
+          interested: 0,
+          lost: 0,
+          with_remarks: 0,
+          without_remarks: 0,
+          total_remarks_logged: 0,
+          min_date: null,
+          max_date: null,
+        };
+
+        return {
+          summary: {
+            total: Number(s.total || 0),
+            converted: Number(s.converted || 0),
+            interested: Number(s.interested || 0),
+            lost: Number(s.lost || 0),
+            with_remarks: Number(s.with_remarks || 0),
+            without_remarks: Number(s.without_remarks || 0),
+            total_remarks_logged: Number(s.total_remarks_logged || 0),
+            min_date: s.min_date,
+            max_date: s.max_date,
+          },
+          byDate: dateRes.recordset.map((r) => ({
+            isoDate: new Date(r.iso_date).toISOString().slice(0, 10),
+            label: formatDateLabel(r.iso_date),
+            total: Number(r.total || 0),
+            converted: Number(r.converted || 0),
+            interested: Number(r.interested || 0),
+            contacted: Number(r.contacted || 0),
+            lost: Number(r.lost || 0),
+          })),
+          byStatus: statusRes.recordset.map((r) => ({
+            status: r.status,
+            total: Number(r.total || 0),
+            withRemarks: Number(r.with_remarks || 0),
+          })),
+          byAgent: agentRes.recordset.map((r) => ({
+            name: r.name,
+            total: Number(r.total || 0),
+            interested: Number(r.interested || 0),
+            converted: Number(r.converted || 0),
+            lost: Number(r.lost || 0),
+            totalRemarksLogged: Number(r.total_remarks_logged || 0),
+          })),
+          byBatch: batchRes.recordset.map((r) => ({
+            name: r.name,
+            total: Number(r.total || 0),
+            interested: Number(r.interested || 0),
+            converted: Number(r.converted || 0),
+            lost: Number(r.lost || 0),
+          })),
+          bySource: sourceRes.recordset.map((r) => ({
+            name: r.name,
+            total: Number(r.total || 0),
+            interested: Number(r.interested || 0),
+            converted: Number(r.converted || 0),
+            lost: Number(r.lost || 0),
+          })),
+          byPriority: priorityRes.recordset.map((r) => ({
+            priority: r.priority,
+            total: Number(r.total || 0),
+            interested: Number(r.interested || 0),
+            converted: Number(r.converted || 0),
+          })),
+          byHour: hourRes.recordset.map((r) => ({
+            hour: Number(r.ist_hour || 0),
+            hourSlot: formatHourLabel(Number(r.ist_hour || 0)),
+            total: Number(r.total || 0),
+            interested: Number(r.interested || 0),
+            converted: Number(r.converted || 0),
+          })),
+        };
+      });
+
+      sendSuccess(res, payload);
+    } catch (err: any) {
+      sendError(res, err?.message || 'Failed to compute lead analytics', 500);
+    }
   }
 }
 

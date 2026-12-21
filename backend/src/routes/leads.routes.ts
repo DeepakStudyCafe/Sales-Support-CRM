@@ -9,6 +9,7 @@ router.get('/statuses', (req, res) => leadsController.getStatuses(req, res));
 router.get('/sources', (req, res) => leadsController.getSources(req, res));
 router.post('/sources', requirePermission('leads', 'all', 'create'), (req, res) => leadsController.createSource(req, res));
 router.get('/batches', requirePermission('leads', 'all', 'view'), (req, res) => leadsController.getBatches(req, res));
+router.get('/analytics', requirePermission('leads', 'all', 'view'), (req, res) => leadsController.getAnalytics(req, res));
 router.get('/', requirePermission('leads', 'all', 'view'), (req, res) => leadsController.list(req, res));
 router.patch('/:id/remarks', requirePermission('leads', 'all', 'edit'), (req, res) => leadsController.updateRemarks(req, res));
 router.get('/:id', requirePermission('leads', 'all', 'view'), (req, res) => leadsController.getById(req, res));
