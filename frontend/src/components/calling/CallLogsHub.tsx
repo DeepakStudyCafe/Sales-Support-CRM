@@ -442,9 +442,9 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
   };
 
   const applyDatePreset = (daysBack: number) => {
-    const now = new Date();
-    const to = now.toISOString().split('T')[0];
-    const fromObj = new Date(now.getTime() - daysBack * 24 * 60 * 60 * 1000);
+    const istNowMs = Date.now() + 5.5 * 3600 * 1000;
+    const to = new Date(istNowMs).toISOString().split('T')[0];
+    const fromObj = new Date(istNowMs - daysBack * 24 * 60 * 60 * 1000);
     setDateFrom(fromObj.toISOString().split('T')[0]);
     setDateTo(to);
     setPagination((p) => ({ ...p, page: 1 }));
@@ -489,7 +489,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
     setSelectedCall(call);
     const isoFollowup = call.followup_at ? new Date(call.followup_at).toISOString().slice(0, 16) : '';
     setNoteForm({
-      outcome: call.outcome || 'New',
+      outcome: call.outcome || '',
       callTag: call.call_tag || '',
       notes: call.notes || '',
       followupAt: isoFollowup,
@@ -715,7 +715,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
     }
 
     // Inbound / Missed / Mixed view: Call ANSWERED by ..., Call Missed by ..., or Call Managed by IVR
-    if (isManagedByIvr || (isMissed && agents.length === 0)) {
+    if (isManagedByIvr) {
       return (
         <span className="text-xs text-foreground">
           Call <span className="font-medium text-amber-500">Managed by IVR</span>
@@ -726,13 +726,18 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
     if (isMissed) {
       return (
         <span className="text-xs text-foreground">
-          Call <span className="font-medium text-rose-600">Missed</span> by{' '}
-          {agents.map((a, idx) => (
-            <React.Fragment key={`${a.name}-${idx}`}>
-              {idx > 0 && ', '}
-              <span className="text-indigo-600 dark:text-indigo-400 line-through">{a.name}</span>
-            </React.Fragment>
-          ))}
+          Call <span className="font-medium text-rose-600">Missed</span>
+          {agents.length > 0 && (
+            <>
+              {' '}by{' '}
+              {agents.map((a, idx) => (
+                <React.Fragment key={`${a.name}-${idx}`}>
+                  {idx > 0 && ', '}
+                  <span className="text-indigo-600 dark:text-indigo-400 line-through">{a.name}</span>
+                </React.Fragment>
+              ))}
+            </>
+          )}
         </span>
       );
     }
@@ -1325,15 +1330,26 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
                         </td>
 
                         {/* 5. Note Status */}
-                        <td className="py-2.5 px-3 whitespace-nowrap">
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => openNoteModal(c)}
-                              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide border bg-amber-100/80 text-amber-800 border-amber-200 hover:bg-amber-200/70 transition-colors"
-                            >
-                              {c.outcome || 'NEW'}
-                            </button>
+                        <td className="py-2.5 px-3">
+                          <div className="flex items-center gap-1.5 whitespace-nowrap">
+                            {c.outcome ? (
+                              <button
+                                type="button"
+                                onClick={() => openNoteModal(c)}
+                                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide border bg-amber-100/80 text-amber-800 border-amber-200 hover:bg-amber-200/70 transition-colors"
+                              >
+                                {c.outcome}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => openNoteModal(c)}
+                                className="text-xs text-muted-foreground hover:text-indigo-600"
+                                title="Set Note Status"
+                              >
+                                -
+                              </button>
+                            )}
                             {c.call_tag && (
                               <Badge variant="outline" className="bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200 text-[10px]">
                                 {c.call_tag}
@@ -1341,7 +1357,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
                             )}
                           </div>
                           {c.notes && (
-                            <div className="text-[11px] text-muted-foreground mt-0.5 max-w-[200px] truncate" title={c.notes}>
+                            <div className="text-[11px] text-muted-foreground mt-0.5 max-w-[280px] whitespace-pre-line break-words leading-snug">
                               {c.notes}
                             </div>
                           )}
@@ -1578,16 +1594,27 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
                         {ivrCallTimeText}
                       </td>
 
-                      {/* 5. Note Status (Uppercase amber pill + Remark + Blue Follow-up timestamp) */}
-                      <td className="py-2.5 px-3 whitespace-nowrap">
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => openNoteModal(c)}
-                            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide border bg-amber-100/80 text-amber-800 border-amber-200 hover:bg-amber-200/70 transition-colors"
-                          >
-                            {c.outcome || 'NEW'}
-                          </button>
+                      {/* 5. Note Status (Exact IVR Note Status pill + full Remark + Follow-up timestamp) */}
+                      <td className="py-2.5 px-3">
+                        <div className="flex items-center gap-1.5 whitespace-nowrap">
+                          {c.outcome ? (
+                            <button
+                              type="button"
+                              onClick={() => openNoteModal(c)}
+                              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide border bg-amber-100/80 text-amber-800 border-amber-200 hover:bg-amber-200/70 transition-colors"
+                            >
+                              {c.outcome}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => openNoteModal(c)}
+                              className="text-xs text-muted-foreground hover:text-indigo-600"
+                              title="Set Note Status"
+                            >
+                              -
+                            </button>
+                          )}
                           {c.call_tag && (
                             <Badge variant="outline" className="bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200 text-[10px]">
                               {c.call_tag}
@@ -1595,7 +1622,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
                           )}
                         </div>
                         {c.notes && (
-                          <div className="text-[11px] text-muted-foreground mt-0.5 max-w-[200px] truncate" title={c.notes}>
+                          <div className="text-[11px] text-muted-foreground mt-0.5 max-w-[280px] whitespace-pre-line break-words leading-snug">
                             {c.notes}
                           </div>
                         )}

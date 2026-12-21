@@ -232,7 +232,7 @@ export function extractCallStatusBadgeText(statusCell: string): string | null {
   const spanMatch = withoutSmall.match(/<span\b(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/span>/i);
   const raw = spanMatch ? stripHtml(spanMatch[1]) : stripHtml(withoutSmall);
   const clean = raw.replace(/\s+/g, ' ').trim();
-  if (!clean || clean.toLowerCase() === 'new') return null;
+  if (!clean || clean === '-') return null;
   return clean.slice(0, 95);
 }
 
@@ -473,8 +473,9 @@ class IVRPortalSyncService {
     const recordId = extractAttr(statusCell, 'data-id');
     if (!recordId) return null;
 
-    const remark = extractAttr(statusCell, 'data-remark');
-    const followupAt = extractAttr(statusCell, 'data-followup');
+    const remark = extractAttr(statusCell, 'data-remark') || extractAttr(statusCell, 'title');
+    const rawFollowup = extractAttr(statusCell, 'data-followup');
+    const followupAt = rawFollowup && !rawFollowup.startsWith('0000-00-00') ? rawFollowup : null;
 
     // Note status pill text (quote-aware tag boundary so unescaped '>' inside data-remark cannot truncate pill text)
     const noteStatus = extractCallStatusBadgeText(statusCell);
@@ -549,8 +550,9 @@ class IVRPortalSyncService {
     const recordId = extractAttr(statusCell, 'data-id');
     if (!recordId) return null;
 
-    const remark = extractAttr(statusCell, 'data-remark');
-    const followupAt = extractAttr(statusCell, 'data-followup');
+    const remark = extractAttr(statusCell, 'data-remark') || extractAttr(statusCell, 'title');
+    const rawFollowup = extractAttr(statusCell, 'data-followup');
+    const followupAt = rawFollowup && !rawFollowup.startsWith('0000-00-00') ? rawFollowup : null;
     const noteStatus = extractCallStatusBadgeText(statusCell);
     const phone = extractAttr(String(row.caller_id || ''), 'data-caller') || stripHtml(String(row.caller_id || '')) || null;
     const agentName = stripHtml(String(row.agent || ''));

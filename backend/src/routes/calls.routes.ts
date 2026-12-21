@@ -1775,7 +1775,7 @@ router.get('/analytics', requirePermission('calling', 'history', 'view'), async 
       const discColExpr = cols.disconnected_by
         ? "COALESCE(NULLIF(NULLIF(LTRIM(RTRIM(c.disconnected_by)), ''), '-'), 'Unspecified')"
         : "'Unspecified'";
-      const noteStatusExpr = "COALESCE(NULLIF(NULLIF(LTRIM(RTRIM(c.outcome)), ''), '-'), 'New / Pending')";
+      const noteStatusExpr = "COALESCE(NULLIF(NULLIF(LTRIM(RTRIM(c.outcome)), ''), '-'), 'Unspecified')";
       const ivrDurCol = cols.ivr_duration ? 'ISNULL(c.ivr_duration, 0)' : '0';
       const ringDurCol = cols.ring_duration ? 'ISNULL(c.ring_duration, 0)' : '0';
 

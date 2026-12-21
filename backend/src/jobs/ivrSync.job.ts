@@ -460,11 +460,43 @@ async function runSyncIvrCallLogs(options?: {
     }
   }
   // Enrich merged logs with IVR Portal exact metadata (Last Flow, IVR/Ring durations, Disconnected By, Note Status, <del> multi-agent ring order)
+  const portalInboundIndex = new Map<string, number[]>();
+  for (const p of portalMap.values()) {
+    if (p.direction !== 'inbound' || !p.phone || !p.callTimeIso) continue;
+    const p10 = last10(p.phone);
+    const ms = new Date(p.callTimeIso).getTime();
+    if (p10.length >= 7 && Number.isFinite(ms)) {
+      const list = portalInboundIndex.get(p10) || [];
+      list.push(ms);
+      portalInboundIndex.set(p10, list);
+    }
+  }
+
   const consumedPortalIds = new Set<string>();
-  const combinedLogs: CallLogEntry[] = Array.from(dedupedLogMap.values()).map((entry) => {
-    const portal = entry.callId ? portalMap.get(String(entry.callId)) : undefined;
-    if (!portal) return entry;
-    consumedPortalIds.add(portal.recordId);
+  const combinedLogs: CallLogEntry[] = Array.from(dedupedLogMap.values())
+    .filter((entry) => {
+      // Skip phantom un-enriched 0-duration inbound CDR child legs absent from IVR Portal when Portal fetched cleanly
+      if (portalMap.size > 0 && (entry.direction || 'outbound') === 'inbound') {
+        const cid = entry.callId ? String(entry.callId) : '';
+        if (!cid || !portalMap.has(cid)) {
+          const hasPortalFlow = Boolean(entry.callFlowName || entry.disconnectedBy);
+          if (!hasPortalFlow) {
+            const p10 = last10(entry.callerNumber || entry.customerNumber);
+            const ms = entry.startTime ? new Date(entry.startTime).getTime() : 0;
+            const siblingTimes = portalInboundIndex.get(p10) || [];
+            const hasPortalSibling = Number.isFinite(ms) && ms > 0 && siblingTimes.some((t) => Math.abs(t - ms) <= 300_000);
+            if (hasPortalSibling || Number(entry.duration || 0) === 0) {
+              return false;
+            }
+          }
+        }
+      }
+      return true;
+    })
+    .map((entry) => {
+      const portal = entry.callId ? portalMap.get(String(entry.callId)) : undefined;
+      if (!portal) return entry;
+      consumedPortalIds.add(portal.recordId);
 
     const statusFromPortal =
       portal.statusOutcome === 'managedbyivr'
@@ -708,7 +740,7 @@ async function runSyncIvrCallLogs(options?: {
             WHEN recording_url LIKE '%/' THEN NULL
             ELSE recording_url
           END`,
-          "outcome = COALESCE(NULLIF(@outcome, ''), NULLIF(NULLIF(outcome, ''), 'New'))",
+          "outcome = COALESCE(NULLIF(@outcome, ''), outcome)",
           "notes = COALESCE(NULLIF(@notes, ''), NULLIF(notes, ''))",
           'assigned_to = COALESCE(@assigned_to, assigned_to)',
           'ended_at = COALESCE(ended_at, @ended_at)',
@@ -850,14 +882,15 @@ async function runSyncIvrCallLogs(options?: {
   const activeInsertCols = insertColDefs.filter((c) => !c.optionalKey || cols[c.optionalKey]);
 
   const insertBatches: Array<typeof pendingInserts> = [];
-  for (let i = 0; i < pendingInserts.length; i += 20) {
-    insertBatches.push(pendingInserts.slice(i, i + 20));
+  for (let i = 0; i < pendingInserts.length; i += 10) {
+    insertBatches.push(pendingInserts.slice(i, i + 10));
   }
+  const colNamesList = activeInsertCols.map((c) => c.name).join(', ');
   for (let b = 0; b < insertBatches.length; b += 4) {
     await Promise.all(
       insertBatches.slice(b, b + 4).map(async (batch) => {
         const reqDb = pool.request();
-        const valuesSql: string[] = [];
+        const statementsSql: string[] = [];
         batch.forEach((row, idx) => {
           const boundNames: string[] = [];
           for (const col of activeInsertCols) {
@@ -865,12 +898,12 @@ async function runSyncIvrCallLogs(options?: {
             reqDb.input(paramName, col.type, (row as any)[col.name]);
             boundNames.push(`@${paramName}`);
           }
-          valuesSql.push(`(${boundNames.join(', ')})`);
+          statementsSql.push(`
+            IF NOT EXISTS (SELECT 1 FROM calls WHERE ivr_call_id = @ivr_call_id_${idx})
+              INSERT INTO calls (${colNamesList}) VALUES (${boundNames.join(', ')});
+          `);
         });
-        await reqDb.query(`
-          INSERT INTO calls (${activeInsertCols.map((c) => c.name).join(', ')})
-          VALUES ${valuesSql.join(', ')}
-        `);
+        await reqDb.query(statementsSql.join('\n'));
       })
     );
   }
@@ -975,6 +1008,7 @@ export class IvrSyncEngine {
   private timer: NodeJS.Timeout | null = null;
   private isRunning = false;
   private backfillDone = false;
+  private cycleCount = 0;
 
   start(intervalMs = 60 * 1000): void {
     if (this.timer) return;
@@ -1017,10 +1051,10 @@ export class IvrSyncEngine {
       const needsHistoricalSync =
         !oldest ||
         new Date(oldest).getTime() > new Date('2026-10-15T00:00:00Z').getTime() ||
-        (portalCreds.configured && unenrichedCount > 20);
+        (portalCreds.configured && unenrichedCount > 0);
 
       if (needsHistoricalSync) {
-        const todayStr = new Date().toISOString().split('T')[0];
+        const todayStr = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().split('T')[0];
         const res = await syncIvrCallLogs({ fromDate: '2026-10-01', toDate: todayStr, fullHistory: true });
         logger.info('Historical IVR backfill completed', res);
         try {
@@ -1039,10 +1073,15 @@ export class IvrSyncEngine {
   async runCycle(): Promise<void> {
     if (this.isRunning) return;
     this.isRunning = true;
+    this.cycleCount += 1;
     try {
-      const todayStr = new Date().toISOString().split('T')[0];
-      const yesterdayStr = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-      const res = await syncIvrCallLogs({ fromDate: yesterdayStr, toDate: todayStr });
+      const istNowMs = Date.now() + 5.5 * 3600 * 1000;
+      const todayStr = new Date(istNowMs).toISOString().split('T')[0];
+      // Every 5th cycle (~5 min) re-sync last 7 days so late Note Status / Remark edits in IVR Portal propagate cleanly;
+      // normal cycles sync the last 4 days (3 days back..today) using fast sliced portal fetches.
+      const daysBack = this.cycleCount % 5 === 0 ? 7 : 3;
+      const fromStr = new Date(istNowMs - daysBack * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+      const res = await syncIvrCallLogs({ fromDate: fromStr, toDate: todayStr });
       if (res.insertedCount > 0 || res.updatedCount > 0) {
         logger.info('Background IVR sync updated calls', res);
         try {

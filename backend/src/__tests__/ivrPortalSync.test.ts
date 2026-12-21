@@ -69,7 +69,7 @@ describe('ivrPortalSync parsers', () => {
     const html =
       '<span class="badge badge-pill badge-warning callstatus" data-id="20602251" data-remark="tally on cloud > guide him to install">Technical enquiry</span><small class="callremarktext">tally on cloud > guide</small>';
     expect(extractCallStatusBadgeText(html)).toBe('Technical enquiry');
-    expect(extractCallStatusBadgeText('<span class="badge callstatus" data-id="1">New</span>')).toBeNull();
+    expect(extractCallStatusBadgeText('<span class="badge callstatus" data-id="1">New</span>')).toBe('New');
   });
 
   it('uses fast unfiltered portal pagination when date range exceeds 4 days or searchByDate times out', async () => {
