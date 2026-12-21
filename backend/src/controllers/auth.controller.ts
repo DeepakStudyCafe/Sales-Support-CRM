@@ -172,6 +172,7 @@ export class AuthController {
         roleName: user.role_name || 'User',
         ivrAgentId: user.ivr_agent_id,
         ivrExtension: user.ivr_extension,
+        didNumber: user.did_number,
         isActive: user.is_active,
         avatarUrl: user.avatar_url,
         createdAt: user.created_at,
@@ -179,6 +180,9 @@ export class AuthController {
         // Snake-case aliases
         first_name: user.first_name,
         last_name: user.last_name,
+        ivr_agent_id: user.ivr_agent_id,
+        ivr_extension: user.ivr_extension,
+        did_number: user.did_number,
         role_name: user.role_name,
         role_id: user.role_id,
         is_active: user.is_active,

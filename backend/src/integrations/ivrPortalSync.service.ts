@@ -2,6 +2,7 @@ import axios from 'axios';
 import { getPool } from '../config/database';
 import { env } from '../config/environment';
 import { logger } from '../utils/logger';
+import { extractAgentNamesFromToken, stripPortalDurationAndTransferNoise } from '../utils/agentDirectory';
 
 export interface PortalCredentials {
   url: string;
@@ -164,8 +165,20 @@ export function parseStatusHtml(
 
   const byMatch = html.match(/\bby\b([\s\S]*)$/i);
   const rawAgentsSegment = byMatch ? byMatch[1] : '';
-  // Preserve <del>...</del> tags while stripping outer anchor/span tags
-  const agentsSegment = rawAgentsSegment.replace(/<(?!\/?del\b)[^>]+>/gi, ' ').trim();
+  // Preserve <del>...</del> tags while stripping outer anchor/span tags, and remove parenthetical durations before comma split
+  const agentsSegment = stripPortalDurationAndTransferNoise(
+    rawAgentsSegment.replace(/<(?!\/?del\b)[^>]+>/gi, ' ')
+  );
+
+  const pushAgentToken = (rawToken: string, canBeAnswered: boolean) => {
+    const parsedTokens = extractAgentNamesFromToken(rawToken);
+    for (const pt of parsedTokens) {
+      dialedAgents.push({
+        agentName: pt.name,
+        answered: canBeAnswered && !pt.transferredAway && outcome === 'answered',
+      });
+    }
+  };
 
   if (agentsSegment) {
     // Preserve ring order while respecting <del>Name</del> for missed/unanswered ring attempts
@@ -174,24 +187,18 @@ export function parseStatusHtml(
     while ((match = tokenRegex.exec(agentsSegment)) !== null) {
       if (match[1] !== undefined) {
         const name = stripHtml(match[1]);
-        if (name) dialedAgents.push({ agentName: name, answered: false });
+        if (name) pushAgentToken(name, false);
       } else if (match[2] !== undefined) {
         const cleaned = decodeHtmlEntities(match[2]).replace(/^[,;\s]+|[,;\s]+$/g, '').trim();
         if (cleaned && !/^javascript:/i.test(cleaned)) {
-          dialedAgents.push({
-            agentName: cleaned,
-            answered: outcome === 'answered',
-          });
+          pushAgentToken(cleaned, true);
         }
       }
     }
   } else if (direction === 'outbound' && fallbackAgentName) {
     const cleanAgent = stripHtml(fallbackAgentName);
     if (cleanAgent) {
-      dialedAgents.push({
-        agentName: cleanAgent,
-        answered: outcome === 'answered',
-      });
+      pushAgentToken(cleanAgent, true);
     }
   }
 

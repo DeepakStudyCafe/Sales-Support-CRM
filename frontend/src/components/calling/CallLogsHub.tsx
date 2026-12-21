@@ -821,13 +821,6 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
                 </Button>
               </Link>
             )}
-            <Badge
-              variant="outline"
-              className="gap-1.5 px-2.5 py-1 h-9 text-xs border-emerald-500/30 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
-            >
-              <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-              Live Auto-Sync
-            </Badge>
             <Button variant="outline" size="sm" onClick={handleExportCsv} className="h-9 gap-1.5 text-xs">
               <Download className="h-3.5 w-3.5" /> Export CSV
             </Button>
@@ -1189,7 +1182,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
 
       {/* Data Table Container (Clean Single-Row Sticky Indigo Header + Integrated Pagination) */}
       <div className="rounded-xl border border-border bg-card shadow-sm overflow-hidden">
-        <div className="min-h-[540px] max-h-[calc(100vh-170px)] overflow-auto">
+        <div className="min-h-[680px] max-h-[calc(100vh-100px)] overflow-auto">
           <table className="w-full text-left text-xs font-sans border-collapse">
             <thead className="sticky top-0 z-20 bg-indigo-50/95 dark:bg-slate-900/95 backdrop-blur-xs shadow-[0_1px_0_0_hsl(var(--border))]">
               {resolvedMode === 'outbound' ? (

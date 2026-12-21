@@ -248,6 +248,16 @@ export default function AllUsersPage() {
         ),
     },
     {
+      key: 'did_number',
+      header: 'DID Number',
+      cell: (row) =>
+        row.did_number ? (
+          <span className="font-mono text-xs text-foreground whitespace-nowrap">{row.did_number}</span>
+        ) : (
+          <span className="text-muted-foreground text-xs">—</span>
+        ),
+    },
+    {
       key: 'is_active',
       header: 'Status',
       cell: (row) => (

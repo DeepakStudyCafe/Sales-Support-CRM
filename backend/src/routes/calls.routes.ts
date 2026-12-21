@@ -13,6 +13,12 @@ import { logger } from '../utils/logger';
 import { env } from '../config/environment';
 import { syncIvrCallLogs, resolveCallAgentUserId, resolveDialedAgents, SyncAgentCandidate, DialedAgentStatus, IvrProviderAgent } from '../jobs/ivrSync.job';
 import { getCallAnalyticsCached, invalidateCallAnalyticsCache } from '../utils/callAnalyticsCache';
+import {
+  canonicalizeAgentCandidate,
+  extractAgentNamesFromToken,
+  isDurationGarbageToken,
+  normalizeAgentWhitespace,
+} from '../utils/agentDirectory';
 import { z } from 'zod';
 
 const router = Router();
@@ -167,6 +173,12 @@ async function getMergedAgentDirectory(pool: ReturnType<typeof getPool>): Promis
   return directory;
 }
 
+export function invalidateAgentDirectoryCaches(): void {
+  agentDirectoryCache = null;
+  filterOptionsCache.clear();
+  invalidateCallAnalyticsCache();
+}
+
 /** Resolve dialed_agents and primary agent_name reliably even when optional columns are absent on DB. */
 function resolveRowAgentInfo(row: any, directory: MergedAgentDirectory): {
   dialedAgents: DialedAgentStatus[];
@@ -177,7 +189,41 @@ function resolveRowAgentInfo(row: any, directory: MergedAgentDirectory): {
   if (row.dialed_agents_json) {
     try {
       const parsed = JSON.parse(row.dialed_agents_json);
-      if (Array.isArray(parsed)) dialedAgents = parsed;
+      if (Array.isArray(parsed)) {
+        const dedup = new Map<string, DialedAgentStatus>();
+        for (const item of parsed) {
+          const cleanTokens = extractAgentNamesFromToken(String(item?.name || ''));
+          const subNames = cleanTokens.length > 0 ? cleanTokens : [{ name: String(item?.name || ''), transferredAway: false }];
+          for (const sub of subNames) {
+            if (isDurationGarbageToken(sub.name) && !item?.ext && !item?.phone) continue;
+            const matched = canonicalizeAgentCandidate(
+              { name: sub.name, ext: item?.ext, phone: item?.phone },
+              directory.list
+            );
+            const displayName = matched?.name || normalizeAgentWhitespace(sub.name);
+            if (!displayName) continue;
+            const key = matched
+              ? matched.ext || getLast10Digits(matched.phone) || matched.name.toLowerCase()
+              : getLast10Digits(displayName) || displayName.toLowerCase();
+            const ansFlag = Boolean(item?.answered) && !sub.transferredAway;
+            const prev = dedup.get(key);
+            if (prev) {
+              if (ansFlag) prev.answered = true;
+            } else {
+              dedup.set(key, {
+                name: displayName,
+                ext: matched?.ext || item?.ext,
+                phone: matched?.phone || item?.phone,
+                answered: ansFlag,
+                ...(item?.isClick2Call
+                  ? { isClick2Call: true, customerAnswered: item?.customerAnswered }
+                  : {}),
+              });
+            }
+          }
+        }
+        dialedAgents = Array.from(dedup.values());
+      }
     } catch {}
   }
 
@@ -1915,22 +1961,64 @@ router.get('/analytics', requirePermission('calling', 'history', 'view'), async 
         bindQuery().query<{
           status: string | null;
           duration: number | null;
+          assigned_to: string | null;
           agent_name: string | null;
+          agent_ext: string | null;
           dialed_agents_json: string | null;
         }>(`
           SELECT
             c.status,
             c.duration,
+            c.assigned_to,
             NULLIF(LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))), '') as agent_name,
+            u.ivr_extension as agent_ext,
             ${cols.dialed_agents_json ? 'c.dialed_agents_json' : 'NULL'} as dialed_agents_json
           ${baseFrom}
         `),
       ]);
 
-      // Aggregate per-agent call participation cleanly across dialed_agents_json & assigned_to
-      const agentStatsMap = new Map<string, { name: string; total: number; answered: number; missed: number }>();
+      const agentDirectory = await getMergedAgentDirectory(pool);
+
+      // Aggregate per-agent call participation strictly over canonical IVR/CRM directory agents
+      const agentStatsMap = new Map<
+        string,
+        { name: string; ext?: string; didNumber?: string; total: number; answered: number; missed: number }
+      >();
+
+      const recordCanonicalStat = (
+        entry: AgentDirectoryEntry,
+        isAns: boolean,
+        seenKeys: Set<string>
+      ) => {
+        const key = entry.ext || getLast10Digits(entry.phone) || entry.userId || entry.name.toLowerCase();
+        if (seenKeys.has(key)) {
+          if (isAns) {
+            const existingStat = agentStatsMap.get(key);
+            if (existingStat) {
+              // If already counted as missed in same call (e.g. self-transfer), upgrade to answered
+              existingStat.answered += 1;
+              existingStat.missed = Math.max(0, existingStat.missed - 1);
+            }
+          }
+          return;
+        }
+        seenKeys.add(key);
+        const prev = agentStatsMap.get(key) || {
+          name: entry.name,
+          ext: entry.ext,
+          didNumber: entry.didNumber,
+          total: 0,
+          answered: 0,
+          missed: 0,
+        };
+        prev.total += 1;
+        if (isAns) prev.answered += 1;
+        else prev.missed += 1;
+        agentStatsMap.set(key, prev);
+      };
+
       for (const row of agentRowsRes.recordset || []) {
-        let parsedAgents: Array<{ name?: string; answered?: boolean }> = [];
+        let parsedAgents: Array<{ name?: string; ext?: string; phone?: string; answered?: boolean }> = [];
         if (row.dialed_agents_json) {
           try {
             const arr = JSON.parse(row.dialed_agents_json);
@@ -1940,25 +2028,35 @@ router.get('/analytics', requirePermission('calling', 'history', 'view'), async 
         const rowAnswered =
           ['answered', 'completed'].includes(String(row.status || '').toLowerCase()) || Number(row.duration || 0) > 0;
 
+        const seenCallKeys = new Set<string>();
         if (parsedAgents.length > 0) {
-          const seenNames = new Set<string>();
           for (const ag of parsedAgents) {
-            const name = String(ag?.name || '').trim();
-            if (!name || seenNames.has(name.toLowerCase())) continue;
-            seenNames.add(name.toLowerCase());
-            const prev = agentStatsMap.get(name.toLowerCase()) || { name, total: 0, answered: 0, missed: 0 };
-            prev.total += 1;
-            if (ag.answered) prev.answered += 1;
-            else prev.missed += 1;
-            agentStatsMap.set(name.toLowerCase(), prev);
+            const cleanTokens = extractAgentNamesFromToken(String(ag?.name || ''));
+            const subItems =
+              cleanTokens.length > 0
+                ? cleanTokens
+                : [{ name: String(ag?.name || ''), transferredAway: false }];
+            for (const sub of subItems) {
+              const matched = canonicalizeAgentCandidate(
+                { name: sub.name, ext: ag?.ext, phone: ag?.phone },
+                agentDirectory.list
+              );
+              if (!matched) continue;
+              recordCanonicalStat(matched, Boolean(ag?.answered) && !sub.transferredAway, seenCallKeys);
+            }
           }
-        } else if (row.agent_name) {
-          const name = String(row.agent_name).trim();
-          const prev = agentStatsMap.get(name.toLowerCase()) || { name, total: 0, answered: 0, missed: 0 };
-          prev.total += 1;
-          if (rowAnswered) prev.answered += 1;
-          else prev.missed += 1;
-          agentStatsMap.set(name.toLowerCase(), prev);
+        }
+
+        if (seenCallKeys.size === 0 && (row.assigned_to || row.agent_name || row.agent_ext)) {
+          const matchedFallback =
+            (row.assigned_to ? agentDirectory.byUserId.get(String(row.assigned_to)) : undefined) ||
+            canonicalizeAgentCandidate(
+              { name: row.agent_name, ext: row.agent_ext },
+              agentDirectory.list
+            );
+          if (matchedFallback) {
+            recordCanonicalStat(matchedFallback, rowAnswered, seenCallKeys);
+          }
         }
       }
 

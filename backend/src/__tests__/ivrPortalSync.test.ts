@@ -12,6 +12,7 @@ import {
   parsePortalCallTime,
   extractCallStatusBadgeText,
 } from '../integrations/ivrPortalSync.service';
+import { canonicalizeAgentCandidate } from '../utils/agentDirectory';
 
 describe('ivrPortalSync parsers', () => {
   it('decodes HTML entities in remarks and flow names', () => {
@@ -205,5 +206,48 @@ describe('ivrPortalSync parsers', () => {
     postMock.mockRestore();
     authSpy.mockRestore();
     credsSpy.mockRestore();
+  });
+
+  it('strips portal transfer suffixes and duration clauses without splitting (10 Min, 33 Secs)', () => {
+    const t1 = parseStatusHtml(
+      'Call <span style="color:green;">ANSWERED</span> by Chanchal   Transfer Missed',
+      'inbound'
+    );
+    expect(t1.dialedAgents).toEqual([{ agentName: 'Chanchal', answered: true }]);
+
+    const t2 = parseStatusHtml(
+      'Call <span style="color:green;">ANSWERED</span> by Chanchal   Transferred to Chanchal   (7 Secs)',
+      'inbound'
+    );
+    expect(t2.dialedAgents).toEqual([{ agentName: 'Chanchal', answered: true }]);
+
+    const t3 = parseStatusHtml(
+      'Call <span style="color:green;">ANSWERED</span> by 09217708811   Transferred to Isha (10 Min, 33 Secs)',
+      'inbound'
+    );
+    expect(t3.dialedAgents).toEqual([
+      { agentName: '09217708811', answered: false },
+      { agentName: 'Isha', answered: true },
+    ]);
+  });
+
+  it('canonicalizes legacy agent names, extensions, and phone numbers against the live IVR directory', () => {
+    const dir = [
+      { name: 'Study Cafe', ext: '1989101', phone: '8860779306' },
+      { name: 'Rahul patel', ext: '1989102', phone: '9958890577' },
+      { name: 'Siddhant', ext: '1989103', phone: '9773844877' },
+      { name: 'Isha', ext: '1989104', phone: '9218192466' },
+      { name: 'Chanchal', ext: '1989105', phone: '9217700443' },
+    ];
+
+    expect(canonicalizeAgentCandidate({ name: 'Isha studycafe' }, dir)?.name).toBe('Isha');
+    expect(canonicalizeAgentCandidate({ name: 'Isha kumari' }, dir)?.name).toBe('Isha');
+    expect(canonicalizeAgentCandidate({ name: 'Siddhant studycafe' }, dir)?.name).toBe('Siddhant');
+    expect(canonicalizeAgentCandidate({ name: '09773844877' }, dir)?.name).toBe('Siddhant');
+    expect(canonicalizeAgentCandidate({ name: '09218192466' }, dir)?.name).toBe('Isha');
+    expect(canonicalizeAgentCandidate({ name: 'Chanchal   Transfer Missed' }, dir)?.name).toBe('Chanchal');
+    expect(canonicalizeAgentCandidate({ name: '33 Secs)' }, dir)).toBeNull();
+    expect(canonicalizeAgentCandidate({ name: '09217708811' }, dir)).toBeNull();
+    expect(canonicalizeAgentCandidate({ name: 'Deepak studycafe' }, dir)).toBeNull();
   });
 });

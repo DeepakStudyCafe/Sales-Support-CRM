@@ -13,6 +13,7 @@ export interface UserRecord {
   role_name?: string;
   ivr_agent_id?: string;
   ivr_extension?: string;
+  did_number?: string;
   is_active: boolean;
   avatar_url?: string;
   working_hours_start: string;
@@ -74,9 +75,14 @@ export class UserRepository extends BaseRepository {
       .request()
       .input('email', sql.NVarChar, email.toLowerCase().trim())
       .query<UserRecord>(`
-        SELECT u.*, r.name as role_name
+        SELECT u.*,
+          COALESCE(NULLIF(u.ivr_extension, ''), ia.extension) as ivr_extension,
+          COALESCE(NULLIF(u.ivr_agent_id, ''), ia.agent_id) as ivr_agent_id,
+          ia.did_number as did_number,
+          r.name as role_name
         FROM users u
         JOIN roles r ON u.role_id = r.id
+        LEFT JOIN ivr_agents ia ON ia.user_id = u.id
         WHERE u.email = @email AND u.deleted_at IS NULL
       `);
     return result.recordset[0] ?? null;
@@ -88,9 +94,14 @@ export class UserRepository extends BaseRepository {
       .request()
       .input('id', sql.UniqueIdentifier, id)
       .query<UserRecord>(`
-        SELECT u.*, r.name as role_name
+        SELECT u.*,
+          COALESCE(NULLIF(u.ivr_extension, ''), ia.extension) as ivr_extension,
+          COALESCE(NULLIF(u.ivr_agent_id, ''), ia.agent_id) as ivr_agent_id,
+          ia.did_number as did_number,
+          r.name as role_name
         FROM users u
         JOIN roles r ON u.role_id = r.id
+        LEFT JOIN ivr_agents ia ON ia.user_id = u.id
         WHERE u.id = @id AND u.deleted_at IS NULL
       `);
     return result.recordset[0] ?? null;
@@ -238,16 +249,54 @@ export class UserRepository extends BaseRepository {
     );
 
     const dataResult = await request.query<UserRecord>(`
-      SELECT u.*, r.name as role_name
+      SELECT u.*,
+        COALESCE(NULLIF(u.ivr_extension, ''), ia.extension) as ivr_extension,
+        COALESCE(NULLIF(u.ivr_agent_id, ''), ia.agent_id) as ivr_agent_id,
+        ia.did_number as did_number,
+        r.name as role_name
       FROM users u
       JOIN roles r ON u.role_id = r.id
+      LEFT JOIN ivr_agents ia ON ia.user_id = u.id
       ${whereClause}
       ORDER BY u.created_at DESC
       OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY
     `);
 
+    const rows = dataResult.recordset || [];
+    if (rows.length > 0) {
+      try {
+        const provRes = await pool.request().query<{
+          user_id: string | null;
+          ext_no: string | null;
+          agent_id: string | null;
+          did_number: string | null;
+        }>(`
+          IF OBJECT_ID('ivr_provider_agents', 'U') IS NOT NULL
+            SELECT user_id, ext_no, agent_id, did_number FROM ivr_provider_agents
+          ELSE
+            SELECT TOP 0 CAST(NULL AS UNIQUEIDENTIFIER) AS user_id, CAST(NULL AS NVARCHAR(50)) AS ext_no, CAST(NULL AS NVARCHAR(50)) AS agent_id, CAST(NULL AS NVARCHAR(50)) AS did_number
+        `);
+        const provList = provRes.recordset || [];
+        for (const u of rows) {
+          const match = provList.find(
+            (p) =>
+              (p.user_id && p.user_id.toLowerCase() === String(u.id).toLowerCase()) ||
+              (u.ivr_extension && p.ext_no && p.ext_no.trim() === String(u.ivr_extension).trim()) ||
+              (u.ivr_agent_id && p.agent_id && p.agent_id.trim() === String(u.ivr_agent_id).trim())
+          );
+          if (match) {
+            if (!u.did_number && match.did_number) u.did_number = match.did_number;
+            if (!u.ivr_extension && match.ext_no) u.ivr_extension = match.ext_no;
+            if (!u.ivr_agent_id && match.agent_id) u.ivr_agent_id = match.agent_id;
+          }
+        }
+      } catch {
+        // Non-fatal fallback
+      }
+    }
+
     return {
-      data: dataResult.recordset,
+      data: rows,
       total: countResult.recordset[0]?.total ?? 0,
     };
   }

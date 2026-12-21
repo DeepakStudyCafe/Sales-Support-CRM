@@ -5,6 +5,13 @@ import { ivrPortalSyncService, PortalCallEnrichment } from '../integrations/ivrP
 import { emitToRole } from '../events/socket.server';
 import { invalidateCallAnalyticsCache } from '../utils/callAnalyticsCache';
 import { logger } from '../utils/logger';
+import {
+  CanonicalAgentEntry,
+  canonicalizeAgentCandidate,
+  extractAgentNamesFromToken,
+  isDurationGarbageToken,
+  normalizeAgentWhitespace,
+} from '../utils/agentDirectory';
 
 export interface SyncAgentCandidate {
   id: string;
@@ -38,40 +45,56 @@ const last10 = (v?: string | null): string => {
 };
 const normName = (v?: string | null): string => String(v || '').trim().toLowerCase().replace(/\s+/g, ' ');
 
+function buildCombinedSyncDirectory(
+  users: SyncAgentCandidate[],
+  ivrAgents: IvrProviderAgent[]
+): CanonicalAgentEntry[] {
+  const map = new Map<string, CanonicalAgentEntry>();
+  for (const u of users) {
+    const full = normalizeAgentWhitespace(`${u.first_name || ''} ${u.last_name || ''}`);
+    if (!full) continue;
+    const ext = u.ivr_extension?.trim() || undefined;
+    const key = ext || last10(u.phone) || u.id;
+    map.set(key, {
+      name: full,
+      ext,
+      phone: u.phone?.trim() || undefined,
+      userId: u.id,
+      agentId: u.ivr_agent_id?.trim() || undefined,
+    });
+  }
+  for (const a of ivrAgents) {
+    const name = normalizeAgentWhitespace(a.name);
+    if (!name) continue;
+    const ext = String(a.ext_no || '').trim() || undefined;
+    const phone = String(a.phone || '').trim() || undefined;
+    const key = ext || last10(phone) || String(a.agent_id || name.toLowerCase());
+    const prev = map.get(key);
+    map.set(key, {
+      ...prev,
+      name,
+      ext: ext || prev?.ext,
+      phone: phone || prev?.phone,
+      agentId: a.agent_id ? String(a.agent_id) : prev?.agentId,
+    });
+  }
+  return Array.from(map.values());
+}
+
 function resolveAgentDisplay(
   rawIdentifier: string,
   users: SyncAgentCandidate[],
   ivrAgents: IvrProviderAgent[]
 ): { name: string; phone?: string; ext?: string; key: string } {
-  const trimmed = String(rawIdentifier || '').trim();
+  const trimmed = normalizeAgentWhitespace(rawIdentifier);
+  const directory = buildCombinedSyncDirectory(users, ivrAgents);
+  const matched = canonicalizeAgentCandidate({ name: trimmed }, directory);
+  if (matched) {
+    const key = last10(matched.phone) || String(matched.ext || matched.name.toLowerCase()).trim();
+    return { name: matched.name, phone: matched.phone, ext: matched.ext, key };
+  }
+
   const p10 = last10(trimmed);
-  const d = digitsOnly(trimmed);
-
-  // Check IVR provider agent registry first for exact IVR agent display names
-  const ivrMatch = ivrAgents.find((a) => {
-    if (p10 && last10(a.phone) === p10) return true;
-    if (d && (String(a.ext_no || '').trim() === trimmed || String(a.agent_id || '').trim() === trimmed)) return true;
-    if (!d && normName(a.name) === normName(trimmed)) return true;
-    return false;
-  });
-  if (ivrMatch?.name?.trim()) {
-    const key = last10(ivrMatch.phone) || String(ivrMatch.ext_no || trimmed).trim();
-    return { name: ivrMatch.name.trim(), phone: ivrMatch.phone, ext: ivrMatch.ext_no, key };
-  }
-
-  const userMatch = users.find((u) => {
-    if (p10 && last10(u.phone) === p10) return true;
-    if (d && (String(u.ivr_extension || '').trim() === trimmed || String(u.ivr_agent_id || '').trim() === trimmed)) return true;
-    const full = normName(`${u.first_name || ''} ${u.last_name || ''}`);
-    if (!d && full && full === normName(trimmed)) return true;
-    return false;
-  });
-  if (userMatch) {
-    const full = `${userMatch.first_name || ''} ${userMatch.last_name || ''}`.trim();
-    const key = last10(userMatch.phone) || String(userMatch.ivr_extension || trimmed).trim();
-    return { name: full || trimmed, phone: userMatch.phone || undefined, ext: userMatch.ivr_extension || undefined, key };
-  }
-
   return { name: trimmed, key: p10 || trimmed.toLowerCase() };
 }
 
@@ -611,25 +634,42 @@ async function runSyncIvrCallLogs(options?: {
     const customerPhone = digitsOnly(log.customerNumber || log.callerNumber);
     const callStatus = (log.status || 'completed').toLowerCase();
     const ivrCallId = log.callId || `IVR-${customerPhone}-${log.startTime || Date.now()}`;
-    const assignedUserId = resolveCallAgentUserId(log, users);
+    const combinedDir = buildCombinedSyncDirectory(users, ivrAgents);
+    let assignedUserId = resolveCallAgentUserId(log, users);
     let dialedAgents: DialedAgentStatus[];
     if (log.portalDialedAgents && log.portalDialedAgents.length > 0) {
-      dialedAgents = log.portalDialedAgents.map((pa) => {
-        const lower = pa.agentName.toLowerCase();
-        const paAgent = ivrAgents.find((a) => String(a.name || '').trim().toLowerCase() === lower);
-        const crmUser = users.find(
-          (u) => `${u.first_name || ''} ${u.last_name || ''}`.trim().toLowerCase() === lower
-        );
-        return {
-          name: pa.agentName,
-          ext: paAgent?.ext_no ? String(paAgent.ext_no) : crmUser?.ivr_extension || undefined,
-          phone: paAgent?.phone ? String(paAgent.phone) : crmUser?.phone || undefined,
-          answered: pa.answered,
-          ...(log.isClick2Call
-            ? { isClick2Call: true, customerAnswered: log.customerAttended }
-            : {}),
-        };
-      });
+      const dedupMap = new Map<string, DialedAgentStatus>();
+      for (const pa of log.portalDialedAgents) {
+        const cleanTokens = extractAgentNamesFromToken(pa.agentName);
+        const rawList = cleanTokens.length > 0 ? cleanTokens : [{ name: pa.agentName, transferredAway: false }];
+        for (const item of rawList) {
+          if (isDurationGarbageToken(item.name)) continue;
+          const matched = canonicalizeAgentCandidate({ name: item.name }, combinedDir);
+          const resolvedName = matched?.name || normalizeAgentWhitespace(item.name);
+          const key = matched
+            ? last10(matched.phone) || matched.ext || matched.name.toLowerCase()
+            : last10(resolvedName) || resolvedName.toLowerCase();
+          const ansFlag = pa.answered && !item.transferredAway;
+          if (!assignedUserId && ansFlag && matched?.userId) {
+            assignedUserId = matched.userId;
+          }
+          const prev = dedupMap.get(key);
+          if (prev) {
+            if (ansFlag) prev.answered = true;
+          } else {
+            dedupMap.set(key, {
+              name: resolvedName,
+              ext: matched?.ext,
+              phone: matched?.phone,
+              answered: ansFlag,
+              ...(log.isClick2Call
+                ? { isClick2Call: true, customerAnswered: log.customerAttended }
+                : {}),
+            });
+          }
+        }
+      }
+      dialedAgents = Array.from(dedupMap.values());
     } else {
       dialedAgents = resolveDialedAgents(
         {

@@ -25,9 +25,14 @@ export class UsersController {
     try {
       const pool = getPool();
       const result = await pool.request().query(`
-        SELECT u.id, u.first_name, u.last_name, u.email, u.phone, r.name as role_name
+        SELECT u.id, u.first_name, u.last_name, u.email, u.phone,
+          COALESCE(NULLIF(u.ivr_extension, ''), ia.extension) as ivr_extension,
+          COALESCE(NULLIF(u.ivr_agent_id, ''), ia.agent_id) as ivr_agent_id,
+          ia.did_number as did_number,
+          r.name as role_name
         FROM users u
         JOIN roles r ON u.role_id = r.id
+        LEFT JOIN ivr_agents ia ON ia.user_id = u.id
         WHERE u.is_active = 1 AND u.deleted_at IS NULL
         ORDER BY u.first_name ASC
       `);

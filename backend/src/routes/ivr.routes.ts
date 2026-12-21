@@ -9,6 +9,13 @@ import { ivrPortalSyncService } from '../integrations/ivrPortalSync.service';
 import { syncIvrCallLogs } from '../jobs/ivrSync.job';
 import { emitToRole } from '../events/socket.server';
 import { parseDateFrom, parseDateTo } from '../utils/date';
+import { invalidateCallAnalyticsCache } from '../utils/callAnalyticsCache';
+import {
+  canonicalizeAgentCandidate,
+  extractAgentNamesFromToken,
+  normalizeAgentWhitespace,
+  splitFullName,
+} from '../utils/agentDirectory';
 
 const router = Router();
 
@@ -1379,17 +1386,23 @@ router.get('/agents', requirePermission('calling', 'agents', 'manage'), async (_
         (r) => (ext && String(r.ivr_extension || '').trim() === ext) || (aid && String(r.ivr_agent_id || '').trim() === aid)
       );
       if (existingRow) {
-        existingRow.ivr_provider_name = pa.name || existingRow.ivr_provider_name;
+        const cleanProvName = pa.name ? normalizeAgentWhitespace(pa.name) : existingRow.ivr_provider_name;
+        existingRow.ivr_provider_name = cleanProvName;
+        if (cleanProvName) existingRow.full_name = cleanProvName;
         existingRow.ivr_agent_id = existingRow.ivr_agent_id || aid || null;
-        existingRow.did_number = existingRow.did_number || pa.did_num || null;
+        existingRow.did_number = pa.did_num || existingRow.did_number || null;
+        existingRow.ivr_extension = ext || existingRow.ivr_extension || null;
+        existingRow.agent_extension = ext || existingRow.agent_extension || null;
+        if (pa.phone) existingRow.phone = String(pa.phone).trim();
         existingRow.permission_group = pa.permission_group || existingRow.permission_group || 'default';
       } else if (!matchedExts.has(ext) && !matchedAgentIds.has(aid)) {
+        const cleanProvName = normalizeAgentWhitespace(pa.name) || `Agent ${ext}`;
         rows.push({
           id: pa.user_id || `ivr-${aid || ext}`,
-          first_name: pa.name || `Agent ${ext}`,
+          first_name: cleanProvName,
           last_name: '',
-          full_name: pa.name || `Agent ${ext}`,
-          ivr_provider_name: pa.name || null,
+          full_name: cleanProvName,
+          ivr_provider_name: cleanProvName,
           email: pa.email || '',
           phone: pa.phone || '',
           user_active: true,
@@ -1652,21 +1665,51 @@ router.post('/agents/sync', requirePermission('calling', 'agents', 'manage'), as
         matched++;
         if (result.preserved) {
           preservedCount++;
-        } else {
-          // Fill only empty association fields; never overwrite existing assignments
-          await pool
-            .request()
-            .input('id', sql.UniqueIdentifier, result.user.id)
-            .input('ext', sql.NVarChar, extNo || null)
-            .input('aid', sql.NVarChar, agentId || null)
-            .query(`
-              UPDATE users
-              SET ivr_extension = COALESCE(NULLIF(ivr_extension, ''), @ext),
-                  ivr_agent_id = COALESCE(NULLIF(ivr_agent_id, ''), @aid),
-                  updated_at = GETUTCDATE()
-              WHERE id = @id
-            `);
         }
+        const cleanProvName = normalizeAgentWhitespace(pa.name);
+        const { firstName, lastName } = splitFullName(cleanProvName);
+        const phoneStr = pa.phone ? String(pa.phone).trim() : null;
+        await pool
+          .request()
+          .input('id', sql.UniqueIdentifier, result.user.id)
+          .input('first_name', sql.NVarChar, firstName || null)
+          .input('last_name', sql.NVarChar, firstName ? lastName : null)
+          .input('phone', sql.NVarChar, phoneStr)
+          .input('ext', sql.NVarChar, extNo || null)
+          .input('aid', sql.NVarChar, agentId || null)
+          .query(`
+            UPDATE users
+            SET first_name = COALESCE(@first_name, first_name),
+                last_name = CASE WHEN @first_name IS NOT NULL THEN ISNULL(@last_name, '') ELSE last_name END,
+                phone = COALESCE(NULLIF(@phone, ''), phone),
+                ivr_extension = COALESCE(NULLIF(@ext, ''), ivr_extension),
+                ivr_agent_id = COALESCE(NULLIF(@aid, ''), ivr_agent_id),
+                updated_at = GETUTCDATE()
+            WHERE id = @id
+          `);
+
+        await pool
+          .request()
+          .input('user_id', sql.UniqueIdentifier, result.user.id)
+          .input('agent_id', sql.NVarChar, agentId || null)
+          .input('extension', sql.NVarChar, extNo || null)
+          .input('did_number', sql.NVarChar, didNum || null)
+          .query(`
+            IF OBJECT_ID('ivr_agents', 'U') IS NOT NULL
+            BEGIN
+              IF EXISTS (SELECT 1 FROM ivr_agents WHERE user_id = @user_id)
+                UPDATE ivr_agents
+                SET agent_id = COALESCE(NULLIF(@agent_id, ''), agent_id),
+                    extension = COALESCE(NULLIF(@extension, ''), extension),
+                    did_number = COALESCE(NULLIF(@did_number, ''), did_number),
+                    updated_at = GETUTCDATE()
+                WHERE user_id = @user_id;
+              ELSE IF @extension IS NOT NULL
+                INSERT INTO ivr_agents (user_id, agent_id, extension, did_number, is_active)
+                VALUES (@user_id, @agent_id, @extension, @did_number, 1);
+            END
+          `)
+          .catch(() => {});
       }
 
         await pool
@@ -1694,13 +1737,15 @@ router.post('/agents/sync', requirePermission('calling', 'agents', 'manage'), as
         matches.push({
         providerAgentId: agentId,
         extNo,
-        name: String(pa.name || ''),
+        name: normalizeAgentWhitespace(pa.name),
         didNum,
         crmUserId: result.user?.id ?? null,
         matchType: result.matchType,
         preserved: result.preserved,
       });
     }
+
+    invalidateCallAnalyticsCache();
 
     sendSuccess(
       res,
@@ -1825,7 +1870,16 @@ router.get('/reports/agents', requirePermission('calling', 'agents', 'manage'), 
     for (const la of liveAgents) overlayProvider(la);
 
     const allEntries = Array.from(agentMap.values());
+    const canonicalDir = allEntries.map((e) => ({
+      name: normalizeAgentWhitespace(e.provider_name || e.full_name),
+      ext: e.agent_extension || undefined,
+      phone: e.phone || undefined,
+      userId: e.id,
+      _entry: e,
+    }));
     const findAgentEntry = (nameOrExt: string) => {
+      const matched = canonicalizeAgentCandidate({ name: nameOrExt }, canonicalDir);
+      if (matched) return matched._entry;
       const clean = String(nameOrExt || '').trim().replace(/^u/i, '').toLowerCase();
       if (!clean) return undefined;
       return allEntries.find(
@@ -1852,19 +1906,26 @@ router.get('/reports/agents', requirePermission('calling', 'agents', 'manage'), 
         } catch {}
       }
       for (const da of parsedDa) {
-        const entry = (da.ext && findAgentEntry(da.ext)) || (da.phone && findAgentEntry(da.phone)) || (da.name && findAgentEntry(da.name));
-        if (entry && !matchedSet.has(entry)) {
-          matchedSet.add(entry);
-          entry.total_calls += 1;
-          if (c.direction === 'inbound') entry.incoming_calls += 1;
-          else entry.outgoing_calls += 1;
-          if (da.answered) {
-            entry.answered_calls += 1;
-            entry.talk_time_seconds += Number(c.duration || 0);
-          } else {
-            entry.missed_calls += 1;
+        const subTokens = extractAgentNamesFromToken(String(da?.name || ''));
+        const candidateNames = subTokens.length > 0 ? subTokens : [{ name: String(da?.name || ''), transferredAway: false }];
+        for (const sub of candidateNames) {
+          const entry =
+            (da.ext && findAgentEntry(da.ext)) ||
+            (da.phone && findAgentEntry(da.phone)) ||
+            (sub.name && findAgentEntry(sub.name));
+          if (entry && !matchedSet.has(entry)) {
+            matchedSet.add(entry);
+            entry.total_calls += 1;
+            if (c.direction === 'inbound') entry.incoming_calls += 1;
+            else entry.outgoing_calls += 1;
+            if (da.answered && !sub.transferredAway) {
+              entry.answered_calls += 1;
+              entry.talk_time_seconds += Number(c.duration || 0);
+            } else {
+              entry.missed_calls += 1;
+            }
+            if (isLive) entry.on_call = 1;
           }
-          if (isLive) entry.on_call = 1;
         }
       }
 
