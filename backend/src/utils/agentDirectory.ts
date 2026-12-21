@@ -142,7 +142,8 @@ export function canonicalizeAgentCandidate<T extends CanonicalAgentEntry>(
     if (brandMatch) return brandMatch;
   }
 
-  // Match unique first-token match (e.g. "Isha kumari" -> "Isha")
+  // Match unique first-token match either way:
+  // e.g. "Isha kumari" / "Chanchal Sharma" -> "Isha" / "Chanchal", AND "Rahul" -> "Rahul patel"
   const firstWord = strippedBrand.split(' ')[0];
   if (firstWord && firstWord.length >= 3) {
     const firstMatches = directoryList.filter((e) => {
@@ -150,6 +151,30 @@ export function canonicalizeAgentCandidate<T extends CanonicalAgentEntry>(
       return dirFirst === firstWord;
     });
     if (firstMatches.length === 1) return firstMatches[0];
+  }
+
+  // Unique 1-character typo match on full token (e.g., "Shiddhant" -> "Siddhant")
+  if (firstWord.length >= 5 && !strippedBrand.includes(' ')) {
+    const lev = (a: string, b: string): number => {
+      const m = a.length;
+      const n = b.length;
+      const dp: number[] = Array.from({ length: n + 1 }, (_, j) => j);
+      for (let i = 1; i <= m; i++) {
+        let prev = dp[0];
+        dp[0] = i;
+        for (let j = 1; j <= n; j++) {
+          const tmp = dp[j];
+          dp[j] = a[i - 1] === b[j - 1] ? prev : 1 + Math.min(prev, dp[j], dp[j - 1]);
+          prev = tmp;
+        }
+      }
+      return dp[n];
+    };
+    const typoMatches = directoryList.filter((e) => {
+      const dirFirst = normalizeAgentWhitespace(e.name).toLowerCase().split(' ')[0];
+      return Math.abs(dirFirst.length - firstWord.length) <= 1 && lev(dirFirst, firstWord) === 1;
+    });
+    if (typoMatches.length === 1) return typoMatches[0];
   }
 
   return null;

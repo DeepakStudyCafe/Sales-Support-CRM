@@ -94,76 +94,76 @@ async function getMergedAgentDirectory(pool: ReturnType<typeof getPool>): Promis
   const byPhone10 = new Map<string, AgentDirectoryEntry>();
   const listMap = new Map<string, AgentDirectoryEntry>();
 
-  const registerEntry = (entry: AgentDirectoryEntry) => {
+  const registerIvrAgent = (entry: AgentDirectoryEntry) => {
+    const cleanName = normalizeAgentWhitespace(entry.name);
+    if (!cleanName) return;
     const ext = entry.ext ? String(entry.ext).trim() : '';
     const p10 = getLast10Digits(entry.phone);
-    const dedupKey = ext || p10 || entry.userId || entry.name.toLowerCase();
-    if (entry.userId) {
-      const prev = byUserId.get(entry.userId);
-      byUserId.set(entry.userId, { ...prev, ...entry, name: entry.name || prev?.name || '' });
-    }
-    if (ext) {
-      const prev = byExt.get(ext);
-      byExt.set(ext, { ...prev, ...entry, userId: entry.userId || prev?.userId });
-    }
-    if (p10.length >= 7) {
-      const prev = byPhone10.get(p10);
-      byPhone10.set(p10, { ...prev, ...entry, userId: entry.userId || prev?.userId });
-    }
-    if (entry.name && (ext || entry.agentId)) {
-      const prev = listMap.get(dedupKey);
-      listMap.set(dedupKey, { ...prev, ...entry, userId: entry.userId || prev?.userId });
-    }
+    const dedupKey = ext || p10 || entry.agentId || cleanName.toLowerCase();
+    const prev = listMap.get(dedupKey);
+    const merged: AgentDirectoryEntry = { ...prev, ...entry, name: cleanName, userId: entry.userId || prev?.userId };
+    listMap.set(dedupKey, merged);
+    if (ext) byExt.set(ext, merged);
+    if (p10.length >= 7) byPhone10.set(p10, merged);
+    if (merged.userId) byUserId.set(merged.userId, merged);
   };
 
-  // Index CRM users first, then overlay exact IVR Solutions provider names so IVR extensions map accurately
+  // Use live IVR API agents as the single source of truth; fall back to DB-synced ivr_provider_agents only if API returns empty
+  if (liveProviderAgents.length > 0) {
+    for (const pa of liveProviderAgents) {
+      const name = normalizeAgentWhitespace(pa.name);
+      if (!name) continue;
+      registerIvrAgent({
+        name,
+        ext: String(pa.ext_no ?? '').trim() || undefined,
+        phone: String(pa.phone ?? '').trim() || undefined,
+        agentId: pa.agent_id ? String(pa.agent_id) : undefined,
+        didNumber: (pa as any).did_num || undefined,
+        isOnline: true,
+      });
+    }
+    // Preserve linked user_id / email metadata from ivr_provider_agents for matched IVR agents
+    for (const r of providerRowsRes.recordset || []) {
+      const ext = r.ext_no ? String(r.ext_no).trim() : '';
+      const p10 = getLast10Digits(r.phone);
+      const existing = (ext ? byExt.get(ext) : undefined) || (p10 ? byPhone10.get(p10) : undefined);
+      if (existing) {
+        if (!existing.userId && r.user_id) existing.userId = r.user_id;
+        if (!existing.email && r.email) existing.email = r.email;
+        if (!existing.didNumber && r.did_number) existing.didNumber = r.did_number;
+        if (existing.userId) byUserId.set(existing.userId, existing);
+      }
+    }
+  } else {
+    for (const r of providerRowsRes.recordset || []) {
+      if (!r.name) continue;
+      registerIvrAgent({
+        name: normalizeAgentWhitespace(r.name),
+        ext: r.ext_no ? String(r.ext_no).trim() : undefined,
+        phone: r.phone ? String(r.phone).trim() : undefined,
+        agentId: r.agent_id ? String(r.agent_id).trim() : undefined,
+        email: r.email || undefined,
+        didNumber: r.did_number || undefined,
+        userId: r.user_id || undefined,
+        isOnline: Boolean(r.is_online),
+      });
+    }
+  }
+
+  const ivrList = Array.from(listMap.values());
+
+  // Link CRM users onto their canonical IVR agent entry (never introduce duplicate CRM spellings into list)
   for (const u of usersRes.recordset || []) {
-    const name = `${u.first_name || ''} ${u.last_name || ''}`.trim();
-    if (!name) continue;
-    registerEntry({
-      name,
-      ext: u.ivr_extension?.trim() || undefined,
-      phone: u.phone?.trim() || undefined,
-      userId: u.id,
-      agentId: u.ivr_agent_id?.trim() || undefined,
-      email: u.email || undefined,
-      isOnline: Boolean(u.is_active),
-    });
-  }
-
-  for (const r of providerRowsRes.recordset || []) {
-    if (!r.name) continue;
-    const ext = r.ext_no ? String(r.ext_no).trim() : undefined;
-    const p10 = getLast10Digits(r.phone);
-    const matchedUserId = r.user_id || (ext ? byExt.get(ext)?.userId : undefined) || (p10 ? byPhone10.get(p10)?.userId : undefined);
-    registerEntry({
-      name: String(r.name).trim(),
-      ext,
-      phone: r.phone ? String(r.phone).trim() : undefined,
-      agentId: r.agent_id ? String(r.agent_id).trim() : undefined,
-      email: r.email || undefined,
-      didNumber: r.did_number || undefined,
-      userId: matchedUserId,
-      isOnline: Boolean(r.is_online),
-    });
-  }
-
-  for (const pa of liveProviderAgents) {
-    const ext = String(pa.ext_no ?? '').trim() || undefined;
-    const phone = String(pa.phone ?? '').trim() || undefined;
-    const p10 = getLast10Digits(phone);
-    const matchedUserId = (ext ? byExt.get(ext)?.userId : undefined) || (p10 ? byPhone10.get(p10)?.userId : undefined);
-    const name = String(pa.name ?? '').trim();
-    if (!name) continue;
-    registerEntry({
-      name,
-      ext,
-      phone,
-      agentId: pa.agent_id ? String(pa.agent_id) : undefined,
-      didNumber: (pa as any).did_num || undefined,
-      userId: matchedUserId,
-      isOnline: true,
-    });
+    const fullName = normalizeAgentWhitespace(`${u.first_name || ''} ${u.last_name || ''}`);
+    const matchedIvr = canonicalizeAgentCandidate(
+      { name: fullName, ext: u.ivr_extension, phone: u.phone },
+      ivrList
+    );
+    if (matchedIvr) {
+      if (!matchedIvr.userId) matchedIvr.userId = u.id;
+      if (!matchedIvr.email && u.email) matchedIvr.email = u.email;
+      byUserId.set(u.id, matchedIvr);
+    }
   }
 
   const list = Array.from(listMap.values());

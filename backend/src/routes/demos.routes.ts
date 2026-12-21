@@ -8,6 +8,95 @@ import { getPaginationParams } from '../utils/pagination';
 import { parseDemoDateTime, formatDemoDisplayDate } from '../utils/demoDate';
 import { getDemoCached, invalidateDemoCache } from '../utils/demoCache';
 import { parseDateFrom, parseDateTo } from '../utils/date';
+import { ivrService } from '../integrations/ivr.service';
+import {
+  CanonicalAgentEntry,
+  canonicalizeAgentCandidate,
+  normalizeAgentWhitespace,
+} from '../utils/agentDirectory';
+
+let demoIvrDirCache: { expiresAt: number; list: CanonicalAgentEntry[] } | null = null;
+
+async function getDemoCanonicalIvrDirectory(pool: ReturnType<typeof getPool>): Promise<CanonicalAgentEntry[]> {
+  if (demoIvrDirCache && demoIvrDirCache.expiresAt > Date.now()) {
+    return demoIvrDirCache.list;
+  }
+
+  const liveAgents = await ivrService.getAgents().catch(() => [] as any[]);
+  const map = new Map<string, CanonicalAgentEntry>();
+
+  if (liveAgents.length > 0) {
+    for (const pa of liveAgents) {
+      const name = normalizeAgentWhitespace(pa.name);
+      if (!name) continue;
+      const ext = String(pa.ext_no ?? '').trim() || undefined;
+      const phone = String(pa.phone ?? '').trim() || undefined;
+      map.set(ext || name.toLowerCase(), { name, ext, phone });
+    }
+  } else {
+    try {
+      const provRes = await pool.request().query<{ name: string | null; ext_no: string | null; phone: string | null }>(`
+        IF OBJECT_ID('ivr_provider_agents', 'U') IS NOT NULL
+          SELECT name, ext_no, phone FROM ivr_provider_agents
+        ELSE
+          SELECT TOP 0 CAST(NULL AS NVARCHAR(100)) AS name, CAST(NULL AS NVARCHAR(50)) AS ext_no, CAST(NULL AS NVARCHAR(50)) AS phone
+      `);
+      for (const r of provRes.recordset || []) {
+        const name = normalizeAgentWhitespace(r.name);
+        if (!name) continue;
+        map.set(r.ext_no || name.toLowerCase(), {
+          name,
+          ext: r.ext_no || undefined,
+          phone: r.phone || undefined,
+        });
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  const list = Array.from(map.values());
+  demoIvrDirCache = { expiresAt: Date.now() + 60000, list };
+  return list;
+}
+
+function resolveCanonicalDemoName(raw: string | null | undefined, ivrDir: CanonicalAgentEntry[]): string | null {
+  const clean = normalizeAgentWhitespace(raw);
+  if (!clean) return null;
+  if (clean.toLowerCase() === 'unassigned') return 'Unassigned';
+  const matched = canonicalizeAgentCandidate({ name: clean }, ivrDir);
+  return matched ? matched.name : clean;
+}
+
+function dedupCanonicalDemoList(values: Array<string | null | undefined>, ivrDir: CanonicalAgentEntry[]): string[] {
+  const seen = new Map<string, string>();
+  for (const v of values) {
+    const resolved = resolveCanonicalDemoName(v, ivrDir);
+    if (!resolved) continue;
+    const key = resolved.toLowerCase();
+    if (!seen.has(key)) seen.set(key, resolved);
+  }
+  return Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
+}
+
+function resolveRawVariantsForFilter(
+  selectedValue: unknown,
+  distinctDbValues: string[],
+  ivrDir: CanonicalAgentEntry[]
+): string[] {
+  const selected = String(selectedValue || '').trim();
+  const targetCanonical = resolveCanonicalDemoName(selected, ivrDir);
+  if (!targetCanonical) return [selected];
+  const targetLower = targetCanonical.toLowerCase();
+  const matches = new Set<string>([selected, targetCanonical]);
+  for (const dbVal of distinctDbValues) {
+    const resolved = resolveCanonicalDemoName(dbVal, ivrDir);
+    if (resolved && resolved.toLowerCase() === targetLower) {
+      matches.add(dbVal);
+    }
+  }
+  return Array.from(matches);
+}
 
 const router = Router();
 
@@ -42,7 +131,8 @@ router.get('/meta', requirePermission('demos', 'all', 'view'), async (_req: Requ
     await ensureDemoSchema();
     const payload = await getDemoCached('meta', async () => {
       const pool = getPool();
-      const [techRes, agentRes, sourceRes, statusRes, supportUsersRes] = await Promise.all([
+      const [ivrDir, techRes, agentRes, sourceRes, statusRes, supportUsersRes] = await Promise.all([
+        getDemoCanonicalIvrDirectory(pool),
         pool.request().query<{ val: string }>(
           "SELECT DISTINCT LTRIM(RTRIM(technical_person)) as val FROM demos WHERE deleted_at IS NULL AND technical_person IS NOT NULL AND LTRIM(RTRIM(technical_person)) <> '' ORDER BY val ASC"
         ),
@@ -64,10 +154,19 @@ router.get('/meta', requirePermission('demos', 'all', 'view'), async (_req: Requ
         ),
       ]);
 
+      const supportUsersDedupMap = new Map<string, { id: string; name: string }>();
+      for (const u of supportUsersRes.recordset || []) {
+        const canonical = resolveCanonicalDemoName(u.full_name, ivrDir);
+        if (!canonical) continue;
+        if (!supportUsersDedupMap.has(canonical.toLowerCase())) {
+          supportUsersDedupMap.set(canonical.toLowerCase(), { id: u.id, name: canonical });
+        }
+      }
+
       return {
-        supportUsers: supportUsersRes.recordset.map((u) => ({ id: u.id, name: u.full_name })),
-        technicalPersons: techRes.recordset.map((r) => r.val),
-        agentNames: agentRes.recordset.map((r) => r.val),
+        supportUsers: Array.from(supportUsersDedupMap.values()),
+        technicalPersons: dedupCanonicalDemoList(techRes.recordset.map((r) => r.val), ivrDir),
+        agentNames: dedupCanonicalDemoList(agentRes.recordset.map((r) => r.val), ivrDir),
         sources: sourceRes.recordset.map((r) => r.val),
         statuses: statusRes.recordset.map((r) => r.val),
       };
@@ -79,7 +178,12 @@ router.get('/meta', requirePermission('demos', 'all', 'view'), async (_req: Requ
   }
 });
 
-function buildDemoWhereBinder(pool: ReturnType<typeof getPool>, query: Request['query']) {
+function buildDemoWhereBinder(
+  pool: ReturnType<typeof getPool>,
+  query: Request['query'],
+  techVariants?: string[],
+  agentVariants?: string[]
+) {
   return () => {
     const r = pool.request();
     const where: string[] = ['deleted_at IS NULL'];
@@ -104,16 +208,20 @@ function buildDemoWhereBinder(pool: ReturnType<typeof getPool>, query: Request['
       if (query.technicalPerson === '__none__') {
         where.push("(technical_person IS NULL OR LTRIM(RTRIM(technical_person)) = '')");
       } else {
-        where.push('LOWER(LTRIM(RTRIM(technical_person))) = LOWER(LTRIM(RTRIM(@tech)))');
-        r.input('tech', sql.NVarChar, String(query.technicalPerson));
+        const list = techVariants && techVariants.length > 0 ? techVariants : [String(query.technicalPerson)];
+        const placeholders = list.map((_, idx) => `LOWER(LTRIM(RTRIM(@tech_${idx})))`);
+        list.forEach((v, idx) => r.input(`tech_${idx}`, sql.NVarChar, v));
+        where.push(`LOWER(LTRIM(RTRIM(technical_person))) IN (${placeholders.join(', ')})`);
       }
     }
     if (query.agentName && query.agentName !== 'all') {
       if (query.agentName === '__none__') {
         where.push("(agent_name IS NULL OR LTRIM(RTRIM(agent_name)) = '')");
       } else {
-        where.push('LOWER(LTRIM(RTRIM(agent_name))) = LOWER(LTRIM(RTRIM(@agent)))');
-        r.input('agent', sql.NVarChar, String(query.agentName));
+        const list = agentVariants && agentVariants.length > 0 ? agentVariants : [String(query.agentName)];
+        const placeholders = list.map((_, idx) => `LOWER(LTRIM(RTRIM(@agent_${idx})))`);
+        list.forEach((v, idx) => r.input(`agent_${idx}`, sql.NVarChar, v));
+        where.push(`LOWER(LTRIM(RTRIM(agent_name))) IN (${placeholders.join(', ')})`);
       }
     }
     if (query.source && query.source !== 'all') {
@@ -164,7 +272,26 @@ router.get('/analytics', requirePermission('demos', 'all', 'view'), async (req: 
 
     const analyticsPayload = await getDemoCached(cacheKey, async () => {
       const pool = getPool();
-      const bind = buildDemoWhereBinder(pool, req.query);
+      const [ivrDir, rawTechDistinct, rawAgentDistinct] = await Promise.all([
+        getDemoCanonicalIvrDirectory(pool),
+        pool.request().query<{ val: string }>(
+          "SELECT DISTINCT LTRIM(RTRIM(technical_person)) as val FROM demos WHERE deleted_at IS NULL AND technical_person IS NOT NULL AND LTRIM(RTRIM(technical_person)) <> ''"
+        ),
+        pool.request().query<{ val: string }>(
+          "SELECT DISTINCT LTRIM(RTRIM(agent_name)) as val FROM demos WHERE deleted_at IS NULL AND agent_name IS NOT NULL AND LTRIM(RTRIM(agent_name)) <> ''"
+        ),
+      ]);
+
+      const techVariants =
+        req.query.technicalPerson && req.query.technicalPerson !== 'all' && req.query.technicalPerson !== '__none__'
+          ? resolveRawVariantsForFilter(req.query.technicalPerson, rawTechDistinct.recordset.map((x) => x.val), ivrDir)
+          : undefined;
+      const agentVariants =
+        req.query.agentName && req.query.agentName !== 'all' && req.query.agentName !== '__none__'
+          ? resolveRawVariantsForFilter(req.query.agentName, rawAgentDistinct.recordset.map((x) => x.val), ivrDir)
+          : undefined;
+
+      const bind = buildDemoWhereBinder(pool, req.query, techVariants, agentVariants);
       const qSummary = bind();
       const qDate = bind();
       const qTime = bind();
@@ -464,22 +591,36 @@ router.get('/analytics', requirePermission('demos', 'all', 'view'), async (req: 
           total: Number(r.total || 0),
           paymentAmount: Math.round(Number(r.payment_amount || 0) * 100) / 100,
         })),
-        byTechnicalPerson: techRes.recordset.map((r) => ({
-          name: r.name,
-          total: Number(r.total || 0),
-          paymentDone: Number(r.payment_done || 0),
-          demoDone: Number(r.demo_done || 0),
-          halfDemo: Number(r.half_demo || 0),
-          paymentAmount: Math.round(Number(r.payment_amount || 0) * 100) / 100,
-        })),
-        byAgent: agentRes.recordset.map((r) => ({
-          name: r.name,
-          total: Number(r.total || 0),
-          paymentDone: Number(r.payment_done || 0),
-          demoDone: Number(r.demo_done || 0),
-          halfDemo: Number(r.half_demo || 0),
-          paymentAmount: Math.round(Number(r.payment_amount || 0) * 100) / 100,
-        })),
+        byTechnicalPerson: (() => {
+          const merged = new Map<string, { name: string; total: number; paymentDone: number; demoDone: number; halfDemo: number; paymentAmount: number }>();
+          for (const r of techRes.recordset) {
+            const canon = resolveCanonicalDemoName(r.name, ivrDir) || r.name;
+            const k = canon.toLowerCase();
+            const prev = merged.get(k) || { name: canon, total: 0, paymentDone: 0, demoDone: 0, halfDemo: 0, paymentAmount: 0 };
+            prev.total += Number(r.total || 0);
+            prev.paymentDone += Number(r.payment_done || 0);
+            prev.demoDone += Number(r.demo_done || 0);
+            prev.halfDemo += Number(r.half_demo || 0);
+            prev.paymentAmount = Math.round((prev.paymentAmount + Number(r.payment_amount || 0)) * 100) / 100;
+            merged.set(k, prev);
+          }
+          return Array.from(merged.values()).sort((a, b) => b.total - a.total || b.paymentAmount - a.paymentAmount);
+        })(),
+        byAgent: (() => {
+          const merged = new Map<string, { name: string; total: number; paymentDone: number; demoDone: number; halfDemo: number; paymentAmount: number }>();
+          for (const r of agentRes.recordset) {
+            const canon = resolveCanonicalDemoName(r.name, ivrDir) || r.name;
+            const k = canon.toLowerCase();
+            const prev = merged.get(k) || { name: canon, total: 0, paymentDone: 0, demoDone: 0, halfDemo: 0, paymentAmount: 0 };
+            prev.total += Number(r.total || 0);
+            prev.paymentDone += Number(r.payment_done || 0);
+            prev.demoDone += Number(r.demo_done || 0);
+            prev.halfDemo += Number(r.half_demo || 0);
+            prev.paymentAmount = Math.round((prev.paymentAmount + Number(r.payment_amount || 0)) * 100) / 100;
+            merged.set(k, prev);
+          }
+          return Array.from(merged.values()).sort((a, b) => b.total - a.total || b.paymentAmount - a.paymentAmount);
+        })(),
         bySource: sourceRes.recordset.map((r) => ({
           name: r.name,
           total: Number(r.total || 0),
@@ -498,8 +639,11 @@ router.get('/analytics', requirePermission('demos', 'all', 'view'), async (req: 
           paymentAmount: Math.round(Number(r.payment_amount || 0) * 100) / 100,
         })),
         filterOptions: {
-          technicalPersons: Array.from(new Set([...supportOpts.recordset.map((r) => r.val), ...techOpts.recordset.map((r) => r.val)])),
-          agentNames: agentOpts.recordset.map((r) => r.val),
+          technicalPersons: dedupCanonicalDemoList(
+            [...supportOpts.recordset.map((r) => r.val), ...techOpts.recordset.map((r) => r.val)],
+            ivrDir
+          ),
+          agentNames: dedupCanonicalDemoList(agentOpts.recordset.map((r) => r.val), ivrDir),
           sources: sourceOpts.recordset.map((r) => r.val),
           statuses: statusOpts.recordset.map((r) => r.val),
         },
@@ -550,7 +694,25 @@ router.get('/', requirePermission('demos', 'all', 'view'), async (req: Request, 
 
     const listPayload = await getDemoCached(cacheKey, async () => {
       const pool = getPool();
-      const bind = buildDemoWhereBinder(pool, req.query);
+      const [ivrDir, rawTechDistinct, rawAgentDistinct] = await Promise.all([
+        getDemoCanonicalIvrDirectory(pool),
+        pool.request().query<{ val: string }>(
+          "SELECT DISTINCT LTRIM(RTRIM(technical_person)) as val FROM demos WHERE deleted_at IS NULL AND technical_person IS NOT NULL AND LTRIM(RTRIM(technical_person)) <> ''"
+        ),
+        pool.request().query<{ val: string }>(
+          "SELECT DISTINCT LTRIM(RTRIM(agent_name)) as val FROM demos WHERE deleted_at IS NULL AND agent_name IS NOT NULL AND LTRIM(RTRIM(agent_name)) <> ''"
+        ),
+      ]);
+      const techVariants =
+        req.query.technicalPerson && req.query.technicalPerson !== 'all' && req.query.technicalPerson !== '__none__'
+          ? resolveRawVariantsForFilter(req.query.technicalPerson, rawTechDistinct.recordset.map((x) => x.val), ivrDir)
+          : undefined;
+      const agentVariants =
+        req.query.agentName && req.query.agentName !== 'all' && req.query.agentName !== '__none__'
+          ? resolveRawVariantsForFilter(req.query.agentName, rawAgentDistinct.recordset.map((x) => x.val), ivrDir)
+          : undefined;
+
+      const bind = buildDemoWhereBinder(pool, req.query, techVariants, agentVariants);
       const statsQ = bind();
       const listQ = bind();
       listQ.r.input('offset', sql.Int, offset);
@@ -616,7 +778,11 @@ router.get('/', requirePermission('demos', 'all', 'view'), async (req: Request, 
 
       return {
         success: true,
-        data: listRes.recordset,
+        data: (listRes.recordset || []).map((row: any) => ({
+          ...row,
+          technical_person: resolveCanonicalDemoName(row.technical_person, ivrDir) || row.technical_person,
+          agent_name: resolveCanonicalDemoName(row.agent_name, ivrDir) || row.agent_name,
+        })),
         pagination: {
           page,
           limit,
@@ -627,8 +793,11 @@ router.get('/', requirePermission('demos', 'all', 'view'), async (req: Request, 
         },
         stats: s,
         filterOptions: {
-          technicalPersons: Array.from(new Set([...supportOpts.recordset.map((r) => r.val), ...techOpts.recordset.map((r) => r.val)])),
-          agentNames: agentOpts.recordset.map((r) => r.val),
+          technicalPersons: dedupCanonicalDemoList(
+            [...supportOpts.recordset.map((r) => r.val), ...techOpts.recordset.map((r) => r.val)],
+            ivrDir
+          ),
+          agentNames: dedupCanonicalDemoList(agentOpts.recordset.map((r) => r.val), ivrDir),
           sources: sourceOpts.recordset.map((r) => r.val),
           statuses: statusOpts.recordset.map((r) => r.val),
         },
@@ -689,6 +858,9 @@ router.post('/', requirePermission('demos', 'all', 'create'), async (req: Reques
 
     const payment = parsePaymentAmount(d.paymentReceived);
     const pool = getPool();
+    const ivrDir = await getDemoCanonicalIvrDirectory(pool);
+    const canonicalTech = resolveCanonicalDemoName(d.technicalPerson, ivrDir);
+    const canonicalAgent = resolveCanonicalDemoName(d.agentName, ivrDir);
     const inserted = await pool
       .request()
       .input('demo_date_text', sql.NVarChar, displayDateText)
@@ -696,10 +868,10 @@ router.post('/', requirePermission('demos', 'all', 'create'), async (req: Reques
       .input('demo_time_slot', sql.NVarChar, parsedDt.demoTimeSlot || null)
       .input('client_name', sql.NVarChar, d.clientName.trim())
       .input('client_contact', sql.NVarChar, d.clientContact.trim())
-      .input('technical_person', sql.NVarChar, d.technicalPerson?.trim() || null)
+      .input('technical_person', sql.NVarChar, canonicalTech)
       .input('status', sql.NVarChar, d.status.trim())
       .input('payment_received', sql.Decimal(14, 2), payment)
-      .input('agent_name', sql.NVarChar, d.agentName?.trim() || null)
+      .input('agent_name', sql.NVarChar, canonicalAgent)
       .input('source', sql.NVarChar, d.source?.trim() || null)
       .input('notes', sql.NVarChar, d.notes?.trim() || null)
       .input('created_by', sql.UniqueIdentifier, req.user.userId)
@@ -757,6 +929,9 @@ router.put('/:id', requirePermission('demos', 'all', 'edit'), async (req: Reques
       d.demoDateText?.trim() ||
       (d.demoDate ? formatDemoDisplayDate(d.demoDate, d.demoTimeSlot) : parsedDt.demoDateText);
     const payment = parsePaymentAmount(d.paymentReceived);
+    const ivrDir = await getDemoCanonicalIvrDirectory(pool);
+    const canonicalTech = resolveCanonicalDemoName(d.technicalPerson, ivrDir);
+    const canonicalAgent = resolveCanonicalDemoName(d.agentName, ivrDir);
 
     const updated = await pool
       .request()
@@ -766,10 +941,10 @@ router.put('/:id', requirePermission('demos', 'all', 'edit'), async (req: Reques
       .input('demo_time_slot', sql.NVarChar, parsedDt.demoTimeSlot || null)
       .input('client_name', sql.NVarChar, d.clientName.trim())
       .input('client_contact', sql.NVarChar, d.clientContact.trim())
-      .input('technical_person', sql.NVarChar, d.technicalPerson?.trim() || null)
+      .input('technical_person', sql.NVarChar, canonicalTech)
       .input('status', sql.NVarChar, d.status.trim())
       .input('payment_received', sql.Decimal(14, 2), payment)
-      .input('agent_name', sql.NVarChar, d.agentName?.trim() || null)
+      .input('agent_name', sql.NVarChar, canonicalAgent)
       .input('source', sql.NVarChar, d.source?.trim() || null)
       .input('notes', sql.NVarChar, d.notes?.trim() || null)
       .input('updated_by', sql.UniqueIdentifier, req.user.userId)

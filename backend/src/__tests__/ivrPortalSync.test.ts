@@ -243,6 +243,9 @@ describe('ivrPortalSync parsers', () => {
     expect(canonicalizeAgentCandidate({ name: 'Isha studycafe' }, dir)?.name).toBe('Isha');
     expect(canonicalizeAgentCandidate({ name: 'Isha kumari' }, dir)?.name).toBe('Isha');
     expect(canonicalizeAgentCandidate({ name: 'Siddhant studycafe' }, dir)?.name).toBe('Siddhant');
+    expect(canonicalizeAgentCandidate({ name: 'Shiddhant' }, dir)?.name).toBe('Siddhant');
+    expect(canonicalizeAgentCandidate({ name: 'Chanchal Sharma' }, dir)?.name).toBe('Chanchal');
+    expect(canonicalizeAgentCandidate({ name: 'Rahul' }, dir)?.name).toBe('Rahul patel');
     expect(canonicalizeAgentCandidate({ name: '09773844877' }, dir)?.name).toBe('Siddhant');
     expect(canonicalizeAgentCandidate({ name: '09218192466' }, dir)?.name).toBe('Isha');
     expect(canonicalizeAgentCandidate({ name: 'Chanchal   Transfer Missed' }, dir)?.name).toBe('Chanchal');

@@ -8,6 +8,12 @@ import { invalidateDemoCache } from '../utils/demoCache';
 import { invalidateLeadAnalyticsCache } from '../utils/leadAnalyticsCache';
 import { parseDemoDateTime } from '../utils/demoDate';
 import { sendSuccess, sendError } from '../utils/response';
+import { ivrService } from '../integrations/ivr.service';
+import {
+  CanonicalAgentEntry,
+  canonicalizeAgentCandidate,
+  normalizeAgentWhitespace,
+} from '../utils/agentDirectory';
 import logger from '../utils/logger';
 
 const normalizeRowKey = (key: string): string =>
@@ -604,6 +610,39 @@ export class BulkController {
         }
       } else if (module.toLowerCase() === 'demos') {
         await ensureDemoSchema();
+        const liveAgents = await ivrService.getAgents().catch(() => [] as any[]);
+        const demoIvrDir: CanonicalAgentEntry[] = [];
+        if (liveAgents.length > 0) {
+          for (const pa of liveAgents) {
+            const name = normalizeAgentWhitespace(pa.name);
+            if (!name) continue;
+            demoIvrDir.push({
+              name,
+              ext: String(pa.ext_no ?? '').trim() || undefined,
+              phone: String(pa.phone ?? '').trim() || undefined,
+            });
+          }
+        } else {
+          const provRes = await pool.request().query<{ name: string | null; ext_no: string | null; phone: string | null }>(`
+            IF OBJECT_ID('ivr_provider_agents', 'U') IS NOT NULL
+              SELECT name, ext_no, phone FROM ivr_provider_agents
+            ELSE
+              SELECT TOP 0 CAST(NULL AS NVARCHAR(100)) AS name, CAST(NULL AS NVARCHAR(50)) AS ext_no, CAST(NULL AS NVARCHAR(50)) AS phone
+          `).catch(() => ({ recordset: [] as any[] }));
+          for (const pr of provRes.recordset || []) {
+            const name = normalizeAgentWhitespace(pr.name);
+            if (name) {
+              demoIvrDir.push({ name, ext: pr.ext_no || undefined, phone: pr.phone || undefined });
+            }
+          }
+        }
+        const canonicalizeDemoPerson = (rawVal?: string): string | null => {
+          const clean = normalizeAgentWhitespace(rawVal);
+          if (!clean) return null;
+          const matched = canonicalizeAgentCandidate({ name: clean }, demoIvrDir);
+          return matched ? matched.name : clean;
+        };
+
         for (let i = 0; i < rows.length; i++) {
           const r = rows[i];
           const rowNum = Number(r._rowNumber) || (i + 2);
@@ -611,10 +650,10 @@ export class BulkController {
           const rawDateVal = r['Demo Date & Time'] ?? r['demo_date_text'] ?? r['Date'] ?? r['Demo Date'] ?? getImportField(r, ['Demo Date & Time', 'Demo Date', 'Date', 'Date & Time', 'demo_date_text']);
           const clientName = getImportField(r, ['Client Name', 'Client', 'Name', 'client_name']);
           const clientContact = getImportField(r, ['Client Contact', 'Contact', 'Phone', 'Mobile', 'client_contact']);
-          const technicalPerson = getImportField(r, ['Technical Person', 'Technical', 'Tech Person', 'technical_person']);
+          const technicalPerson = canonicalizeDemoPerson(getImportField(r, ['Technical Person', 'Technical', 'Tech Person', 'technical_person']));
           const status = getImportField(r, ['Status', 'Demo Status', 'status']) || 'Demo Done';
           const rawPayment = getImportField(r, ['Payment received', 'Payment Received', 'Payment', 'Amount', 'payment_received']);
-          const agentName = getImportField(r, ['Agent Name', 'Agent', 'agent_name']);
+          const agentName = canonicalizeDemoPerson(getImportField(r, ['Agent Name', 'Agent', 'agent_name']));
           const source = getImportField(r, ['Source', 'Lead Source', 'source']);
 
           if (!clientName) {
