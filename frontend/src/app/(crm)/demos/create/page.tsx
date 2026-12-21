@@ -23,6 +23,7 @@ const STATUS_OPTIONS = [
   'Rescheduled',
   'Pending',
   'No Show',
+  'Subscription Declined',
   'Cancelled',
 ];
 
