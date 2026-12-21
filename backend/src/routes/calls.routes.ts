@@ -12,6 +12,7 @@ import { parseDateFrom, parseDateTo } from '../utils/date';
 import { logger } from '../utils/logger';
 import { env } from '../config/environment';
 import { syncIvrCallLogs, resolveCallAgentUserId, resolveDialedAgents, SyncAgentCandidate, DialedAgentStatus, IvrProviderAgent } from '../jobs/ivrSync.job';
+import { getCallAnalyticsCached, invalidateCallAnalyticsCache } from '../utils/callAnalyticsCache';
 import { z } from 'zod';
 
 const router = Router();
@@ -692,6 +693,7 @@ router.post('/:callId/disposition', requirePermission('calling', 'click-to-call'
     } catch {}
   }
 
+  await invalidateCallAnalyticsCache();
   sendSuccess(res, null, 'Disposition saved successfully');
 });
 
@@ -733,6 +735,7 @@ router.patch('/:callId/note', requirePermission('calling', 'history', 'view'), a
       });
     }
 
+    await invalidateCallAnalyticsCache();
     sendSuccess(res, null, 'Call note updated');
   } catch (err: any) {
     sendError(res, err.message, 500);
@@ -1719,6 +1722,361 @@ const handleGetCallHistory = async (req: Request, res: Response) => {
   }
 };
 
+// Comprehensive Call Analytics (Incoming / Outbound) with IST grouping, role scoping & caching
+router.get('/analytics', requirePermission('calling', 'history', 'view'), async (req: Request, res: Response) => {
+  if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
+
+  try {
+    const isAdmin = ['Super Admin', 'Admin'].includes(req.user.roleName);
+    const cols = await getCallsColumnSupport();
+    const directionParam = String(req.query.direction || 'inbound').toLowerCase();
+    const dateFromRaw = req.query.dateFrom ? String(req.query.dateFrom).trim() : '';
+    const dateToRaw = req.query.dateTo ? String(req.query.dateTo).trim() : '';
+
+    // Ensure direction defaults to 'inbound' for Incoming Calls Analytics unless explicitly overridden
+    const effectiveReq = {
+      ...req,
+      query: {
+        ...req.query,
+        direction: directionParam === 'all' ? undefined : directionParam,
+      },
+    } as unknown as Request;
+
+    const cacheKey = `analytics:${JSON.stringify({
+      scope: isAdmin ? 'admin' : req.user.userId,
+      direction: directionParam,
+      dateFrom: dateFromRaw,
+      dateTo: dateToRaw,
+    })}`;
+
+    const payload = await getCallAnalyticsCached(cacheKey, async () => {
+      const pool = getPool();
+      const { whereClause, params } = buildCallHistoryFilter(effectiveReq, isAdmin, cols);
+      const totalDurationExpr = buildCallsTotalDurationSql(cols);
+
+      const bindQuery = () => {
+        const r = pool.request();
+        for (const p of params) r.input(p.name, p.type, p.value);
+        return r;
+      };
+
+      const noDialedExpr = cols.dialed_agents_json
+        ? "AND (c.dialed_agents_json IS NULL OR LTRIM(RTRIM(c.dialed_agents_json)) IN ('', '[]'))"
+        : '';
+      const isAnsweredExpr = `(LOWER(ISNULL(c.status, '')) IN ('answered', 'completed') OR ISNULL(c.duration, 0) > 0) AND NOT ${MISSED_STATUS_SQL}`;
+      const isManagedByIvrExpr = `NOT (${isAnsweredExpr}) AND (LOWER(ISNULL(c.status, '')) = 'managedbyivr' OR (c.direction = 'inbound' AND ISNULL(c.duration, 0) = 0 AND c.assigned_to IS NULL ${noDialedExpr} AND LOWER(ISNULL(c.status, '')) NOT IN ('missed', 'no-answer', 'no_answer', 'no answer', 'unanswered', 'busy', 'cancelled', 'canceled', 'ringing', 'initiated', 'in-progress', 'active', 'live')))`;
+      const isMissedExpr = `NOT (${isAnsweredExpr}) AND NOT (${isManagedByIvrExpr})`;
+
+      const istDateExpr = "CAST(c.initiated_at AT TIME ZONE 'UTC' AT TIME ZONE 'India Standard Time' AS DATE)";
+      const istHourExpr = "DATEPART(HOUR, c.initiated_at AT TIME ZONE 'UTC' AT TIME ZONE 'India Standard Time')";
+      const flowColExpr = cols.call_flow_name
+        ? "COALESCE(NULLIF(NULLIF(LTRIM(RTRIM(c.call_flow_name)), ''), '-'), 'Direct / Unassigned')"
+        : "'Direct / Unassigned'";
+      const discColExpr = cols.disconnected_by
+        ? "COALESCE(NULLIF(NULLIF(LTRIM(RTRIM(c.disconnected_by)), ''), '-'), 'Unspecified')"
+        : "'Unspecified'";
+      const noteStatusExpr = "COALESCE(NULLIF(NULLIF(LTRIM(RTRIM(c.outcome)), ''), '-'), 'New / Pending')";
+      const ivrDurCol = cols.ivr_duration ? 'ISNULL(c.ivr_duration, 0)' : '0';
+      const ringDurCol = cols.ring_duration ? 'ISNULL(c.ring_duration, 0)' : '0';
+
+      const baseFrom = `
+        FROM calls c
+        LEFT JOIN users u ON c.assigned_to = u.id
+        LEFT JOIN leads l ON c.lead_id = l.id
+        LEFT JOIN customers cu ON c.customer_id = cu.id
+        ${whereClause}
+      `;
+
+      const [
+        summaryRes,
+        dateRes,
+        flowRes,
+        discRes,
+        noteRes,
+        hourRes,
+        agentRowsRes,
+      ] = await Promise.all([
+        bindQuery().query<{
+          total: number;
+          answered: number;
+          managedbyivr: number;
+          missed: number;
+          with_recording: number;
+          with_notes: number;
+          total_duration: number;
+          avg_duration: number;
+          avg_ivr_duration: number;
+          avg_ring_duration: number;
+          min_date: Date | null;
+          max_date: Date | null;
+        }>(`
+          SELECT
+            COUNT(1) as total,
+            ISNULL(SUM(CASE WHEN ${isAnsweredExpr} THEN 1 ELSE 0 END), 0) as answered,
+            ISNULL(SUM(CASE WHEN ${isManagedByIvrExpr} THEN 1 ELSE 0 END), 0) as managedbyivr,
+            ISNULL(SUM(CASE WHEN ${isMissedExpr} THEN 1 ELSE 0 END), 0) as missed,
+            ISNULL(SUM(CASE WHEN c.recording_url IS NOT NULL AND LTRIM(RTRIM(c.recording_url)) <> '' AND c.recording_url NOT LIKE '%/' THEN 1 ELSE 0 END), 0) as with_recording,
+            ISNULL(SUM(CASE WHEN (c.notes IS NOT NULL AND LTRIM(RTRIM(c.notes)) <> '') OR (c.outcome IS NOT NULL AND LTRIM(RTRIM(c.outcome)) <> '' AND LOWER(LTRIM(RTRIM(c.outcome))) <> 'new') THEN 1 ELSE 0 END), 0) as with_notes,
+            ISNULL(SUM(${totalDurationExpr}), 0) as total_duration,
+            ISNULL(AVG(CASE WHEN ISNULL(c.duration, 0) > 0 THEN CAST(c.duration AS FLOAT) ELSE NULL END), 0) as avg_duration,
+            ISNULL(AVG(CAST(${ivrDurCol} AS FLOAT)), 0) as avg_ivr_duration,
+            ISNULL(AVG(CAST(${ringDurCol} AS FLOAT)), 0) as avg_ring_duration,
+            MIN(${istDateExpr}) as min_date,
+            MAX(${istDateExpr}) as max_date
+          ${baseFrom}
+        `),
+        bindQuery().query<{
+          iso_date: Date;
+          total: number;
+          answered: number;
+          managedbyivr: number;
+          missed: number;
+        }>(`
+          SELECT
+            ${istDateExpr} as iso_date,
+            COUNT(1) as total,
+            ISNULL(SUM(CASE WHEN ${isAnsweredExpr} THEN 1 ELSE 0 END), 0) as answered,
+            ISNULL(SUM(CASE WHEN ${isManagedByIvrExpr} THEN 1 ELSE 0 END), 0) as managedbyivr,
+            ISNULL(SUM(CASE WHEN ${isMissedExpr} THEN 1 ELSE 0 END), 0) as missed
+          ${baseFrom}
+          GROUP BY ${istDateExpr}
+          ORDER BY ${istDateExpr} ASC
+        `),
+        bindQuery().query<{
+          name: string;
+          total: number;
+          answered: number;
+          managedbyivr: number;
+          missed: number;
+          avg_ivr_duration: number;
+        }>(`
+          SELECT
+            ${flowColExpr} as name,
+            COUNT(1) as total,
+            ISNULL(SUM(CASE WHEN ${isAnsweredExpr} THEN 1 ELSE 0 END), 0) as answered,
+            ISNULL(SUM(CASE WHEN ${isManagedByIvrExpr} THEN 1 ELSE 0 END), 0) as managedbyivr,
+            ISNULL(SUM(CASE WHEN ${isMissedExpr} THEN 1 ELSE 0 END), 0) as missed,
+            ISNULL(AVG(CAST(${ivrDurCol} AS FLOAT)), 0) as avg_ivr_duration
+          ${baseFrom}
+          GROUP BY ${flowColExpr}
+          ORDER BY total DESC, answered DESC
+        `),
+        bindQuery().query<{
+          name: string;
+          total: number;
+          answered: number;
+          managedbyivr: number;
+          missed: number;
+        }>(`
+          SELECT
+            ${discColExpr} as name,
+            COUNT(1) as total,
+            ISNULL(SUM(CASE WHEN ${isAnsweredExpr} THEN 1 ELSE 0 END), 0) as answered,
+            ISNULL(SUM(CASE WHEN ${isManagedByIvrExpr} THEN 1 ELSE 0 END), 0) as managedbyivr,
+            ISNULL(SUM(CASE WHEN ${isMissedExpr} THEN 1 ELSE 0 END), 0) as missed
+          ${baseFrom}
+          GROUP BY ${discColExpr}
+          ORDER BY total DESC
+        `),
+        bindQuery().query<{
+          name: string;
+          total: number;
+          answered: number;
+          managedbyivr: number;
+          missed: number;
+        }>(`
+          SELECT
+            ${noteStatusExpr} as name,
+            COUNT(1) as total,
+            ISNULL(SUM(CASE WHEN ${isAnsweredExpr} THEN 1 ELSE 0 END), 0) as answered,
+            ISNULL(SUM(CASE WHEN ${isManagedByIvrExpr} THEN 1 ELSE 0 END), 0) as managedbyivr,
+            ISNULL(SUM(CASE WHEN ${isMissedExpr} THEN 1 ELSE 0 END), 0) as missed
+          ${baseFrom}
+          GROUP BY ${noteStatusExpr}
+          ORDER BY total DESC
+        `),
+        bindQuery().query<{
+          ist_hour: number;
+          total: number;
+          answered: number;
+          managedbyivr: number;
+          missed: number;
+        }>(`
+          SELECT
+            ${istHourExpr} as ist_hour,
+            COUNT(1) as total,
+            ISNULL(SUM(CASE WHEN ${isAnsweredExpr} THEN 1 ELSE 0 END), 0) as answered,
+            ISNULL(SUM(CASE WHEN ${isManagedByIvrExpr} THEN 1 ELSE 0 END), 0) as managedbyivr,
+            ISNULL(SUM(CASE WHEN ${isMissedExpr} THEN 1 ELSE 0 END), 0) as missed
+          ${baseFrom}
+          GROUP BY ${istHourExpr}
+          ORDER BY ${istHourExpr} ASC
+        `),
+        bindQuery().query<{
+          status: string | null;
+          duration: number | null;
+          agent_name: string | null;
+          dialed_agents_json: string | null;
+        }>(`
+          SELECT
+            c.status,
+            c.duration,
+            NULLIF(LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))), '') as agent_name,
+            ${cols.dialed_agents_json ? 'c.dialed_agents_json' : 'NULL'} as dialed_agents_json
+          ${baseFrom}
+        `),
+      ]);
+
+      // Aggregate per-agent call participation cleanly across dialed_agents_json & assigned_to
+      const agentStatsMap = new Map<string, { name: string; total: number; answered: number; missed: number }>();
+      for (const row of agentRowsRes.recordset || []) {
+        let parsedAgents: Array<{ name?: string; answered?: boolean }> = [];
+        if (row.dialed_agents_json) {
+          try {
+            const arr = JSON.parse(row.dialed_agents_json);
+            if (Array.isArray(arr)) parsedAgents = arr;
+          } catch {}
+        }
+        const rowAnswered =
+          ['answered', 'completed'].includes(String(row.status || '').toLowerCase()) || Number(row.duration || 0) > 0;
+
+        if (parsedAgents.length > 0) {
+          const seenNames = new Set<string>();
+          for (const ag of parsedAgents) {
+            const name = String(ag?.name || '').trim();
+            if (!name || seenNames.has(name.toLowerCase())) continue;
+            seenNames.add(name.toLowerCase());
+            const prev = agentStatsMap.get(name.toLowerCase()) || { name, total: 0, answered: 0, missed: 0 };
+            prev.total += 1;
+            if (ag.answered) prev.answered += 1;
+            else prev.missed += 1;
+            agentStatsMap.set(name.toLowerCase(), prev);
+          }
+        } else if (row.agent_name) {
+          const name = String(row.agent_name).trim();
+          const prev = agentStatsMap.get(name.toLowerCase()) || { name, total: 0, answered: 0, missed: 0 };
+          prev.total += 1;
+          if (rowAnswered) prev.answered += 1;
+          else prev.missed += 1;
+          agentStatsMap.set(name.toLowerCase(), prev);
+        }
+      }
+
+      const byAgent = Array.from(agentStatsMap.values()).sort(
+        (a, b) => b.total - a.total || b.answered - a.answered || a.name.localeCompare(b.name)
+      );
+
+      const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      const formatDateLabel = (rawDate: Date | string) => {
+        const iso = new Date(rawDate).toISOString().slice(0, 10);
+        const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (!m) return iso;
+        return `${Number(m[3])} ${months[Number(m[2]) - 1] || m[2]}`;
+      };
+
+      const formatHourLabel = (h: number) => {
+        const hour = Number(h || 0);
+        const suffix = hour >= 12 ? 'PM' : 'AM';
+        const h12 = hour % 12 === 0 ? 12 : hour % 12;
+        const next = (hour + 1) % 24;
+        const nextSuffix = next >= 12 ? 'PM' : 'AM';
+        const next12 = next % 12 === 0 ? 12 : next % 12;
+        return `${h12} ${suffix} - ${next12} ${nextSuffix}`;
+      };
+
+      const s = summaryRes.recordset[0] ?? {
+        total: 0,
+        answered: 0,
+        managedbyivr: 0,
+        missed: 0,
+        with_recording: 0,
+        with_notes: 0,
+        total_duration: 0,
+        avg_duration: 0,
+        avg_ivr_duration: 0,
+        avg_ring_duration: 0,
+        min_date: null,
+        max_date: null,
+      };
+
+      const answeredTotal = Number(s.answered || 0);
+      const managedTotal = Number(s.managedbyivr || 0);
+      const missedTotal = Number(s.missed || 0);
+
+      const byStatus = [
+        { status: 'Answered', total: answeredTotal },
+        { status: 'Managed by IVR', total: managedTotal },
+        { status: 'Missed', total: missedTotal },
+      ].filter((x) => x.total > 0);
+
+      const capitalizeLabel = (val: string) =>
+        val === 'customer' ? 'Customer' : val === 'agent' ? 'Agent' : val;
+
+      return {
+        summary: {
+          total: Number(s.total || 0),
+          answered: answeredTotal,
+          managedbyivr: managedTotal,
+          missed: missedTotal,
+          with_recording: Number(s.with_recording || 0),
+          with_notes: Number(s.with_notes || 0),
+          total_duration: Number(s.total_duration || 0),
+          avg_duration: Math.round(Number(s.avg_duration || 0) * 10) / 10,
+          avg_ivr_duration: Math.round(Number(s.avg_ivr_duration || 0) * 10) / 10,
+          avg_ring_duration: Math.round(Number(s.avg_ring_duration || 0) * 10) / 10,
+          min_date: s.min_date,
+          max_date: s.max_date,
+        },
+        byDate: dateRes.recordset.map((r) => ({
+          isoDate: new Date(r.iso_date).toISOString().slice(0, 10),
+          label: formatDateLabel(r.iso_date),
+          total: Number(r.total || 0),
+          answered: Number(r.answered || 0),
+          managedbyivr: Number(r.managedbyivr || 0),
+          missed: Number(r.missed || 0),
+        })),
+        byStatus,
+        byFlow: flowRes.recordset.map((r) => ({
+          name: r.name,
+          total: Number(r.total || 0),
+          answered: Number(r.answered || 0),
+          managedbyivr: Number(r.managedbyivr || 0),
+          missed: Number(r.missed || 0),
+          avgIvrDuration: Math.round(Number(r.avg_ivr_duration || 0) * 10) / 10,
+        })),
+        byDisconnectedBy: discRes.recordset.map((r) => ({
+          name: capitalizeLabel(r.name),
+          total: Number(r.total || 0),
+          answered: Number(r.answered || 0),
+          managedbyivr: Number(r.managedbyivr || 0),
+          missed: Number(r.missed || 0),
+        })),
+        byNoteStatus: noteRes.recordset.map((r) => ({
+          name: r.name,
+          total: Number(r.total || 0),
+          answered: Number(r.answered || 0),
+          managedbyivr: Number(r.managedbyivr || 0),
+          missed: Number(r.missed || 0),
+        })),
+        byAgent,
+        byHour: hourRes.recordset.map((r) => ({
+          hour: Number(r.ist_hour || 0),
+          hourSlot: formatHourLabel(Number(r.ist_hour || 0)),
+          total: Number(r.total || 0),
+          answered: Number(r.answered || 0),
+          managedbyivr: Number(r.managedbyivr || 0),
+          missed: Number(r.missed || 0),
+        })),
+      };
+    });
+
+    sendSuccess(res, payload);
+  } catch (err: any) {
+    logger.error('Failed to load call analytics', { error: err?.message });
+    sendError(res, err?.message || 'Failed to compute call analytics', 500);
+  }
+});
+
 router.get('/', requirePermission('calling', 'history', 'view'), handleGetCallHistory);
 router.get('/history', requirePermission('calling', 'history', 'view'), handleGetCallHistory);
 
@@ -1983,15 +2341,27 @@ export const handleWebhook = async (req: Request, res: Response) => {
   const status = inferWebhookCallStatus(p, duration);
   const callType = (p.call_type || (direction === 'inbound' ? 'Incoming' : 'Outgoing')).toString();
   const dtmfInput = p.dtmf_input || p.dtmf || null;
-  const disconnectedBy = (p.disconnected_by || p.hangup_by || p.disconnect_by || p.terminated_by || '').toString().trim() || null;
-  const callFlowName = (p.last_flow || p.call_flow || p.call_flow_name || p.flow_name || p.route_name || '').toString().trim() || null;
+  const rawDisc = (p.disconnected_by || p.hangup_by || p.disconnect_by || p.terminated_by || '').toString().trim();
+  const disconnectedBy = rawDisc && rawDisc !== '-' ? rawDisc : null;
+  const rawFlow = (p.last_flow || p.call_flow || p.call_flow_name || p.flow_name || p.route_name || '').toString().trim();
+  const callFlowName = rawFlow && rawFlow !== '-' ? rawFlow : null;
   const diversionNumber = (p.diversion_number || p.diversion_no || p.diversion || p.forwarded_to || '').toString().trim() || null;
   const webhookTranscript = (p.transcript || p.call_transcript || p.transcript_text || '').toString().trim() || null;
   const webhookTag = (p.call_tag || p.tag || '').toString().trim() || null;
   const webhookOutcome = (p.note_status || p.outcome || '').toString().trim() || null;
   const webhookNotes = (p.notes || p.note || p.remarks || '').toString().trim() || null;
   const rawCallTime = p.call_time || p.start_time;
-  const initiatedAt = rawCallTime && !isNaN(new Date(String(rawCallTime)).getTime()) ? new Date(String(rawCallTime)) : new Date();
+  const parseWebhookTimestamp = (val: unknown): Date => {
+    const s = String(val || '').trim();
+    if (!s) return new Date();
+    // If bare date/time without TZ offset (e.g. '2026-12-21 14:00:46'), interpret as IST (+05:30)
+    const normalized = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?$/.test(s)
+      ? `${s.replace(' ', 'T')}${s.length === 16 ? ':00' : ''}+05:30`
+      : s;
+    const d = new Date(normalized);
+    return Number.isNaN(d.getTime()) ? new Date() : d;
+  };
+  const initiatedAt = rawCallTime ? parseWebhookTimestamp(rawCallTime) : new Date();
 
   // 4. Idempotent duplicate event protection (same event_id or exact call event fingerprint)
   const nowTs = Date.now();
@@ -2207,6 +2577,7 @@ export const handleWebhook = async (req: Request, res: Response) => {
         dtmf_input: dtmfInput,
         initiated_at: initiatedAt.toISOString(),
       };
+      await invalidateCallAnalyticsCache();
       broadcastCallEvent(eventPayload, matchedAgentId || existingRow.assigned_to);
       void ivrService.dispatchOutgoingWebhooks(`call.${effectiveStatus}`, eventPayload);
 
@@ -2338,6 +2709,7 @@ export const handleWebhook = async (req: Request, res: Response) => {
       recording_url: recordingUrl,
       initiated_at: initiatedAt.toISOString(),
     };
+    await invalidateCallAnalyticsCache();
     broadcastCallEvent(eventPayload, matchedAgentId);
     void ivrService.dispatchOutgoingWebhooks(`call.${status}`, eventPayload);
 

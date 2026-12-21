@@ -39,6 +39,7 @@ import {
   UserCheck,
   Phone,
   MessageCircle,
+  BarChart3,
 } from 'lucide-react';
 
 export type CallLogsMode = 'inbound' | 'outbound' | 'missed' | 'history';
@@ -791,6 +792,18 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
         subtitle={meta.subtitle}
         actions={
           <div className="flex items-center gap-2 flex-wrap">
+            {mode === 'inbound' && (
+              <Link href="/calling/inbound/analytics">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-9 gap-1.5 text-xs border-indigo-600/30 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/30"
+                >
+                  <BarChart3 className="h-3.5 w-3.5" />
+                  Calling Analytics
+                </Button>
+              </Link>
+            )}
             <Badge
               variant="outline"
               className="gap-1.5 px-2.5 py-1 h-9 text-xs border-emerald-500/30 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"

@@ -3,6 +3,7 @@ import { getCallsColumnSupport, CallsColumnSupport } from '../config/ivrSchema';
 import { ivrService, CallLogEntry } from '../integrations/ivr.service';
 import { ivrPortalSyncService, PortalCallEnrichment } from '../integrations/ivrPortalSync.service';
 import { emitToRole } from '../events/socket.server';
+import { invalidateCallAnalyticsCache } from '../utils/callAnalyticsCache';
 import { logger } from '../utils/logger';
 
 export interface SyncAgentCandidate {
@@ -258,15 +259,31 @@ async function fetchCompleteCdrLogs(fromDate: string, toDate: string, fullHistor
   return Array.from(byCallId.values());
 }
 
-export async function syncIvrCallLogs(options?: {
+let syncMutex: Promise<unknown> = Promise.resolve();
+
+export function syncIvrCallLogs(options?: {
+  fromDate?: string;
+  toDate?: string;
+  fullHistory?: boolean;
+}): Promise<{ syncedCount: number; insertedCount: number; updatedCount: number; totalFetched: number; counts: { cdr: number; ctc: number; dialer: number } }> {
+  const run = syncMutex.then(
+    () => runSyncIvrCallLogs(options),
+    () => runSyncIvrCallLogs(options)
+  );
+  syncMutex = run.catch(() => undefined);
+  return run;
+}
+
+async function runSyncIvrCallLogs(options?: {
   fromDate?: string;
   toDate?: string;
   fullHistory?: boolean;
 }): Promise<{ syncedCount: number; insertedCount: number; updatedCount: number; totalFetched: number; counts: { cdr: number; ctc: number; dialer: number } }> {
   const cols = await getCallsColumnSupport();
   const pool = getPool();
-  const todayStr = new Date().toISOString().split('T')[0];
-  const pastWeekStr = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+  const istNowMs = Date.now() + 5.5 * 3600 * 1000;
+  const todayStr = new Date(istNowMs).toISOString().split('T')[0];
+  const pastWeekStr = new Date(istNowMs - 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
 
   const fullHistory = Boolean(options?.fullHistory);
   const fromDate = (options?.fromDate || (fullHistory ? '2026-10-01' : pastWeekStr)).trim();
@@ -374,9 +391,30 @@ export async function syncIvrCallLogs(options?: {
     }
   }
   const existingRowsList = existingRes.recordset || [];
+  const scoreExistingRow = (row: (typeof existingRowsList)[number]): number => {
+    let score = 0;
+    if (row.call_flow_name && String(row.call_flow_name).trim() !== '' && String(row.call_flow_name).trim() !== '-') score += 4;
+    if (row.disconnected_by && String(row.disconnected_by).trim() !== '' && String(row.disconnected_by).trim() !== '-') score += 4;
+    if (row.outcome && String(row.outcome).trim() !== '' && String(row.outcome).trim().toLowerCase() !== 'new') score += 4;
+    if (row.notes && String(row.notes).trim() !== '') score += 2;
+    if (row.recording_url && String(row.recording_url).trim() !== '') score += 1;
+    if (Number(row.ivr_duration || 0) > 0 || Number(row.ring_duration || 0) > 0) score += 1;
+    return score;
+  };
+  const exactDupIdsToDelete: string[] = [];
   const existingMap = new Map<string, (typeof existingRowsList)[number]>();
   for (const row of existingRowsList) {
-    if (row.ivr_call_id) existingMap.set(String(row.ivr_call_id), row);
+    if (!row.ivr_call_id) continue;
+    const key = String(row.ivr_call_id);
+    const prev = existingMap.get(key);
+    if (!prev) {
+      existingMap.set(key, row);
+    } else if (scoreExistingRow(row) > scoreExistingRow(prev)) {
+      if (prev.id) exactDupIdsToDelete.push(prev.id);
+      existingMap.set(key, row);
+    } else if (row.id) {
+      exactDupIdsToDelete.push(row.id);
+    }
   }
   const contactMap = new Map<string, { type: 'customer' | 'lead'; id: string }>();
   for (const l of leadsRes.recordset || []) {
@@ -596,7 +634,7 @@ export async function syncIvrCallLogs(options?: {
     let existingRow = existingMap.get(String(ivrCallId));
     let adoptedWebhookId = false;
 
-    // Adopt orphan webhook rows (non-recordid ivr_call_id or missing call_flow_name) matching same phone+direction within ±120s
+    // Adopt orphan webhook rows (non-recordid ivr_call_id, missing call_flow_name/disconnected_by, or bare NEW stub) matching same phone+direction within ±300s
     if (!existingRow && customerPhone.length >= 7) {
       const targetL10 = last10(customerPhone);
       const targetDir = log.direction || 'outbound';
@@ -610,10 +648,12 @@ export async function syncIvrCallLogs(options?: {
         );
         if (candPhone !== targetL10) continue;
         const candMs = candidate.initiated_at ? new Date(candidate.initiated_at).getTime() : 0;
-        if (!candMs || Math.abs(candMs - targetMs) > 120_000) continue;
-        const hasNoFlow = !candidate.call_flow_name;
+        if (!candMs || Math.abs(candMs - targetMs) > 300_000) continue;
+        const hasNoFlow = !candidate.call_flow_name || String(candidate.call_flow_name).trim() === '-';
+        const hasNoDisc = !candidate.disconnected_by || String(candidate.disconnected_by).trim() === '-';
+        const isBareOutcome = (!candidate.outcome || candidate.outcome.trim().toLowerCase() === 'new') && !candidate.notes;
         const isTempCallId = /[^0-9]/.test(String(candidate.ivr_call_id || '')) || String(candidate.ivr_call_id || '').length >= 10;
-        if (hasNoFlow || isTempCallId) {
+        if (hasNoFlow || hasNoDisc || isBareOutcome || isTempCallId) {
           existingRow = candidate;
           adoptedWebhookId = true;
           adoptedExistingIds.add(candidate.id);
@@ -836,55 +876,74 @@ export async function syncIvrCallLogs(options?: {
   }
   const insertedCount = pendingInserts.length;
 
-  // Clean up orphan webhook duplicates inside the synced window whenever portal records were fetched
-  // (removes un-enriched shell rows not present in IVR when a canonical enriched row exists for the same caller within ±300s)
-  if (cols.call_flow_name && portalMap.size > 0) {
+  // Clean up exact-ID duplicates and orphan webhook duplicates inside the synced window
+  if (exactDupIdsToDelete.length > 0 || (cols.call_flow_name && portalMap.size > 0)) {
     try {
-      const fromMs = new Date(`${fromDate}T00:00:00Z`).getTime();
-      const toMs = new Date(`${toDate}T23:59:59Z`).getTime();
-      const orphanIdsToDelete: string[] = [];
+      const fromMs = new Date(`${fromDate}T00:00:00+05:30`).getTime();
+      const toMs = new Date(`${toDate}T23:59:59+05:30`).getTime();
+      const orphanIdsToDelete: string[] = [...exactDupIdsToDelete];
+      const exactDupSet = new Set(exactDupIdsToDelete);
 
-      for (const candidate of existingRowsList) {
-        if (!candidate.id) continue;
-        const isInPortal = portalMap.has(String(candidate.ivr_call_id || ''));
-        if (candidate.direction === 'inbound' ? isInPortal : incomingCallIds.has(String(candidate.ivr_call_id || ''))) continue;
-        if (candidate.call_flow_name && String(candidate.call_flow_name).trim() !== '') continue;
-        if (candidate.outcome && String(candidate.outcome).trim() !== '' && String(candidate.outcome).toLowerCase() !== 'new') continue;
-        if (candidate.notes && String(candidate.notes).trim() !== '') continue;
-        if (Number(candidate.ivr_duration || 0) > 0 || Number(candidate.ring_duration || 0) > 0) continue;
+      if (cols.call_flow_name && portalMap.size > 0) {
+        const canonicalRefs: Array<{ id?: string; ivrCallId: string; dir: string; phone10: string; ms: number }> = [];
+        for (const l of combinedLogs) {
+          const cid = String(l.callId || '').trim();
+          const dir = l.direction || 'outbound';
+          if (dir === 'inbound' && !portalMap.has(cid)) continue;
+          const p10 = last10(dir === 'outbound' ? l.customerNumber || l.callerNumber : l.callerNumber || l.customerNumber);
+          const ms = l.startTime && !isNaN(new Date(l.startTime).getTime()) ? new Date(l.startTime).getTime() : 0;
+          if (p10.length >= 7 && ms > 0) canonicalRefs.push({ ivrCallId: cid, dir, phone10: p10, ms });
+        }
+        for (const canon of existingRowsList) {
+          if (!canon.id || exactDupSet.has(canon.id)) continue;
+          const cid = String(canon.ivr_call_id || '');
+          const dir = canon.direction || 'outbound';
+          const isCanon = dir === 'inbound' ? portalMap.has(cid) : incomingCallIds.has(cid);
+          if (!isCanon) continue;
+          const p10 = last10(dir === 'outbound' ? canon.customer_number || canon.caller_number : canon.caller_number || canon.customer_number);
+          const ms = canon.initiated_at ? new Date(canon.initiated_at).getTime() : 0;
+          if (p10.length >= 7 && ms > 0) canonicalRefs.push({ id: canon.id, ivrCallId: cid, dir, phone10: p10, ms });
+        }
 
-        const candMs = candidate.initiated_at ? new Date(candidate.initiated_at).getTime() : 0;
-        if (!candMs || candMs < fromMs || candMs > toMs) continue;
+        for (const candidate of existingRowsList) {
+          if (!candidate.id || exactDupSet.has(candidate.id) || adoptedExistingIds.has(candidate.id)) continue;
+          const isInPortal = portalMap.has(String(candidate.ivr_call_id || ''));
+          if (candidate.direction === 'inbound' ? isInPortal : incomingCallIds.has(String(candidate.ivr_call_id || ''))) continue;
 
-        const candPhone10 = last10(
-          candidate.direction === 'outbound'
-            ? candidate.customer_number || candidate.caller_number
-            : candidate.caller_number || candidate.customer_number
-        );
-        if (candPhone10.length < 7) continue;
+          // Keep any row that has real user-entered notes or a finalized non-NEW outcome AND both flow & disconnected_by
+          const hasUserNotes = Boolean(candidate.notes && String(candidate.notes).trim() !== '');
+          const hasFinalOutcome = Boolean(candidate.outcome && String(candidate.outcome).trim() !== '' && String(candidate.outcome).trim().toLowerCase() !== 'new');
+          const hasFlowAndDisc = Boolean(candidate.call_flow_name && String(candidate.call_flow_name).trim() !== '' && candidate.disconnected_by && String(candidate.disconnected_by).trim() !== '');
+          if (hasUserNotes || (hasFinalOutcome && hasFlowAndDisc)) continue;
 
-        const hasCanonicalSibling = existingRowsList.some((canon) => {
-          if (canon.id && canon.id === candidate.id) return false;
-          if (canon.direction === 'inbound' ? !portalMap.has(String(canon.ivr_call_id || '')) : !incomingCallIds.has(String(canon.ivr_call_id || ''))) return false;
-          if (canon.direction !== candidate.direction) return false;
-          const canonPhone10 = last10(
-            canon.direction === 'outbound'
-              ? canon.customer_number || canon.caller_number
-              : canon.caller_number || canon.customer_number
+          const candMs = candidate.initiated_at ? new Date(candidate.initiated_at).getTime() : 0;
+          if (!candMs || candMs < fromMs || candMs > toMs) continue;
+
+          const candPhone10 = last10(
+            candidate.direction === 'outbound'
+              ? candidate.customer_number || candidate.caller_number
+              : candidate.caller_number || candidate.customer_number
           );
-          if (canonPhone10 !== candPhone10) return false;
-          const canonMs = canon.initiated_at ? new Date(canon.initiated_at).getTime() : 0;
-          return canonMs > 0 && Math.abs(canonMs - candMs) <= 300_000;
-        });
+          if (candPhone10.length < 7) continue;
 
-        if (hasCanonicalSibling) {
-          orphanIdsToDelete.push(candidate.id);
+          const hasCanonicalSibling = canonicalRefs.some(
+            (ref) =>
+              (!ref.id || ref.id !== candidate.id) &&
+              ref.dir === (candidate.direction || 'outbound') &&
+              ref.phone10 === candPhone10 &&
+              Math.abs(ref.ms - candMs) <= 300_000
+          );
+
+          if (hasCanonicalSibling) {
+            orphanIdsToDelete.push(candidate.id);
+          }
         }
       }
 
-      if (orphanIdsToDelete.length > 0) {
-        for (let i = 0; i < orphanIdsToDelete.length; i += 25) {
-          const chunk = orphanIdsToDelete.slice(i, i + 25);
+      const uniqueDeleteIds = Array.from(new Set(orphanIdsToDelete));
+      if (uniqueDeleteIds.length > 0) {
+        for (let i = 0; i < uniqueDeleteIds.length; i += 25) {
+          const chunk = uniqueDeleteIds.slice(i, i + 25);
           const reqDel = pool.request();
           const ph = chunk.map((idVal, idx) => {
             reqDel.input(`oid${idx}`, sql.UniqueIdentifier, idVal);
@@ -892,11 +951,15 @@ export async function syncIvrCallLogs(options?: {
           });
           await reqDel.query(`DELETE FROM calls WHERE id IN (${ph.join(', ')})`);
         }
-        logger.info('Cleaned orphan webhook duplicate rows', { deletedCount: orphanIdsToDelete.length, fromDate, toDate });
+        logger.info('Cleaned duplicate/orphan IVR call rows', { deletedCount: uniqueDeleteIds.length, fromDate, toDate });
       }
     } catch (cleanErr: any) {
       logger.warn('Orphan call cleanup warning', { error: cleanErr?.message });
     }
+  }
+
+  if (insertedCount > 0 || updatedCount > 0 || exactDupIdsToDelete.length > 0) {
+    await invalidateCallAnalyticsCache();
   }
 
   return {
