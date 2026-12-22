@@ -10,6 +10,7 @@ import { syncIvrCallLogs } from '../jobs/ivrSync.job';
 import { emitToRole } from '../events/socket.server';
 import { parseDateFrom, parseDateTo } from '../utils/date';
 import { invalidateCallAnalyticsCache } from '../utils/callAnalyticsCache';
+import { syncLiveIvrAgentsToCrm, syncLiveIvrSettingsToCrm } from '../services/ivrMasterSync.service';
 import {
   canonicalizeAgentCandidate,
   extractAgentNamesFromToken,
@@ -2267,6 +2268,7 @@ router.get('/portal-settings', requirePermission('calling', 'ivr-settings', 'vie
   try {
     await ensureIvrSchema();
     const pool = getPool();
+    await syncLiveIvrSettingsToCrm(pool, { minIntervalMs: 60_000 }).catch(() => {});
     const [settRes, nsRes, tagRes, flowMapRes, acaRes, ipRes, permRes, varRes, smtpRes, apiCreds, portalCreds] = await Promise.all([
       safeIvrQuery<{ key: string; value: string }>(pool, "SELECT [key], [value] FROM settings WHERE category = 'ivr_rules'"),
       safeIvrQuery(pool, "SELECT * FROM ivr_note_statuses WHERE LOWER(LTRIM(RTRIM(status_name))) <> 'new' ORDER BY sort_order ASC, status_name ASC"),
@@ -2760,120 +2762,29 @@ router.post('/note-statuses/sync', requirePermission('calling', 'ivr-settings', 
   }
 });
 
-// Full One-Click Live Sync for ALL 12 IVR Settings Sections & Metadata
+// Full One-Click Live Sync for ALL 12 IVR Settings Sections, Agents, DIDs, Flows & Metadata
 router.post('/portal/sync-all', requirePermission('calling', 'ivr-settings', 'edit'), async (_req: Request, res: Response) => {
   try {
     await ensureIvrSchema();
     const pool = getPool();
-    const portalSnap = await ivrPortalSyncService.fetchPortalSettingsSnapshot();
-    if (!portalSnap) {
+    const [agentsRes, settingsRes] = await Promise.all([
+      syncLiveIvrAgentsToCrm(pool, { force: true }).catch(() => ({ syncedAgents: 0, updatedUsers: 0 })),
+      syncLiveIvrSettingsToCrm(pool, { force: true }),
+    ]);
+
+    if (!settingsRes.portalSynced && settingsRes.didsCount === 0 && settingsRes.flowsCount === 0 && agentsRes.syncedAgents === 0) {
       sendError(res, 'IVR Portal credentials not configured or login failed. Save Portal URL/Email/Password under API Token first.', 400);
       return;
-    }
-
-    const upsertRule = async (key: string, value: string, desc: string) => {
-      await pool
-        .request()
-        .input('key', sql.NVarChar, key)
-        .input('value', sql.NVarChar, value)
-        .input('desc', sql.NVarChar, desc)
-        .query(`
-          IF EXISTS (SELECT 1 FROM settings WHERE [key] = @key)
-            UPDATE settings SET value = @value, updated_at = GETUTCDATE() WHERE [key] = @key
-          ELSE
-            INSERT INTO settings (category, [key], value, data_type, description) VALUES ('ivr_rules', @key, @value, 'string', @desc)
-        `);
-    };
-
-    await upsertRule('ivr_allow_all_ips', portalSnap.allowAllIps ? 'true' : 'false', 'Allow all agent IPs');
-    await upsertRule('ivr_notifications_json', JSON.stringify(portalSnap.notifications), 'IVR notification rules');
-    await upsertRule('ivr_daily_report_json', JSON.stringify(portalSnap.dailyReport), 'IVR daily report rules');
-    await upsertRule('ivr_dedicated_agent_json', JSON.stringify(portalSnap.dedicatedAgent), 'IVR dedicated agent preferences');
-    if (portalSnap.analysisPrompt) {
-      await upsertRule('ivr_analysis_prompt', portalSnap.analysisPrompt, 'Call Analysis Prompt');
-    }
-
-    // Sync Note Statuses cleanly
-    await pool.request().query("DELETE FROM ivr_note_statuses WHERE LOWER(LTRIM(RTRIM(status_name))) = 'new'");
-    for (let i = 0; i < portalSnap.noteStatuses.length; i++) {
-      const ns = portalSnap.noteStatuses[i];
-      await pool
-        .request()
-        .input('status_name', sql.NVarChar, ns.statusName)
-        .input('ask_datetime', sql.Bit, ns.askDatetime ? 1 : 0)
-        .input('sort_order', sql.Int, i + 1)
-        .query(`
-          IF EXISTS (SELECT 1 FROM ivr_note_statuses WHERE status_name = @status_name)
-            UPDATE ivr_note_statuses SET ask_datetime = @ask_datetime, sort_order = @sort_order, is_active = 1 WHERE status_name = @status_name
-          ELSE
-            INSERT INTO ivr_note_statuses (status_name, ask_datetime, sort_order) VALUES (@status_name, @ask_datetime, @sort_order)
-        `);
-    }
-
-    // Sync Call Tags
-    for (const tag of portalSnap.callTags) {
-      await pool
-        .request()
-        .input('tag_name', sql.NVarChar, tag.tagName)
-        .query(`
-          IF NOT EXISTS (SELECT 1 FROM ivr_call_tags WHERE tag_name = @tag_name)
-            INSERT INTO ivr_call_tags (tag_name, color) VALUES (@tag_name, 'fuchsia')
-        `);
-    }
-
-    // Sync Flow-to-Tag Mappings
-    for (const fm of portalSnap.flowTagMappings) {
-      await pool
-        .request()
-        .input('flow_name', sql.NVarChar, fm.flowName)
-        .input('missed_tag', sql.NVarChar, fm.missedTag || null)
-        .input('connected_tag', sql.NVarChar, fm.connectedTag || null)
-        .input('ivr_managed_tag', sql.NVarChar, fm.managedTag || null)
-        .query(`
-          MERGE ivr_flow_tag_mappings AS t
-          USING (SELECT @flow_name AS flow_name) AS s ON t.flow_name = s.flow_name
-          WHEN MATCHED THEN
-            UPDATE SET missed_tag = @missed_tag, connected_tag = @connected_tag, ivr_managed_tag = @ivr_managed_tag, updated_at = GETUTCDATE()
-          WHEN NOT MATCHED THEN
-            INSERT (flow_name, missed_tag, connected_tag, ivr_managed_tag) VALUES (@flow_name, @missed_tag, @connected_tag, @ivr_managed_tag);
-        `);
-    }
-
-    // Sync Allowed IPs
-    for (const ip of portalSnap.allowedIps) {
-      await pool
-        .request()
-        .input('label', sql.NVarChar, ip.name)
-        .input('ip_address', sql.NVarChar, ip.ip)
-        .query(`
-          IF NOT EXISTS (SELECT 1 FROM ivr_allowed_ips WHERE ip_address = @ip_address)
-            INSERT INTO ivr_allowed_ips (label, ip_address) VALUES (@label, @ip_address)
-        `);
-    }
-
-    // Sync Permission Group Names
-    for (const pg of portalSnap.permissionGroups) {
-      await pool
-        .request()
-        .input('group_name', sql.NVarChar, pg.groupName)
-        .query(`
-          IF NOT EXISTS (SELECT 1 FROM ivr_permission_groups WHERE group_name = @group_name)
-            INSERT INTO ivr_permission_groups (group_name, permissions_json) VALUES (@group_name, '{}')
-        `);
     }
 
     sendSuccess(
       res,
       {
-        noteStatusesCount: portalSnap.noteStatuses.length,
-        callTagsCount: portalSnap.callTags.length,
-        flowMappingsCount: portalSnap.flowTagMappings.length,
-        allowedIpsCount: portalSnap.allowedIps.length,
-        permissionGroupsCount: portalSnap.permissionGroups.length,
-        smtpCount: portalSnap.smtpConfigs.length,
-        afterCallActionsCount: portalSnap.afterCallActions.length,
+        ...settingsRes,
+        syncedAgents: agentsRes.syncedAgents,
+        updatedUsers: agentsRes.updatedUsers,
       },
-      'Synced all IVR Portal settings from live IVR dashboard'
+      'Synced all IVR Agents, DIDs, Flows & Portal settings from live IVR dashboard'
     );
 
     // Kick off non-blocking recent CDR enrichment so newly synced rules/statuses reflect in Call Logs

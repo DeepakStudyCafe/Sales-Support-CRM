@@ -75,7 +75,11 @@ export class UserRepository extends BaseRepository {
       .request()
       .input('email', sql.NVarChar, email.toLowerCase().trim())
       .query<UserRecord>(`
-        SELECT u.*,
+        SELECT
+          u.id, u.email, u.phone, u.password_hash, u.first_name, u.last_name,
+          u.role_id, u.is_active, u.avatar_url, u.working_hours_start,
+          u.working_hours_end, u.timezone, u.last_login_at, u.created_by,
+          u.created_at, u.updated_at, u.deleted_at,
           COALESCE(NULLIF(u.ivr_extension, ''), ia.extension) as ivr_extension,
           COALESCE(NULLIF(u.ivr_agent_id, ''), ia.agent_id) as ivr_agent_id,
           ia.did_number as did_number,
@@ -94,7 +98,11 @@ export class UserRepository extends BaseRepository {
       .request()
       .input('id', sql.UniqueIdentifier, id)
       .query<UserRecord>(`
-        SELECT u.*,
+        SELECT
+          u.id, u.email, u.phone, u.password_hash, u.first_name, u.last_name,
+          u.role_id, u.is_active, u.avatar_url, u.working_hours_start,
+          u.working_hours_end, u.timezone, u.last_login_at, u.created_by,
+          u.created_at, u.updated_at, u.deleted_at,
           COALESCE(NULLIF(u.ivr_extension, ''), ia.extension) as ivr_extension,
           COALESCE(NULLIF(u.ivr_agent_id, ''), ia.agent_id) as ivr_agent_id,
           ia.did_number as did_number,
@@ -249,7 +257,11 @@ export class UserRepository extends BaseRepository {
     );
 
     const dataResult = await request.query<UserRecord>(`
-      SELECT u.*,
+      SELECT
+        u.id, u.email, u.phone, u.first_name, u.last_name,
+        u.role_id, u.is_active, u.avatar_url, u.working_hours_start,
+        u.working_hours_end, u.timezone, u.last_login_at, u.created_by,
+        u.created_at, u.updated_at, u.deleted_at,
         COALESCE(NULLIF(u.ivr_extension, ''), ia.extension) as ivr_extension,
         COALESCE(NULLIF(u.ivr_agent_id, ''), ia.agent_id) as ivr_agent_id,
         ia.did_number as did_number,

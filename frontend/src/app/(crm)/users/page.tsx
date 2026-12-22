@@ -27,6 +27,7 @@ import {
   History,
   Trash2,
   Edit3,
+  RefreshCw,
 } from 'lucide-react';
 import api from '@/services/api';
 import Link from 'next/link';
@@ -61,6 +62,7 @@ export default function AllUsersPage() {
   const [selectedUser, setSelectedUser] = useState<any | null>(null);
   const [tempPassword, setTempPassword] = useState<string | null>(null);
   const [isResetting, setIsResetting] = useState(false);
+  const [isSyncingIvr, setIsSyncingIvr] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const fetchUsers = useCallback(async () => {
@@ -93,6 +95,38 @@ export default function AllUsersPage() {
   useEffect(() => {
     fetchUsers();
   }, [fetchUsers]);
+
+  const handleSyncIvr = async () => {
+    setIsSyncingIvr(true);
+    try {
+      await Promise.all([
+        api.post('/ivr/agents/sync').catch(() => null),
+        api.post('/ivr/portal/sync-all').catch(() => null),
+      ]);
+      const res = await api.get('/users', {
+        params: {
+          page: pagination.page,
+          limit: pagination.limit,
+          search: searchQuery || undefined,
+          isActive: statusFilter === 'all' ? undefined : statusFilter === 'active',
+          syncIvr: 'true',
+        },
+      });
+      if (res.data?.success && res.data?.data) {
+        let data = res.data.data;
+        if (roleFilter !== 'all') {
+          data = data.filter((u: any) => u.role_name === roleFilter);
+        }
+        setUsers(data);
+        if (res.data.pagination) setPagination(res.data.pagination);
+      }
+      toast.success('Synced IVR agents, extensions, DIDs & settings');
+    } catch {
+      toast.error('Failed to sync from IVR');
+    } finally {
+      setIsSyncingIvr(false);
+    }
+  };
 
   const handleToggleStatus = async (user: any) => {
     try {
@@ -238,14 +272,16 @@ export default function AllUsersPage() {
     {
       key: 'ivr_extension',
       header: 'IVR Extension',
-      cell: (row) =>
-        row.ivr_extension ? (
+      cell: (row) => {
+        const ext = Array.isArray(row.ivr_extension) ? row.ivr_extension[0] : row.ivr_extension;
+        return ext ? (
           <span className="inline-flex items-center gap-1 font-mono text-xs bg-muted px-2 py-0.5 rounded text-foreground">
-            <PhoneCall className="h-3 w-3 text-primary" /> {row.ivr_extension}
+            <PhoneCall className="h-3 w-3 text-primary" /> {ext}
           </span>
         ) : (
           <span className="text-muted-foreground text-xs">—</span>
-        ),
+        );
+      },
     },
     {
       key: 'did_number',
@@ -356,6 +392,16 @@ export default function AllUsersPage() {
         ]}
         actions={
           <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleSyncIvr}
+              disabled={isSyncingIvr}
+              className="h-9 gap-1.5 text-xs"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${isSyncingIvr ? 'animate-spin' : ''}`} />
+              {isSyncingIvr ? 'Syncing IVR...' : 'Sync from IVR'}
+            </Button>
             <ExcelExportButton module="users" selectedIds={selectedIds} label="Export Users" />
             <Link href="/users/create-admin">
               <Button size="sm" className="h-9 gap-1.5 text-xs font-semibold bg-primary hover:bg-primary/90 text-primary-foreground">

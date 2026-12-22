@@ -5,6 +5,7 @@ import { userRepository } from '../repositories/user.repository';
 import { sendSuccess, sendError, sendPaginated } from '../utils/response';
 import { getPaginationParams } from '../utils/pagination';
 import { getPool } from '../config/database';
+import { syncLiveIvrAgentsToCrm } from '../services/ivrMasterSync.service';
 
 const createUserSchema = z.object({
   email: z.string().email(),
@@ -43,6 +44,11 @@ export class UsersController {
   }
 
   async list(req: Request, res: Response): Promise<void> {
+    try {
+      await syncLiveIvrAgentsToCrm(getPool(), {
+        force: req.query.syncIvr === 'true',
+      }).catch(() => {});
+    } catch {}
     const { page, limit } = getPaginationParams(req.query);
     const result = await userService.listUsers({
       page, limit,

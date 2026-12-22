@@ -67,6 +67,7 @@ export interface LeadFilterOptions {
   pipelineStage?: string;
   dateFrom?: string;
   dateTo?: string;
+  dateType?: 'last_remarks' | 'created_at';
   sortBy?: string;
   sortOrder?: 'ASC' | 'DESC';
   userId?: string;      // For non-admin: only show own leads
@@ -122,13 +123,22 @@ export class LeadRepository extends BaseRepository {
       request.input('pipeline_stage', sql.NVarChar, options.pipelineStage);
       countRequest.input('pipeline_stage', sql.NVarChar, options.pipelineStage);
     }
+    const dateField = options.dateType === 'created_at' ? 'created_at' : 'last_remarks';
     if (options.dateFrom) {
-      where.push('COALESCE(la_last.last_activity_at, l.updated_at, l.created_at) >= @date_from');
+      if (dateField === 'created_at') {
+        where.push('l.created_at >= @date_from');
+      } else {
+        where.push('la_last.last_activity_at IS NOT NULL AND la_last.last_activity_at >= @date_from');
+      }
       request.input('date_from', sql.DateTime2, parseDateFrom(options.dateFrom));
       countRequest.input('date_from', sql.DateTime2, parseDateFrom(options.dateFrom));
     }
     if (options.dateTo) {
-      where.push('COALESCE(la_last.last_activity_at, l.updated_at, l.created_at) <= @date_to');
+      if (dateField === 'created_at') {
+        where.push('l.created_at <= @date_to');
+      } else {
+        where.push('la_last.last_activity_at IS NOT NULL AND la_last.last_activity_at <= @date_to');
+      }
       request.input('date_to', sql.DateTime2, parseDateTo(options.dateTo));
       countRequest.input('date_to', sql.DateTime2, parseDateTo(options.dateTo));
     }
@@ -153,7 +163,7 @@ export class LeadRepository extends BaseRepository {
       OUTER APPLY (
         SELECT TOP 1 la.created_at as last_activity_at
         FROM lead_activities la
-        WHERE la.lead_id = l.id
+        WHERE la.lead_id = l.id AND la.activity_type = 'NOTE'
         ORDER BY la.created_at DESC
       ) la_last
     `;

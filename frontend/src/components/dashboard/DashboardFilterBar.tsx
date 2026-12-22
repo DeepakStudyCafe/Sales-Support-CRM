@@ -21,6 +21,7 @@ export type DatePresetValue =
   | 'last_7'
   | 'last_30'
   | 'this_month'
+  | 'last_month'
   | 'last_90'
   | 'custom';
 
@@ -85,6 +86,13 @@ export function computeIstPresetDates(preset: DatePresetValue): { dateFrom: stri
     const monthStart = `${today.slice(0, 8)}01`;
     return { dateFrom: monthStart, dateTo: today };
   }
+  if (preset === 'last_month') {
+    const y = nowIst.getUTCFullYear();
+    const m = nowIst.getUTCMonth();
+    const prevEnd = new Date(Date.UTC(y, m, 0));
+    const prevStart = new Date(Date.UTC(prevEnd.getUTCFullYear(), prevEnd.getUTCMonth(), 1));
+    return { dateFrom: fmt(prevStart), dateTo: fmt(prevEnd) };
+  }
   if (preset === 'last_90') {
     const start = fmt(new Date(nowIst.getTime() - 89 * 86400000));
     return { dateFrom: start, dateTo: today };
@@ -120,6 +128,7 @@ export function formatPresetRangeLabel(
     last_7: 'Last 7 Days',
     last_30: 'Last 30 Days',
     this_month: 'This Month',
+    last_month: 'Last Month',
     last_90: 'Last 90 Days',
     custom: 'Custom Range',
   };
@@ -260,6 +269,7 @@ export function DashboardFilterBar({
             <SelectItem value="last_7">Last 7 Days</SelectItem>
             <SelectItem value="last_30">Last 30 Days</SelectItem>
             <SelectItem value="this_month">This Month</SelectItem>
+            <SelectItem value="last_month">Last Month</SelectItem>
             <SelectItem value="last_90">Last 90 Days</SelectItem>
             <SelectItem value="custom">Custom Range</SelectItem>
           </SelectContent>

@@ -94,6 +94,7 @@ export interface LeadFilter {
   teamId?: string
   dateFrom?: string
   dateTo?: string
+  dateType?: 'last_remarks' | 'created_at'
   city?: string
   state?: string
 }

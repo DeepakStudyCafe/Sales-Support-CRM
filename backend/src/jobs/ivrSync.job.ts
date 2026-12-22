@@ -5,6 +5,7 @@ import { ivrPortalSyncService, PortalCallEnrichment } from '../integrations/ivrP
 import { emitToRole } from '../events/socket.server';
 import { invalidateCallAnalyticsCache } from '../utils/callAnalyticsCache';
 import { logger } from '../utils/logger';
+import { syncLiveIvrAgentsToCrm, syncLiveIvrSettingsToCrm } from '../services/ivrMasterSync.service';
 import {
   CanonicalAgentEntry,
   canonicalizeAgentCandidate,
@@ -1122,6 +1123,10 @@ export class IvrSyncEngine {
       const daysBack = this.cycleCount % 5 === 0 ? 7 : 3;
       const fromStr = new Date(istNowMs - daysBack * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
       const res = await syncIvrCallLogs({ fromDate: fromStr, toDate: todayStr });
+      await syncLiveIvrAgentsToCrm(getPool()).catch(() => {});
+      if (this.cycleCount % 5 === 1) {
+        await syncLiveIvrSettingsToCrm(getPool(), { minIntervalMs: 240_000 }).catch(() => {});
+      }
       if (res.insertedCount > 0 || res.updatedCount > 0) {
         logger.info('Background IVR sync updated calls', res);
         try {

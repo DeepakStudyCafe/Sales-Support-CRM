@@ -3,11 +3,10 @@ import { z } from 'zod';
 import { getPool, sql } from '../config/database';
 import { ensureDemoSchema } from '../config/demoSchema';
 import { requirePermission } from '../middleware/permission.middleware';
-import { sendSuccess, sendError, sendPaginated } from '../utils/response';
+import { sendSuccess, sendError } from '../utils/response';
 import { getPaginationParams } from '../utils/pagination';
 import { parseDemoDateTime, formatDemoDisplayDate } from '../utils/demoDate';
 import { getDemoCached, invalidateDemoCache } from '../utils/demoCache';
-import { parseDateFrom, parseDateTo } from '../utils/date';
 import { ivrService } from '../integrations/ivr.service';
 import {
   CanonicalAgentEntry,
@@ -315,7 +314,6 @@ router.get('/analytics', requirePermission('demos', 'all', 'view'), async (req: 
         paySlabRes,
         payExactRes,
         techOpts,
-        supportOpts,
         agentOpts,
         sourceOpts,
         statusOpts,
@@ -516,13 +514,6 @@ router.get('/analytics', requirePermission('demos', 'all', 'view'), async (req: 
           "SELECT DISTINCT LTRIM(RTRIM(technical_person)) as val FROM demos WHERE deleted_at IS NULL AND technical_person IS NOT NULL AND LTRIM(RTRIM(technical_person)) <> '' ORDER BY val ASC"
         ),
         pool.request().query<{ val: string }>(
-          `SELECT DISTINCT LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))) as val
-           FROM users u
-           JOIN roles r ON u.role_id = r.id
-           WHERE u.deleted_at IS NULL AND u.is_active = 1 AND LOWER(LTRIM(RTRIM(r.name))) = 'support'
-           ORDER BY val ASC`
-        ),
-        pool.request().query<{ val: string }>(
           "SELECT DISTINCT LTRIM(RTRIM(agent_name)) as val FROM demos WHERE deleted_at IS NULL AND agent_name IS NOT NULL AND LTRIM(RTRIM(agent_name)) <> '' ORDER BY val ASC"
         ),
         pool.request().query<{ val: string }>(
@@ -640,7 +631,7 @@ router.get('/analytics', requirePermission('demos', 'all', 'view'), async (req: 
         })),
         filterOptions: {
           technicalPersons: dedupCanonicalDemoList(
-            [...supportOpts.recordset.map((r) => r.val), ...techOpts.recordset.map((r) => r.val)],
+            techOpts.recordset.map((r) => r.val),
             ivrDir
           ),
           agentNames: dedupCanonicalDemoList(agentOpts.recordset.map((r) => r.val), ivrDir),
@@ -718,7 +709,7 @@ router.get('/', requirePermission('demos', 'all', 'view'), async (req: Request, 
       listQ.r.input('offset', sql.Int, offset);
       listQ.r.input('limit', sql.Int, limit);
 
-      const [statsRes, listRes, techOpts, supportOpts, agentOpts, sourceOpts, statusOpts] = await Promise.all([
+      const [statsRes, listRes, techOpts, agentOpts, sourceOpts, statusOpts] = await Promise.all([
         statsQ.r.query<{
           total: number;
           payment_done: number;
@@ -746,13 +737,6 @@ router.get('/', requirePermission('demos', 'all', 'view'), async (req: Request, 
         `),
         pool.request().query<{ val: string }>(
           "SELECT DISTINCT LTRIM(RTRIM(technical_person)) as val FROM demos WHERE deleted_at IS NULL AND technical_person IS NOT NULL AND LTRIM(RTRIM(technical_person)) <> '' ORDER BY val ASC"
-        ),
-        pool.request().query<{ val: string }>(
-          `SELECT DISTINCT LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))) as val
-           FROM users u
-           JOIN roles r ON u.role_id = r.id
-           WHERE u.deleted_at IS NULL AND u.is_active = 1 AND LOWER(LTRIM(RTRIM(r.name))) = 'support'
-           ORDER BY val ASC`
         ),
         pool.request().query<{ val: string }>(
           "SELECT DISTINCT LTRIM(RTRIM(agent_name)) as val FROM demos WHERE deleted_at IS NULL AND agent_name IS NOT NULL AND LTRIM(RTRIM(agent_name)) <> '' ORDER BY val ASC"
@@ -794,7 +778,7 @@ router.get('/', requirePermission('demos', 'all', 'view'), async (req: Request, 
         stats: s,
         filterOptions: {
           technicalPersons: dedupCanonicalDemoList(
-            [...supportOpts.recordset.map((r) => r.val), ...techOpts.recordset.map((r) => r.val)],
+            techOpts.recordset.map((r) => r.val),
             ivrDir
           ),
           agentNames: dedupCanonicalDemoList(agentOpts.recordset.map((r) => r.val), ivrDir),

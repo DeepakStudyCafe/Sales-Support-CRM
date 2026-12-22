@@ -450,6 +450,27 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
     setPagination((p) => ({ ...p, page: 1 }));
   };
 
+  const applyLastMonthPreset = () => {
+    const nowIst = new Date(Date.now() + 5.5 * 3600 * 1000);
+    const y = nowIst.getUTCFullYear();
+    const m = nowIst.getUTCMonth();
+    const prevEnd = new Date(Date.UTC(y, m, 0));
+    const prevStart = new Date(Date.UTC(prevEnd.getUTCFullYear(), prevEnd.getUTCMonth(), 1));
+    setDateFrom(prevStart.toISOString().split('T')[0]);
+    setDateTo(prevEnd.toISOString().split('T')[0]);
+    setPagination((p) => ({ ...p, page: 1 }));
+  };
+
+  const isLastMonthActive = (() => {
+    if (!dateFrom || !dateTo) return false;
+    const nowIst = new Date(Date.now() + 5.5 * 3600 * 1000);
+    const y = nowIst.getUTCFullYear();
+    const m = nowIst.getUTCMonth();
+    const prevEnd = new Date(Date.UTC(y, m, 0));
+    const prevStart = new Date(Date.UTC(prevEnd.getUTCFullYear(), prevEnd.getUTCMonth(), 1));
+    return dateFrom === prevStart.toISOString().split('T')[0] && dateTo === prevEnd.toISOString().split('T')[0];
+  })();
+
   const activePresetDays = (() => {
     if (!dateFrom || !dateTo) return null;
     const istNowMs = Date.now() + 5.5 * 3600 * 1000;
@@ -1082,6 +1103,17 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
                   </button>
                 );
               })}
+              <button
+                type="button"
+                onClick={applyLastMonthPreset}
+                className={`h-6 px-2.5 rounded-md text-[11px] whitespace-nowrap transition-all ${
+                  isLastMonthActive
+                    ? 'bg-background text-foreground shadow-xs font-semibold'
+                    : 'text-muted-foreground hover:text-foreground font-medium'
+                }`}
+              >
+                Last Month
+              </button>
             </div>
             <Input
               type="date"

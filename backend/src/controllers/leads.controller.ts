@@ -84,6 +84,7 @@ export class LeadsController {
       pipelineStage: req.query.pipelineStage as string,
       dateFrom: req.query.dateFrom as string,
       dateTo: req.query.dateTo as string,
+      dateType: req.query.dateType === 'created_at' ? 'created_at' : 'last_remarks',
       sortBy: req.query.sortBy as string,
       sortOrder: (req.query.sortOrder as 'ASC' | 'DESC') ?? 'DESC',
       userId: req.user.userId,
@@ -404,19 +405,20 @@ export class LeadsController {
       const userId = req.user.userId;
       const dateFromRaw = req.query.dateFrom ? String(req.query.dateFrom).trim() : '';
       const dateToRaw = req.query.dateTo ? String(req.query.dateTo).trim() : '';
+      const dateType = req.query.dateType === 'created_at' ? 'created_at' : 'last_remarks';
 
       const cacheKey = `analytics:${JSON.stringify({
         scope: isAdmin ? 'admin' : userId,
         dateFrom: dateFromRaw,
         dateTo: dateToRaw,
+        dateType,
       })}`;
 
       const payload = await getLeadAnalyticsCached(cacheKey, async () => {
         const pool = getPool();
 
-        const lastRemarksTsExpr = 'COALESCE(la_last.last_activity_at, l.updated_at, l.created_at)';
-        const lastRemarksIstDateExpr = `CAST(${lastRemarksTsExpr} AT TIME ZONE 'UTC' AT TIME ZONE 'India Standard Time' AS DATE)`;
-        const lastRemarksIstHourExpr = `DATEPART(HOUR, ${lastRemarksTsExpr} AT TIME ZONE 'UTC' AT TIME ZONE 'India Standard Time')`;
+        const lastRemarksIstDateExpr = `CAST(${dateType === 'created_at' ? 'l.created_at' : 'COALESCE(la_last.last_activity_at, l.created_at)'} AT TIME ZONE 'UTC' AT TIME ZONE 'India Standard Time' AS DATE)`;
+        const lastRemarksIstHourExpr = `DATEPART(HOUR, ${dateType === 'created_at' ? 'l.created_at' : 'COALESCE(la_last.last_activity_at, l.created_at)'} AT TIME ZONE 'UTC' AT TIME ZONE 'India Standard Time')`;
 
         const baseJoins = `
           FROM leads l
@@ -425,7 +427,7 @@ export class LeadsController {
           OUTER APPLY (
             SELECT TOP 1 la.created_at as last_activity_at
             FROM lead_activities la
-            WHERE la.lead_id = l.id
+            WHERE la.lead_id = l.id AND la.activity_type = 'NOTE'
             ORDER BY la.created_at DESC
           ) la_last
           OUTER APPLY (
@@ -443,11 +445,19 @@ export class LeadsController {
             r.input('user_id', sql.UniqueIdentifier, userId);
           }
           if (dateFromRaw) {
-            where.push(`${lastRemarksTsExpr} >= @date_from`);
+            where.push(
+              dateType === 'created_at'
+                ? 'l.created_at >= @date_from'
+                : 'la_last.last_activity_at IS NOT NULL AND la_last.last_activity_at >= @date_from'
+            );
             r.input('date_from', sql.DateTime2, parseDateFrom(dateFromRaw));
           }
           if (dateToRaw) {
-            where.push(`${lastRemarksTsExpr} <= @date_to`);
+            where.push(
+              dateType === 'created_at'
+                ? 'l.created_at <= @date_to'
+                : 'la_last.last_activity_at IS NOT NULL AND la_last.last_activity_at <= @date_to'
+            );
             r.input('date_to', sql.DateTime2, parseDateTo(dateToRaw));
           }
           return { r, whereSql: `WHERE ${where.join(' AND ')}` };

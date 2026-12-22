@@ -98,6 +98,7 @@ export default function LeadsPage() {
   const [assignedToFilter, setAssignedToFilter] = useState<string>('all');
   const [sourceFilter, setSourceFilter] = useState<string>('all');
   const [datePreset, setDatePreset] = useState<string>('all');
+  const [dateType, setDateType] = useState<'last_remarks' | 'created_at'>('last_remarks');
   const [dateFrom, setDateFrom] = useState<string>('');
   const [dateTo, setDateTo] = useState<string>('');
   const [sourcesList, setSourcesList] = useState<any[]>([]);
@@ -237,6 +238,13 @@ export default function LeadsPage() {
       const mon = new Date(nowIst.getTime() - diffToMon * 86400000);
       setDateFrom(fmt(mon));
       setDateTo(fmt(nowIst));
+    } else if (preset === 'last_month') {
+      const y = nowIst.getUTCFullYear();
+      const m = nowIst.getUTCMonth();
+      const prevEnd = new Date(Date.UTC(y, m, 0));
+      const prevStart = new Date(Date.UTC(prevEnd.getUTCFullYear(), prevEnd.getUTCMonth(), 1));
+      setDateFrom(fmt(prevStart));
+      setDateTo(fmt(prevEnd));
     } else {
       setDateFrom('');
       setDateTo('');
@@ -257,6 +265,7 @@ export default function LeadsPage() {
         source: sourceFilter !== 'all' ? sourceFilter : undefined,
         dateFrom: dateFrom || undefined,
         dateTo: dateTo || undefined,
+        dateType: dateFrom || dateTo ? dateType : undefined,
       });
 
       if (res.data.success && res.data.data) {
@@ -270,7 +279,7 @@ export default function LeadsPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [pagination.page, pagination.limit, searchQuery, statusFilter, priorityFilter, assignedToFilter, sourceFilter, dateFrom, dateTo]);
+  }, [pagination.page, pagination.limit, searchQuery, statusFilter, priorityFilter, assignedToFilter, sourceFilter, dateFrom, dateTo, dateType]);
 
   useEffect(() => {
     fetchLeads();
@@ -1027,6 +1036,22 @@ export default function LeadsPage() {
                 </SelectContent>
               </Select>
 
+              <Select
+                value={dateType}
+                onValueChange={(val: 'last_remarks' | 'created_at') => {
+                  setDateType(val);
+                  setPagination((prev) => ({ ...prev, page: 1 }));
+                }}
+              >
+                <SelectTrigger className="w-[152px] h-9 text-xs">
+                  <SelectValue placeholder="Filter By" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="last_remarks">Filter By: Remarks</SelectItem>
+                  <SelectItem value="created_at">Filter By: Created Date</SelectItem>
+                </SelectContent>
+              </Select>
+
               <Select value={datePreset} onValueChange={handleDatePresetChange}>
                 <SelectTrigger className="w-[125px] h-9 text-xs">
                   <SelectValue placeholder="Quick Date" />
@@ -1036,6 +1061,7 @@ export default function LeadsPage() {
                   <SelectItem value="today">Today</SelectItem>
                   <SelectItem value="yesterday">Yesterday</SelectItem>
                   <SelectItem value="this_week">This Week</SelectItem>
+                  <SelectItem value="last_month">Last Month</SelectItem>
                 </SelectContent>
               </Select>
 
@@ -1088,6 +1114,7 @@ export default function LeadsPage() {
               {(assignedToFilter !== 'all' ||
                 statusFilter !== 'all' ||
                 datePreset !== 'all' ||
+                dateType !== 'last_remarks' ||
                 dateFrom !== '' ||
                 dateTo !== '') && (
                 <Button
@@ -1099,6 +1126,7 @@ export default function LeadsPage() {
                     setStatusFilter('all');
                     setSourceFilter('all');
                     setDatePreset('all');
+                    setDateType('last_remarks');
                     setDateFrom('');
                     setDateTo('');
                     setPagination((prev) => ({ ...prev, page: 1 }));

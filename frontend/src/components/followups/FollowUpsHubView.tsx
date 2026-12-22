@@ -204,6 +204,13 @@ export function FollowUpsHubView({
       const mon = new Date(nowIst.getTime() - diffToMon * 86400000);
       setDateFrom(fmt(mon));
       setDateTo(fmt(nowIst));
+    } else if (preset === 'last_month') {
+      const y = nowIst.getUTCFullYear();
+      const m = nowIst.getUTCMonth();
+      const prevEnd = new Date(Date.UTC(y, m, 0));
+      const prevStart = new Date(Date.UTC(prevEnd.getUTCFullYear(), prevEnd.getUTCMonth(), 1));
+      setDateFrom(fmt(prevStart));
+      setDateTo(fmt(prevEnd));
     } else {
       setDateFrom('');
       setDateTo('');
@@ -914,6 +921,7 @@ export function FollowUpsHubView({
                 <SelectItem value="today">Today</SelectItem>
                 <SelectItem value="yesterday">Yesterday</SelectItem>
                 <SelectItem value="this_week">This Week</SelectItem>
+                <SelectItem value="last_month">Last Month</SelectItem>
               </SelectContent>
             </Select>
 

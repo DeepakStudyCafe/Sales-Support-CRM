@@ -63,6 +63,7 @@ router.get('/', requirePermission('followups', 'all', 'view'), async (req: Reque
   const sourceId = isUuid(req.query.sourceId || req.query.source) ? String(req.query.sourceId || req.query.source) : '';
   const dateFrom = typeof req.query.dateFrom === 'string' ? req.query.dateFrom.trim() : '';
   const dateTo = typeof req.query.dateTo === 'string' ? req.query.dateTo.trim() : '';
+  const dateType = req.query.dateType === 'created_at' ? 'created_at' : 'last_remarks';
 
   const buildRequest = () => {
     const r = pool.request();
@@ -109,11 +110,19 @@ router.get('/', requirePermission('followups', 'all', 'view'), async (req: Reque
       r.input('source_id', sql.UniqueIdentifier, sourceId);
     }
     if (dateFrom) {
-      where.push('COALESCE(la_last.last_activity_at, l.updated_at, f.updated_at, f.created_at) >= @date_from');
+      if (dateType === 'created_at') {
+        where.push('COALESCE(l.created_at, f.created_at) >= @date_from');
+      } else {
+        where.push('la_last.last_activity_at IS NOT NULL AND la_last.last_activity_at >= @date_from');
+      }
       r.input('date_from', sql.DateTime2, parseDateFrom(dateFrom));
     }
     if (dateTo) {
-      where.push('COALESCE(la_last.last_activity_at, l.updated_at, f.updated_at, f.created_at) <= @date_to');
+      if (dateType === 'created_at') {
+        where.push('COALESCE(l.created_at, f.created_at) <= @date_to');
+      } else {
+        where.push('la_last.last_activity_at IS NOT NULL AND la_last.last_activity_at <= @date_to');
+      }
       r.input('date_to', sql.DateTime2, parseDateTo(dateTo));
     }
     if (search) {
@@ -141,7 +150,7 @@ router.get('/', requirePermission('followups', 'all', 'view'), async (req: Reque
     OUTER APPLY (
       SELECT TOP 1 la.created_at as last_activity_at
       FROM lead_activities la
-      WHERE la.lead_id = f.lead_id
+      WHERE la.lead_id = f.lead_id AND la.activity_type = 'NOTE'
       ORDER BY la.created_at DESC
     ) la_last
   `;

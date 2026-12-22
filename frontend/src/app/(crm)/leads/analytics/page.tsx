@@ -64,6 +64,7 @@ const DATE_PILLS: Array<{ id: DatePresetValue; label: string }> = [
   { id: 'last_7', label: 'Last 7 Days' },
   { id: 'last_30', label: 'Last 30 Days' },
   { id: 'this_month', label: 'This Month' },
+  { id: 'last_month', label: 'Last Month' },
 ];
 
 function pctNum(part: number, total: number, decimals = 1): number {

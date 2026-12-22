@@ -265,8 +265,8 @@ export class BulkController {
             { Rule: 'Technical Person', Requirement: 'Optional, e.g. Isha, Hardeep, Rahul, Siddhant' },
             { Rule: 'Status', Requirement: 'Payment done, Demo Done, Half Demo, Scheduled, Pending, Cancelled' },
             { Rule: 'Payment received', Requirement: 'Optional numeric amount (leave blank if unpaid)' },
-            { Rule: 'Agent Name', Requirement: 'Optional, e.g. Mahima, Sunita' },
-            { Rule: 'Source', Requirement: 'Optional, e.g. Masterclass, NIRC, Ultimate Member' },
+            { Rule: 'Agent Name', Requirement: 'Required, e.g. Mahima, Sunita, Chanchal' },
+            { Rule: 'Source', Requirement: 'Required, e.g. Masterclass, NIRC, Ultimate Member' },
           ];
           break;
 
@@ -668,6 +668,14 @@ export class BulkController {
           const parsedDt = parseDemoDateTime(rawDateVal);
           if (!parsedDt.demoDateText) {
             errors.push({ row: rowNum, field: 'Demo Date & Time', message: 'Demo Date & Time is required' });
+            continue;
+          }
+          if (!agentName) {
+            errors.push({ row: rowNum, field: 'Agent Name', message: 'Agent Name is required' });
+            continue;
+          }
+          if (!source) {
+            errors.push({ row: rowNum, field: 'Source', message: 'Source is required' });
             continue;
           }
 
