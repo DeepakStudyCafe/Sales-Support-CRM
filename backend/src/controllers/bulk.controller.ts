@@ -225,7 +225,41 @@ export class BulkController {
           ];
           break;
 
-        case 'demos':
+        case 'demos': {
+          const pool = getPool();
+          let crmUsersList: Array<{ full_name: string; role_name: string }> = [];
+          let crmSourcesList: string[] = [];
+          try {
+            const [uRes, sRes] = await Promise.all([
+              pool.request().query<{ full_name: string; role_name: string }>(`
+                SELECT LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))) as full_name, r.name as role_name
+                FROM users u
+                JOIN roles r ON u.role_id = r.id
+                WHERE u.deleted_at IS NULL AND u.is_active = 1
+                ORDER BY full_name ASC
+              `),
+              pool.request().query<{ name: string }>(
+                "SELECT DISTINCT LTRIM(RTRIM(name)) as name FROM lead_sources WHERE is_active = 1 AND name IS NOT NULL ORDER BY name ASC"
+              ),
+            ]);
+            crmUsersList = uRes.recordset || [];
+            crmSourcesList = (sRes.recordset || []).map((r) => r.name).filter(Boolean);
+          } catch {}
+
+          const techNames = crmUsersList
+            .filter((u) => String(u.role_name || '').toLowerCase() === 'support')
+            .map((u) => u.full_name)
+            .filter(Boolean);
+          const salesAgentNames = crmUsersList
+            .filter((u) => ['sales', 'support', 'admin'].includes(String(u.role_name || '').toLowerCase()))
+            .map((u) => u.full_name)
+            .filter(Boolean);
+
+          const sampleTech = techNames[0] || 'Technical Executive';
+          const sampleSales = salesAgentNames[0] || 'Sales Executive';
+          const sampleSource1 = crmSourcesList[0] || 'Masterclass';
+          const sampleSource2 = crmSourcesList[1] || sampleSource1;
+
           headers = [
             'Demo Date & Time',
             'Client Name',
@@ -233,7 +267,7 @@ export class BulkController {
             'Technical Person',
             'Status',
             'Payment received',
-            'Agent Name',
+            'Sales Agent Name',
             'Source',
           ];
           sampleData = [
@@ -241,34 +275,53 @@ export class BulkController {
               'Demo Date & Time': '10 Dec (4:30 - 5:30 pm)',
               'Client Name': 'SANTOSH ADHALE',
               'Client Contact': '9822742328',
-              'Technical Person': 'Isha',
+              'Technical Person': sampleTech,
               'Status': 'Payment done',
               'Payment received': 11799,
-              'Agent Name': 'Mahima',
-              'Source': 'Masterclass',
+              'Sales Agent Name': sampleSales,
+              'Source': sampleSource1,
             },
             {
               'Demo Date & Time': '7 Dec (12:00-1:00 pm)',
               'Client Name': 'Vikram Garg',
               'Client Contact': '9899945826',
-              'Technical Person': 'Hardeep',
+              'Technical Person': sampleTech,
               'Status': 'Demo Done',
               'Payment received': '',
-              'Agent Name': 'Mahima',
-              'Source': 'NIRC',
+              'Sales Agent Name': sampleSales,
+              'Source': sampleSource2,
             },
           ];
           instructions = [
             { Rule: 'Demo Date & Time', Requirement: 'Required, e.g. 10 Dec (4:30 - 5:30 pm), 9 Dec, or dd/mm/yy' },
             { Rule: 'Client Name', Requirement: 'Required, full name of the client' },
             { Rule: 'Client Contact', Requirement: 'Required, client phone number' },
-            { Rule: 'Technical Person', Requirement: 'Optional, e.g. Isha, Hardeep, Rahul, Siddhant' },
-            { Rule: 'Status', Requirement: 'Payment done, Demo Done, Half Demo, Scheduled, Pending, Cancelled' },
+            {
+              Rule: 'Technical Person',
+              Requirement: techNames.length > 0
+                ? `Optional. Keep exact CRM Support name: ${techNames.join(', ')}`
+                : 'Optional, exact CRM Support user name',
+            },
+            {
+              Rule: 'Status',
+              Requirement: 'Payment done, Demo Done, Half Demo, Token Amount, Scheduled, Rescheduled, Pending, No Show, Subscription Declined, Cancelled',
+            },
             { Rule: 'Payment received', Requirement: 'Optional numeric amount (leave blank if unpaid)' },
-            { Rule: 'Agent Name', Requirement: 'Required, e.g. Mahima, Sunita, Chanchal' },
-            { Rule: 'Source', Requirement: 'Required, e.g. Masterclass, NIRC, Ultimate Member' },
+            {
+              Rule: 'Sales Agent Name',
+              Requirement: salesAgentNames.length > 0
+                ? `Required. Keep exact CRM user name: ${salesAgentNames.join(', ')}`
+                : 'Required, exact CRM Sales Agent user name',
+            },
+            {
+              Rule: 'Source',
+              Requirement: crmSourcesList.length > 0
+                ? `Required. Use CRM source: ${crmSourcesList.join(', ')}`
+                : 'Required, e.g. Masterclass, NIRC, Ultimate Member',
+            },
           ];
           break;
+        }
 
         case 'future-updates':
           headers = [
@@ -653,7 +706,7 @@ export class BulkController {
           const technicalPerson = canonicalizeDemoPerson(getImportField(r, ['Technical Person', 'Technical', 'Tech Person', 'technical_person']));
           const status = getImportField(r, ['Status', 'Demo Status', 'status']) || 'Demo Done';
           const rawPayment = getImportField(r, ['Payment received', 'Payment Received', 'Payment', 'Amount', 'payment_received']);
-          const agentName = canonicalizeDemoPerson(getImportField(r, ['Agent Name', 'Agent', 'agent_name']));
+          const agentName = canonicalizeDemoPerson(getImportField(r, ['Sales Agent Name', 'Agent Name', 'Agent', 'agent_name']));
           const source = getImportField(r, ['Source', 'Lead Source', 'source']);
 
           if (!clientName) {
@@ -671,7 +724,7 @@ export class BulkController {
             continue;
           }
           if (!agentName) {
-            errors.push({ row: rowNum, field: 'Agent Name', message: 'Agent Name is required' });
+            errors.push({ row: rowNum, field: 'Sales Agent Name', message: 'Sales Agent Name is required' });
             continue;
           }
           if (!source) {
@@ -982,7 +1035,7 @@ export class BulkController {
               ISNULL(d.technical_person, '') AS [Technical Person],
               d.status AS [Status],
               d.payment_received AS [Payment received],
-              ISNULL(d.agent_name, '') AS [Agent Name],
+              ISNULL(d.agent_name, '') AS [Sales Agent Name],
               ISNULL(d.source, '') AS [Source]
             FROM demos d
             WHERE d.deleted_at IS NULL

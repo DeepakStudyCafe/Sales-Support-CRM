@@ -348,7 +348,7 @@ export default function DemoStatusPage() {
     },
     {
       key: 'agent_name',
-      header: 'Agent Name',
+      header: 'Sales Agent Name',
       sortable: true,
       cell: (row) => (
         <span className="text-foreground whitespace-nowrap">
@@ -525,10 +525,12 @@ export default function DemoStatusPage() {
                     'Payment done',
                     'Demo Done',
                     'Half Demo',
+                    'Token Amount',
                     'Scheduled',
                     'Rescheduled',
                     'Pending',
                     'No Show',
+                    'Subscription Declined',
                     'Cancelled',
                     ...filterOptions.statuses,
                   ])
@@ -567,11 +569,11 @@ export default function DemoStatusPage() {
                 setPagination((prev) => ({ ...prev, page: 1 }));
               }}
             >
-              <SelectTrigger className="h-8 w-[145px] text-xs bg-background">
-                <SelectValue placeholder="Agent Name" />
+              <SelectTrigger className="h-8 w-[155px] text-xs bg-background">
+                <SelectValue placeholder="Sales Agent Name" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Agents</SelectItem>
+                <SelectItem value="all">All Sales Agents</SelectItem>
                 {filterOptions.agentNames.map((ag) => (
                   <SelectItem key={ag} value={ag}>
                     {ag}

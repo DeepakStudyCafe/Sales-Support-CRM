@@ -666,8 +666,8 @@ export default function DemoAnalyticsPage() {
         </ChartCard>
 
         <ChartCard
-          title="Agent Name Wise Performance"
-          description="Agent bookings, share %, conversion % & revenue"
+          title="Sales Agent Name Wise Performance"
+          description="Sales Agent bookings, share %, conversion % & revenue"
           dateRangeLabel={dateRangeLabel}
           isLoading={isLoading}
         >
@@ -695,7 +695,7 @@ export default function DemoAnalyticsPage() {
                 <table className="w-full text-xs text-left border-collapse">
                   <thead className="border-b border-border/70 text-[11px] uppercase tracking-wider text-muted-foreground">
                     <tr>
-                      <th className="py-1.5 px-2 font-semibold">Agent Name</th>
+                      <th className="py-1.5 px-2 font-semibold">Sales Agent Name</th>
                       <th className="py-1.5 px-2 text-right font-semibold">Demos</th>
                       <th className="py-1.5 px-2 text-right font-semibold">Share %</th>
                       <th className="py-1.5 px-2 text-right font-semibold">Paid</th>

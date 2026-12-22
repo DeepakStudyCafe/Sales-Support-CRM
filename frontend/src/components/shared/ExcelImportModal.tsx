@@ -199,7 +199,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       const dt = readField(row, ['Demo Date & Time', 'Demo Date', 'Date', 'Date & Time', 'demo_date_text']);
       const client = readField(row, ['Client Name', 'Client', 'Name', 'client_name']);
       const contact = readField(row, ['Client Contact', 'Contact', 'Phone', 'Mobile', 'client_contact']);
-      const agent = readField(row, ['Agent Name', 'Agent', 'agent_name']);
+      const agent = readField(row, ['Sales Agent Name', 'Agent Name', 'Agent', 'agent_name']);
       const src = readField(row, ['Source', 'Lead Source', 'source']);
       const pay = readField(row, ['Payment received', 'Payment Received', 'Payment', 'Amount', 'payment_received']);
       if (!dt) errs.push('Demo Date & Time is required');
@@ -207,7 +207,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       if (!contact || contact.replace(/\D/g, '').length < 6) {
         errs.push('Client Contact is required');
       }
-      if (!agent) errs.push('Agent Name is required');
+      if (!agent) errs.push('Sales Agent Name is required');
       if (!src) errs.push('Source is required');
       if (pay) {
         const cleaned = pay.replace(/[₹,\s]/g, '');

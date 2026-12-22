@@ -19,6 +19,7 @@ const STATUS_OPTIONS = [
   'Demo Done',
   'Payment done',
   'Half Demo',
+  'Token Amount',
   'Scheduled',
   'Rescheduled',
   'Pending',
@@ -103,8 +104,9 @@ function DemoFormInner() {
   const [isLoadingRecord, setIsLoadingRecord] = useState<boolean>(isEditMode);
   const [isSaving, setIsSaving] = useState<boolean>(false);
 
-  // Support role users & autocomplete metadata from DB
+  // Support & Sales role users & autocomplete metadata from DB
   const [supportUsers, setSupportUsers] = useState<Array<{ id: string; name: string }>>([]);
+  const [salesUsers, setSalesUsers] = useState<Array<{ id: string; name: string }>>([]);
   const [meta, setMeta] = useState<{
     agentNames: string[];
     sources: string[];
@@ -138,6 +140,9 @@ function DemoFormInner() {
           const d = res.data.data;
           if (Array.isArray(d.supportUsers)) {
             setSupportUsers(d.supportUsers);
+          }
+          if (Array.isArray(d.salesUsers)) {
+            setSalesUsers(d.salesUsers);
           }
           setMeta({
             agentNames: Array.isArray(d.agentNames) ? d.agentNames : [],
@@ -236,11 +241,23 @@ function DemoFormInner() {
     }
   };
 
-  // Preserve historical technical_person value if editing a legacy/imported row
+  // Preserve historical values if editing a legacy/imported row
   const techOptions = Array.from(
     new Set([
       ...supportUsers.map((u) => u.name),
       ...(technicalPerson && technicalPerson !== 'none' ? [technicalPerson] : []),
+    ].filter(Boolean))
+  );
+  const salesAgentOptions = Array.from(
+    new Set([
+      ...salesUsers.map((u) => u.name),
+      ...(agentName ? [agentName] : []),
+    ].filter(Boolean))
+  );
+  const sourceOptions = Array.from(
+    new Set([
+      ...meta.sources,
+      ...(source ? [source] : []),
     ].filter(Boolean))
   );
 
@@ -405,7 +422,7 @@ function DemoFormInner() {
                 </div>
               </div>
 
-              {/* Row 4: Payment received, Agent Name, Source */}
+              {/* Row 4: Payment received, Sales Agent Name, Source */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div className="space-y-1.5">
                   <Label htmlFor="payment-received" className="text-xs font-semibold">
@@ -424,41 +441,47 @@ function DemoFormInner() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="agent-name" className="text-xs font-semibold">
-                    Agent Name
+                  <Label htmlFor="sales-agent-name" className="text-xs font-semibold">
+                    Sales Agent Name
                   </Label>
-                  <Input
-                    id="agent-name"
-                    list="demo-agent-list"
-                    placeholder="e.g. Mahima, Sunita"
-                    value={agentName}
-                    onChange={(e) => setAgentName(e.target.value)}
-                    className="h-9 text-xs"
-                  />
-                  <datalist id="demo-agent-list">
-                    {meta.agentNames.map((ag) => (
-                      <option key={ag} value={ag} />
-                    ))}
-                  </datalist>
+                  <Select
+                    value={agentName || 'none'}
+                    onValueChange={(v) => setAgentName(v === 'none' ? '' : v)}
+                  >
+                    <SelectTrigger id="sales-agent-name" className="h-9 text-xs">
+                      <SelectValue placeholder="Select Sales Agent" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">Unassigned</SelectItem>
+                      {salesAgentOptions.map((ag) => (
+                        <SelectItem key={ag} value={ag}>
+                          {ag}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
 
                 <div className="space-y-1.5">
                   <Label htmlFor="demo-source" className="text-xs font-semibold">
                     Source
                   </Label>
-                  <Input
-                    id="demo-source"
-                    list="demo-source-list"
-                    placeholder="e.g. Masterclass, NIRC, Ultimate Member"
-                    value={source}
-                    onChange={(e) => setSource(e.target.value)}
-                    className="h-9 text-xs"
-                  />
-                  <datalist id="demo-source-list">
-                    {meta.sources.map((src) => (
-                      <option key={src} value={src} />
-                    ))}
-                  </datalist>
+                  <Select
+                    value={source || 'none'}
+                    onValueChange={(v) => setSource(v === 'none' ? '' : v)}
+                  >
+                    <SelectTrigger id="demo-source" className="h-9 text-xs">
+                      <SelectValue placeholder="Select Source" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">Select Source</SelectItem>
+                      {sourceOptions.map((src) => (
+                        <SelectItem key={src} value={src}>
+                          {src}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
               </div>
 

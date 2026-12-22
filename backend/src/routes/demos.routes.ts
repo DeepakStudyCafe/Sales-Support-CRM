@@ -130,7 +130,7 @@ router.get('/meta', requirePermission('demos', 'all', 'view'), async (_req: Requ
     await ensureDemoSchema();
     const payload = await getDemoCached('meta', async () => {
       const pool = getPool();
-      const [ivrDir, techRes, agentRes, sourceRes, statusRes, supportUsersRes] = await Promise.all([
+      const [ivrDir, techRes, agentRes, sourceRes, leadSourcesRes, statusRes, crmUsersRes] = await Promise.all([
         getDemoCanonicalIvrDirectory(pool),
         pool.request().query<{ val: string }>(
           "SELECT DISTINCT LTRIM(RTRIM(technical_person)) as val FROM demos WHERE deleted_at IS NULL AND technical_person IS NOT NULL AND LTRIM(RTRIM(technical_person)) <> '' ORDER BY val ASC"
@@ -142,31 +142,47 @@ router.get('/meta', requirePermission('demos', 'all', 'view'), async (_req: Requ
           "SELECT DISTINCT LTRIM(RTRIM(source)) as val FROM demos WHERE deleted_at IS NULL AND source IS NOT NULL AND LTRIM(RTRIM(source)) <> '' ORDER BY val ASC"
         ),
         pool.request().query<{ val: string }>(
+          "SELECT DISTINCT LTRIM(RTRIM(name)) as val FROM lead_sources WHERE is_active = 1 AND name IS NOT NULL AND LTRIM(RTRIM(name)) <> '' ORDER BY val ASC"
+        ).catch(() => ({ recordset: [] as Array<{ val: string }> })),
+        pool.request().query<{ val: string }>(
           "SELECT DISTINCT LTRIM(RTRIM(status)) as val FROM demos WHERE deleted_at IS NULL AND status IS NOT NULL AND LTRIM(RTRIM(status)) <> '' ORDER BY val ASC"
         ),
-        pool.request().query<{ id: string; full_name: string }>(
-          `SELECT u.id, LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))) as full_name
+        pool.request().query<{ id: string; full_name: string; role_name: string }>(
+          `SELECT u.id, LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))) as full_name, r.name as role_name
            FROM users u
            JOIN roles r ON u.role_id = r.id
-           WHERE u.deleted_at IS NULL AND u.is_active = 1 AND LOWER(LTRIM(RTRIM(r.name))) = 'support'
+           WHERE u.deleted_at IS NULL AND u.is_active = 1
            ORDER BY full_name ASC`
         ),
       ]);
 
       const supportUsersDedupMap = new Map<string, { id: string; name: string }>();
-      for (const u of supportUsersRes.recordset || []) {
+      const salesUsersDedupMap = new Map<string, { id: string; name: string }>();
+      for (const u of crmUsersRes.recordset || []) {
         const canonical = resolveCanonicalDemoName(u.full_name, ivrDir);
         if (!canonical) continue;
-        if (!supportUsersDedupMap.has(canonical.toLowerCase())) {
+        const roleLower = String(u.role_name || '').trim().toLowerCase();
+        if (roleLower === 'support' && !supportUsersDedupMap.has(canonical.toLowerCase())) {
           supportUsersDedupMap.set(canonical.toLowerCase(), { id: u.id, name: canonical });
+        }
+        if (['sales', 'support', 'admin'].includes(roleLower) && !salesUsersDedupMap.has(canonical.toLowerCase())) {
+          salesUsersDedupMap.set(canonical.toLowerCase(), { id: u.id, name: canonical });
         }
       }
 
+      const mergedSources = Array.from(
+        new Set([
+          ...(leadSourcesRes.recordset || []).map((r) => r.val),
+          ...sourceRes.recordset.map((r) => r.val),
+        ].filter(Boolean))
+      ).sort((a, b) => a.localeCompare(b));
+
       return {
         supportUsers: Array.from(supportUsersDedupMap.values()),
+        salesUsers: Array.from(salesUsersDedupMap.values()),
         technicalPersons: dedupCanonicalDemoList(techRes.recordset.map((r) => r.val), ivrDir),
         agentNames: dedupCanonicalDemoList(agentRes.recordset.map((r) => r.val), ivrDir),
-        sources: sourceRes.recordset.map((r) => r.val),
+        sources: mergedSources,
         statuses: statusRes.recordset.map((r) => r.val),
       };
     });

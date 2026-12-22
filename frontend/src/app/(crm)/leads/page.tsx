@@ -139,6 +139,7 @@ export default function LeadsPage() {
   const [targetAgentId, setTargetAgentId] = useState('');
   const [targetStatus, setTargetStatus] = useState('Contacted');
   const [usersList, setUsersList] = useState<any[]>([]);
+  const [filterAgents, setFilterAgents] = useState<any[]>([]);
 
   // Quick call modal
   const [callingLead, setCallingLead] = useState<Lead | null>(null);
@@ -200,6 +201,13 @@ export default function LeadsPage() {
 
   // Fetch Users for Bulk Assignment
   useEffect(() => {
+    api.get('/leads/filter-agents')
+      .then((res) => {
+        if (res.data?.success && Array.isArray(res.data?.data)) {
+          setFilterAgents(res.data.data);
+        }
+      })
+      .catch(() => {});
     api.get('/users/assignable')
       .catch(() => api.get('/users?limit=100&isActive=true'))
       .then((res) => {
@@ -1028,7 +1036,7 @@ export default function LeadsPage() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All Agents</SelectItem>
-                  {usersList.map((u) => (
+                  {filterAgents.map((u) => (
                     <SelectItem key={u.id} value={u.id}>
                       {`${u.first_name || ''} ${u.last_name || ''}`.trim() || u.email}
                     </SelectItem>

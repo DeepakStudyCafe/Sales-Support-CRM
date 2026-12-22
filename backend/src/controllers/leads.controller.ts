@@ -152,6 +152,36 @@ export class LeadsController {
     }
   }
 
+  async getFilterAgents(req: Request, res: Response): Promise<void> {
+    if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
+    try {
+      const pool = getPool();
+      const isAdmin = ['Super Admin', 'Admin'].includes(req.user.roleName);
+      const request = pool.request();
+      let scopeWhere = '';
+      if (!isAdmin) {
+        scopeWhere = ' AND l.assigned_to = @user_id';
+        request.input('user_id', sql.UniqueIdentifier, req.user.userId);
+      }
+      const result = await request.query<{
+        id: string;
+        first_name: string | null;
+        last_name: string | null;
+        email: string | null;
+      }>(`
+        SELECT DISTINCT u.id, u.first_name, u.last_name, u.email
+        FROM leads l
+        INNER JOIN users u ON l.assigned_to = u.id
+        WHERE l.deleted_at IS NULL
+          AND u.deleted_at IS NULL${scopeWhere}
+        ORDER BY u.first_name ASC, u.last_name ASC
+      `);
+      sendSuccess(res, result.recordset || []);
+    } catch (err: any) {
+      sendError(res, err.message, 500);
+    }
+  }
+
   async updateRemarks(req: Request, res: Response): Promise<void> {
     if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
     try {
