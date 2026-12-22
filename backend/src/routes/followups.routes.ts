@@ -5,6 +5,7 @@ import { requirePermission } from '../middleware/permission.middleware';
 import { getPaginationParams } from '../utils/pagination';
 import { notificationService } from '../services/notification.service';
 import { leadRepository } from '../repositories/lead.repository';
+import { invalidateLeadAnalyticsCache } from '../utils/leadAnalyticsCache';
 import { parseDateFrom, parseDateTo } from '../utils/date';
 import { z } from 'zod';
 
@@ -75,18 +76,20 @@ router.get('/', requirePermission('followups', 'all', 'view'), async (req: Reque
       r.input('filter_assigned_to', sql.UniqueIdentifier, filterAssignedTo);
     }
 
+    const notDoneExpr = "LOWER(ISNULL(NULLIF(LTRIM(RTRIM(f.status)), ''), 'pending')) NOT IN ('completed', 'cancelled')";
+
     if (filterParam === 'today') {
-      where.push('f.scheduled_at BETWEEN @today_start AND @today_end');
+      where.push(`f.scheduled_at BETWEEN @today_start AND @today_end AND ${notDoneExpr}`);
       r.input('today_start', sql.DateTime2, todayStart);
       r.input('today_end', sql.DateTime2, todayEnd);
     } else if (filterParam === 'upcoming') {
-      where.push("f.scheduled_at > @now AND f.status IN ('Pending', 'In Progress')");
+      where.push(`f.scheduled_at > @now AND ${notDoneExpr}`);
       r.input('now', sql.DateTime2, now);
     } else if (filterParam === 'overdue') {
-      where.push("f.scheduled_at < @now AND f.status IN ('Pending', 'In Progress')");
+      where.push(`f.scheduled_at < @now AND ${notDoneExpr}`);
       r.input('now', sql.DateTime2, now);
     } else if (filterParam === 'completed') {
-      where.push("f.status = 'Completed'");
+      where.push("(LOWER(ISNULL(LTRIM(RTRIM(f.status)), '')) = 'completed' OR f.completed_at IS NOT NULL)");
     }
 
     if (req.query.status && req.query.status !== 'all') {
@@ -353,7 +356,14 @@ router.put('/:id', requirePermission('followups', 'all', 'edit'), async (req: Re
     setClauses.push('description = @description');
     request.input('description', sql.NVarChar, mergedDesc);
   }
-  if (parsed.data.scheduledAt) { setClauses.push('scheduled_at = @scheduled_at'); request.input('scheduled_at', sql.DateTime2, new Date(parsed.data.scheduledAt)); }
+  if (parsed.data.scheduledAt) {
+    const newSched = new Date(parsed.data.scheduledAt);
+    setClauses.push('scheduled_at = @scheduled_at');
+    request.input('scheduled_at', sql.DateTime2, newSched);
+    if (!parsed.data.status && existing.status === 'Overdue' && newSched.getTime() > Date.now()) {
+      setClauses.push("status = 'Pending'");
+    }
+  }
   if (parsed.data.assignedTo && isUuid(parsed.data.assignedTo)) {
     setClauses.push('assigned_to = @assigned_to');
     request.input('assigned_to', sql.UniqueIdentifier, parsed.data.assignedTo);
@@ -430,6 +440,91 @@ router.patch('/:id/complete', requirePermission('followups', 'all', 'edit'), asy
   sendSuccess(res, null, 'Follow-up marked as completed');
 });
 
+// Remove lead from Tasks & Follow-ups Hub and return it to Leads Hub
+router.post('/:id/move-to-leads', requirePermission('followups', 'all', 'edit'), async (req: Request, res: Response) => {
+  if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
+  if (!isUuid(req.params.id)) {
+    sendError(res, 'Invalid follow-up ID format', 400);
+    return;
+  }
+
+  const pool = getPool();
+  const isAdmin = ['Super Admin', 'Admin'].includes(req.user.roleName);
+  const existingRes = await pool
+    .request()
+    .input('id', sql.UniqueIdentifier, req.params.id)
+    .query<{ id: string; lead_id: string | null; assigned_to: string | null }>(`
+      SELECT id, lead_id, assigned_to FROM follow_ups WHERE id = @id
+    `);
+
+  const existing = existingRes.recordset[0];
+  if (!existing) {
+    sendError(res, 'Follow-up record not found', 404);
+    return;
+  }
+  if (!isAdmin && existing.assigned_to !== req.user.userId) {
+    sendError(res, 'You do not have permission to move this follow-up', 403);
+    return;
+  }
+
+  let removedCount = 0;
+  if (existing.lead_id) {
+    await pool
+      .request()
+      .input('lead_id', sql.UniqueIdentifier, existing.lead_id)
+      .query('UPDATE leads SET deleted_at = NULL, updated_at = GETUTCDATE() WHERE id = @lead_id');
+
+    const delReq = pool.request().input('lead_id', sql.UniqueIdentifier, existing.lead_id);
+    let delSql = 'DELETE FROM follow_ups WHERE lead_id = @lead_id';
+    if (!isAdmin) {
+      delReq.input('user_id', sql.UniqueIdentifier, req.user.userId);
+      delSql += ' AND assigned_to = @user_id';
+    }
+    const delRes = await delReq.query(delSql);
+    removedCount = delRes.rowsAffected[0] ?? 0;
+
+    try {
+      await leadRepository.addActivity({
+        leadId: existing.lead_id,
+        activityType: 'FOLLOW_UP',
+        description: 'Removed from Tasks & Follow-ups Hub and returned to Leads Hub',
+        performedBy: req.user.userId,
+        metadata: { followUpId: existing.id, action: 'move_to_leads' },
+      });
+    } catch {}
+  } else {
+    const delRes = await pool
+      .request()
+      .input('id', sql.UniqueIdentifier, existing.id)
+      .query('DELETE FROM follow_ups WHERE id = @id');
+    removedCount = delRes.rowsAffected[0] ?? 0;
+  }
+
+  try {
+    await pool
+      .request()
+      .input('fid', sql.NVarChar, existing.id)
+      .input('lid', sql.NVarChar, existing.lead_id || '')
+      .query(`
+        UPDATE notifications
+        SET is_read = 1
+        WHERE is_read = 0
+          AND (
+            data LIKE '%' + @fid + '%'
+            OR (@lid <> '' AND data LIKE '%' + @lid + '%')
+          )
+      `);
+  } catch {}
+
+  await invalidateLeadAnalyticsCache();
+
+  sendSuccess(
+    res,
+    { removedCount, leadId: existing.lead_id },
+    'Lead removed from Tasks & Follow-ups Hub and available in Leads Hub'
+  );
+});
+
 // Follow-up dashboard stats
 router.get('/stats', async (req: Request, res: Response) => {
   if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
@@ -438,26 +533,41 @@ router.get('/stats', async (req: Request, res: Response) => {
   const request = pool.request();
   const { todayStart, todayEnd, now } = getIstDayBounds();
 
-  let where = '';
+  const whereClauses = ['(l.id IS NULL OR l.deleted_at IS NULL)'];
   if (!isAdmin) {
-    where = 'WHERE assigned_to = @user_id';
+    whereClauses.push('f.assigned_to = @user_id');
     request.input('user_id', sql.UniqueIdentifier, req.user.userId);
+  } else if (isUuid(req.query.assignedTo)) {
+    whereClauses.push('f.assigned_to = @filter_assigned_to');
+    request.input('filter_assigned_to', sql.UniqueIdentifier, req.query.assignedTo);
   }
 
   request.input('today_start', sql.DateTime2, todayStart);
   request.input('today_end', sql.DateTime2, todayEnd);
   request.input('now', sql.DateTime2, now);
 
-  const result = await request.query<{ today: number; upcoming: number; overdue: number; completed: number }>(`
+  const notDoneCond = "LOWER(ISNULL(NULLIF(LTRIM(RTRIM(f.status)), ''), 'pending')) NOT IN ('completed', 'cancelled')";
+
+  const result = await request.query<{ all_count: number; today: number; upcoming: number; overdue: number; completed: number }>(`
     SELECT
-      ISNULL(SUM(CASE WHEN scheduled_at BETWEEN @today_start AND @today_end AND status IN ('Pending', 'In Progress') THEN 1 ELSE 0 END), 0) as today,
-      ISNULL(SUM(CASE WHEN scheduled_at > @today_end AND status IN ('Pending', 'In Progress') THEN 1 ELSE 0 END), 0) as upcoming,
-      ISNULL(SUM(CASE WHEN scheduled_at < @now AND status IN ('Pending', 'In Progress') THEN 1 ELSE 0 END), 0) as overdue,
-      ISNULL(SUM(CASE WHEN status = 'Completed' THEN 1 ELSE 0 END), 0) as completed
-    FROM follow_ups ${where}
+      COUNT(1) as all_count,
+      ISNULL(SUM(CASE WHEN f.scheduled_at BETWEEN @today_start AND @today_end AND ${notDoneCond} THEN 1 ELSE 0 END), 0) as today,
+      ISNULL(SUM(CASE WHEN f.scheduled_at > @now AND ${notDoneCond} THEN 1 ELSE 0 END), 0) as upcoming,
+      ISNULL(SUM(CASE WHEN f.scheduled_at < @now AND ${notDoneCond} THEN 1 ELSE 0 END), 0) as overdue,
+      ISNULL(SUM(CASE WHEN LOWER(ISNULL(LTRIM(RTRIM(f.status)), '')) = 'completed' OR f.completed_at IS NOT NULL THEN 1 ELSE 0 END), 0) as completed
+    FROM follow_ups f
+    LEFT JOIN leads l ON f.lead_id = l.id
+    WHERE ${whereClauses.join(' AND ')}
   `);
 
-  sendSuccess(res, result.recordset[0]);
+  const row = result.recordset[0] || { all_count: 0, today: 0, upcoming: 0, overdue: 0, completed: 0 };
+  sendSuccess(res, {
+    all: Number(row.all_count || 0),
+    today: Number(row.today || 0),
+    upcoming: Number(row.upcoming || 0),
+    overdue: Number(row.overdue || 0),
+    completed: Number(row.completed || 0),
+  });
 });
 
 export default router;

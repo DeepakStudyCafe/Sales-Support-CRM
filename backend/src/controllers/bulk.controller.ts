@@ -1156,9 +1156,16 @@ export class BulkController {
           } else if (action === 'reschedule') {
             const { scheduledAt } = payload || {};
             if (!scheduledAt) { sendError(res, 'scheduledAt is required', 400); return; }
+            const nextSched = new Date(scheduledAt);
             const r = await pool.request()
-              .input('sched', sql.DateTime2, new Date(scheduledAt))
-              .query(`UPDATE follow_ups SET scheduled_at = @sched, updated_at = GETUTCDATE() WHERE id IN (${inClause})`);
+              .input('sched', sql.DateTime2, nextSched)
+              .query(`
+                UPDATE follow_ups
+                SET scheduled_at = @sched,
+                    status = CASE WHEN status = 'Overdue' AND @sched > GETUTCDATE() THEN 'Pending' ELSE status END,
+                    updated_at = GETUTCDATE()
+                WHERE id IN (${inClause})
+              `);
             affectedCount = r.rowsAffected[0];
           } else if (action === 'delete') {
             const r = await pool.request().query(`DELETE FROM follow_ups WHERE id IN (${inClause})`);

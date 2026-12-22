@@ -38,6 +38,7 @@ import {
   MessageSquare,
   Info,
   X,
+  Undo2,
 } from 'lucide-react';
 
 export interface FollowUpsHubViewProps {
@@ -93,6 +94,13 @@ export function FollowUpsHubView({
   const [isLoading, setIsLoading] = useState(true);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [isAllFilteredSelected, setIsAllFilteredSelected] = useState(false);
+  const [tabCounts, setTabCounts] = useState<{ all: number; today: number; upcoming: number; overdue: number; completed: number }>({
+    all: 0,
+    today: 0,
+    upcoming: 0,
+    overdue: 0,
+    completed: 0,
+  });
 
   // Filters matching Leads Hub
   const [searchQuery, setSearchQuery] = useState('');
@@ -115,6 +123,7 @@ export function FollowUpsHubView({
   const [isBulkDeleteOpen, setIsBulkDeleteOpen] = useState(false);
   const [targetAgentId, setTargetAgentId] = useState('');
   const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [movingToLeadsId, setMovingToLeadsId] = useState<string | null>(null);
 
   // Quick call modal
   const [callingRow, setCallingRow] = useState<any | null>(null);
@@ -219,10 +228,25 @@ export function FollowUpsHubView({
       if (dateFrom) params.dateFrom = dateFrom;
       if (dateTo) params.dateTo = dateTo;
 
-      const res = await api.get('/follow-ups', { params });
+      const [res, statsRes] = await Promise.all([
+        api.get('/follow-ups', { params }),
+        api.get('/follow-ups/stats', {
+          params: assignedToFilter !== 'all' ? { assignedTo: assignedToFilter } : undefined,
+        }).catch(() => null),
+      ]);
       if (res.data?.success && res.data?.data) {
         setTasks(res.data.data);
         if (res.data.pagination) setPagination(res.data.pagination);
+      }
+      if (statsRes?.data?.success && statsRes.data?.data) {
+        const s = statsRes.data.data;
+        setTabCounts({
+          all: Number(s.all ?? 0),
+          today: Number(s.today ?? 0),
+          upcoming: Number(s.upcoming ?? 0),
+          overdue: Number(s.overdue ?? 0),
+          completed: Number(s.completed ?? 0),
+        });
       }
     } catch {
       toast.error('Failed to load follow-ups');
@@ -305,6 +329,21 @@ export function FollowUpsHubView({
       fetchTasks();
     } catch {
       toast.error('Failed to complete task');
+    }
+  };
+
+  const handleMoveToLeads = async (row: any) => {
+    if (!row?.id || movingToLeadsId) return;
+    setMovingToLeadsId(row.id);
+    try {
+      const res = await api.post(`/follow-ups/${row.id}/move-to-leads`);
+      toast.success(res.data?.message || 'Lead removed from Follow-ups Hub and returned to Leads Hub');
+      setSelectedIds((prev) => prev.filter((id) => id !== row.id));
+      fetchTasks();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to move lead back to Leads Hub');
+    } finally {
+      setMovingToLeadsId(null);
     }
   };
 
@@ -647,6 +686,19 @@ export function FollowUpsHubView({
               <SlidersHorizontal className="h-4 w-4" />
             </Button>
 
+            {row.lead_id && (
+              <Button
+                size="icon"
+                variant="ghost"
+                onClick={() => handleMoveToLeads(row)}
+                disabled={movingToLeadsId === row.id}
+                className="h-8 w-8 text-amber-600 hover:bg-amber-50 hover:text-amber-700"
+                title="Remove from Follow-ups & Move to Leads Hub"
+              >
+                <Undo2 className="h-4 w-4" />
+              </Button>
+            )}
+
             {phoneVal && (
               <Button
                 size="icon"
@@ -722,8 +774,8 @@ export function FollowUpsHubView({
           >
             <ListTodo className="h-3.5 w-3.5" />
             All Tasks
-            <span className="ml-1 px-1.5 py-0.5 rounded-full text-[10px] bg-white/20">
-              {pagination.total}
+            <span className="ml-1 px-1.5 py-0.5 rounded-full text-[10px] bg-black/10 dark:bg-white/20">
+              {tabCounts.all}
             </span>
           </button>
 
@@ -735,8 +787,11 @@ export function FollowUpsHubView({
                 : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
             }`}
           >
-            <Clock className="h-3.5 w-3.5 text-amber-500" />
+            <Clock className={`h-3.5 w-3.5 ${activeTab === 'today' ? 'text-primary-foreground' : 'text-amber-500'}`} />
             Today&apos;s Due
+            <span className="ml-1 px-1.5 py-0.5 rounded-full text-[10px] bg-black/10 dark:bg-white/20">
+              {tabCounts.today}
+            </span>
           </button>
 
           <button
@@ -747,8 +802,11 @@ export function FollowUpsHubView({
                 : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
             }`}
           >
-            <CalendarDays className="h-3.5 w-3.5 text-blue-500" />
+            <CalendarDays className={`h-3.5 w-3.5 ${activeTab === 'upcoming' ? 'text-primary-foreground' : 'text-blue-500'}`} />
             Upcoming
+            <span className="ml-1 px-1.5 py-0.5 rounded-full text-[10px] bg-black/10 dark:bg-white/20">
+              {tabCounts.upcoming}
+            </span>
           </button>
 
           <button
@@ -759,8 +817,11 @@ export function FollowUpsHubView({
                 : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
             }`}
           >
-            <AlertTriangle className="h-3.5 w-3.5 text-rose-500" />
+            <AlertTriangle className={`h-3.5 w-3.5 ${activeTab === 'overdue' ? 'text-primary-foreground' : 'text-rose-500'}`} />
             Overdue
+            <span className="ml-1 px-1.5 py-0.5 rounded-full text-[10px] bg-black/10 dark:bg-white/20">
+              {tabCounts.overdue}
+            </span>
           </button>
 
           <button
@@ -771,8 +832,11 @@ export function FollowUpsHubView({
                 : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
             }`}
           >
-            <CheckCheck className="h-3.5 w-3.5 text-emerald-500" />
+            <CheckCheck className={`h-3.5 w-3.5 ${activeTab === 'completed' ? 'text-primary-foreground' : 'text-emerald-500'}`} />
             Completed
+            <span className="ml-1 px-1.5 py-0.5 rounded-full text-[10px] bg-black/10 dark:bg-white/20">
+              {tabCounts.completed}
+            </span>
           </button>
         </div>
       )}
