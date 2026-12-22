@@ -7,76 +7,16 @@ import { sendSuccess, sendError } from '../utils/response';
 import { getPaginationParams } from '../utils/pagination';
 import { parseDemoDateTime, formatDemoDisplayDate } from '../utils/demoDate';
 import { getDemoCached, invalidateDemoCache } from '../utils/demoCache';
-import { ivrService } from '../integrations/ivr.service';
+import { CanonicalAgentEntry } from '../utils/agentDirectory';
 import {
-  CanonicalAgentEntry,
-  canonicalizeAgentCandidate,
-  normalizeAgentWhitespace,
-} from '../utils/agentDirectory';
-
-let demoIvrDirCache: { expiresAt: number; list: CanonicalAgentEntry[] } | null = null;
-
-async function getDemoCanonicalIvrDirectory(pool: ReturnType<typeof getPool>): Promise<CanonicalAgentEntry[]> {
-  if (demoIvrDirCache && demoIvrDirCache.expiresAt > Date.now()) {
-    return demoIvrDirCache.list;
-  }
-
-  const liveAgents = await ivrService.getAgents().catch(() => [] as any[]);
-  const map = new Map<string, CanonicalAgentEntry>();
-
-  if (liveAgents.length > 0) {
-    for (const pa of liveAgents) {
-      const name = normalizeAgentWhitespace(pa.name);
-      if (!name) continue;
-      const ext = String(pa.ext_no ?? '').trim() || undefined;
-      const phone = String(pa.phone ?? '').trim() || undefined;
-      map.set(ext || name.toLowerCase(), { name, ext, phone });
-    }
-  } else {
-    try {
-      const provRes = await pool.request().query<{ name: string | null; ext_no: string | null; phone: string | null }>(`
-        IF OBJECT_ID('ivr_provider_agents', 'U') IS NOT NULL
-          SELECT name, ext_no, phone FROM ivr_provider_agents
-        ELSE
-          SELECT TOP 0 CAST(NULL AS NVARCHAR(100)) AS name, CAST(NULL AS NVARCHAR(50)) AS ext_no, CAST(NULL AS NVARCHAR(50)) AS phone
-      `);
-      for (const r of provRes.recordset || []) {
-        const name = normalizeAgentWhitespace(r.name);
-        if (!name) continue;
-        map.set(r.ext_no || name.toLowerCase(), {
-          name,
-          ext: r.ext_no || undefined,
-          phone: r.phone || undefined,
-        });
-      }
-    } catch {
-      // Non-fatal
-    }
-  }
-
-  const list = Array.from(map.values());
-  demoIvrDirCache = { expiresAt: Date.now() + 60000, list };
-  return list;
-}
-
-function resolveCanonicalDemoName(raw: string | null | undefined, ivrDir: CanonicalAgentEntry[]): string | null {
-  const clean = normalizeAgentWhitespace(raw);
-  if (!clean) return null;
-  if (clean.toLowerCase() === 'unassigned') return 'Unassigned';
-  const matched = canonicalizeAgentCandidate({ name: clean }, ivrDir);
-  return matched ? matched.name : clean;
-}
-
-function dedupCanonicalDemoList(values: Array<string | null | undefined>, ivrDir: CanonicalAgentEntry[]): string[] {
-  const seen = new Map<string, string>();
-  for (const v of values) {
-    const resolved = resolveCanonicalDemoName(v, ivrDir);
-    if (!resolved) continue;
-    const key = resolved.toLowerCase();
-    if (!seen.has(key)) seen.set(key, resolved);
-  }
-  return Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
-}
+  DEMO_CLIENT_TYPE_OPTIONS,
+  DEMO_STATUS_OPTIONS,
+  dedupCanonicalDemoList,
+  getDemoCanonicalIvrDirectory,
+  getDemoDropdownOptions,
+  matchAllowedOption,
+  resolveCanonicalDemoName,
+} from '../utils/demoOptions';
 
 function resolveRawVariantsForFilter(
   selectedValue: unknown,
@@ -108,6 +48,7 @@ const demoInputSchema = z.object({
   demoTimeSlot: z.string().max(100).optional().nullable(),
   clientName: z.string().min(1, 'Client Name is required').max(200),
   clientContact: z.string().min(5, 'Client Contact is required').max(50),
+  clientType: z.string().max(50).optional().nullable(),
   technicalPerson: z.string().max(150).optional().nullable(),
   status: z.string().min(1).max(80).default('Demo Done'),
   paymentReceived: z.union([z.number(), z.string(), z.null()]).optional(),
@@ -128,62 +69,26 @@ function parsePaymentAmount(raw: unknown): number | null {
 router.get('/meta', requirePermission('demos', 'all', 'view'), async (_req: Request, res: Response) => {
   try {
     await ensureDemoSchema();
-    const payload = await getDemoCached('meta', async () => {
+    const payload = await getDemoCached('meta:v2', async () => {
       const pool = getPool();
-      const [ivrDir, techRes, agentRes, sourceRes, leadSourcesRes, statusRes, crmUsersRes] = await Promise.all([
-        getDemoCanonicalIvrDirectory(pool),
+      const [dropdownOpts, techRes, agentRes] = await Promise.all([
+        getDemoDropdownOptions(pool),
         pool.request().query<{ val: string }>(
           "SELECT DISTINCT LTRIM(RTRIM(technical_person)) as val FROM demos WHERE deleted_at IS NULL AND technical_person IS NOT NULL AND LTRIM(RTRIM(technical_person)) <> '' ORDER BY val ASC"
         ),
         pool.request().query<{ val: string }>(
           "SELECT DISTINCT LTRIM(RTRIM(agent_name)) as val FROM demos WHERE deleted_at IS NULL AND agent_name IS NOT NULL AND LTRIM(RTRIM(agent_name)) <> '' ORDER BY val ASC"
         ),
-        pool.request().query<{ val: string }>(
-          "SELECT DISTINCT LTRIM(RTRIM(source)) as val FROM demos WHERE deleted_at IS NULL AND source IS NOT NULL AND LTRIM(RTRIM(source)) <> '' ORDER BY val ASC"
-        ),
-        pool.request().query<{ val: string }>(
-          "SELECT DISTINCT LTRIM(RTRIM(name)) as val FROM lead_sources WHERE is_active = 1 AND name IS NOT NULL AND LTRIM(RTRIM(name)) <> '' ORDER BY val ASC"
-        ).catch(() => ({ recordset: [] as Array<{ val: string }> })),
-        pool.request().query<{ val: string }>(
-          "SELECT DISTINCT LTRIM(RTRIM(status)) as val FROM demos WHERE deleted_at IS NULL AND status IS NOT NULL AND LTRIM(RTRIM(status)) <> '' ORDER BY val ASC"
-        ),
-        pool.request().query<{ id: string; full_name: string; role_name: string }>(
-          `SELECT u.id, LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))) as full_name, r.name as role_name
-           FROM users u
-           JOIN roles r ON u.role_id = r.id
-           WHERE u.deleted_at IS NULL AND u.is_active = 1
-           ORDER BY full_name ASC`
-        ),
       ]);
 
-      const supportUsersDedupMap = new Map<string, { id: string; name: string }>();
-      const salesUsersDedupMap = new Map<string, { id: string; name: string }>();
-      for (const u of crmUsersRes.recordset || []) {
-        const canonical = resolveCanonicalDemoName(u.full_name, ivrDir);
-        if (!canonical) continue;
-        const roleLower = String(u.role_name || '').trim().toLowerCase();
-        if (roleLower === 'support' && !supportUsersDedupMap.has(canonical.toLowerCase())) {
-          supportUsersDedupMap.set(canonical.toLowerCase(), { id: u.id, name: canonical });
-        }
-        if (['sales', 'support', 'admin'].includes(roleLower) && !salesUsersDedupMap.has(canonical.toLowerCase())) {
-          salesUsersDedupMap.set(canonical.toLowerCase(), { id: u.id, name: canonical });
-        }
-      }
-
-      const mergedSources = Array.from(
-        new Set([
-          ...(leadSourcesRes.recordset || []).map((r) => r.val),
-          ...sourceRes.recordset.map((r) => r.val),
-        ].filter(Boolean))
-      ).sort((a, b) => a.localeCompare(b));
-
       return {
-        supportUsers: Array.from(supportUsersDedupMap.values()),
-        salesUsers: Array.from(salesUsersDedupMap.values()),
-        technicalPersons: dedupCanonicalDemoList(techRes.recordset.map((r) => r.val), ivrDir),
-        agentNames: dedupCanonicalDemoList(agentRes.recordset.map((r) => r.val), ivrDir),
-        sources: mergedSources,
-        statuses: statusRes.recordset.map((r) => r.val),
+        supportUsers: dropdownOpts.supportUsers,
+        salesUsers: dropdownOpts.salesUsers,
+        technicalPersons: dedupCanonicalDemoList(techRes.recordset.map((r) => r.val), dropdownOpts.ivrDir),
+        agentNames: dedupCanonicalDemoList(agentRes.recordset.map((r) => r.val), dropdownOpts.ivrDir),
+        sources: dropdownOpts.sources,
+        statuses: dropdownOpts.statuses,
+        clientTypes: dropdownOpts.clientTypes,
       };
     });
 
@@ -207,6 +112,7 @@ function buildDemoWhereBinder(
       where.push(`(
         client_name LIKE @search OR
         client_contact LIKE @search OR
+        client_type LIKE @search OR
         technical_person LIKE @search OR
         agent_name LIKE @search OR
         source LIKE @search OR
@@ -214,6 +120,14 @@ function buildDemoWhereBinder(
         demo_date_text LIKE @search
       )`);
       r.input('search', sql.NVarChar, `%${String(query.search).trim()}%`);
+    }
+    if (query.clientType && query.clientType !== 'all') {
+      if (query.clientType === '__none__') {
+        where.push("(client_type IS NULL OR LTRIM(RTRIM(client_type)) = '')");
+      } else {
+        where.push('LOWER(LTRIM(RTRIM(client_type))) = LOWER(LTRIM(RTRIM(@client_type)))');
+        r.input('client_type', sql.NVarChar, String(query.clientType));
+      }
     }
     if (query.status && query.status !== 'all') {
       where.push('LOWER(LTRIM(RTRIM(status))) = LOWER(LTRIM(RTRIM(@status)))');
@@ -278,6 +192,7 @@ router.get('/analytics', requirePermission('demos', 'all', 'view'), async (req: 
     const cacheKey = `analytics:${JSON.stringify({
       search: req.query.search || '',
       status: req.query.status || 'all',
+      clientType: req.query.clientType || 'all',
       technicalPerson: req.query.technicalPerson || 'all',
       agentName: req.query.agentName || 'all',
       source: req.query.source || 'all',
@@ -653,6 +568,7 @@ router.get('/analytics', requirePermission('demos', 'all', 'view'), async (req: 
           agentNames: dedupCanonicalDemoList(agentOpts.recordset.map((r) => r.val), ivrDir),
           sources: sourceOpts.recordset.map((r) => r.val),
           statuses: statusOpts.recordset.map((r) => r.val),
+          clientTypes: [...DEMO_CLIENT_TYPE_OPTIONS],
         },
       };
     });
@@ -673,6 +589,7 @@ router.get('/', requirePermission('demos', 'all', 'view'), async (req: Request, 
     const allowedSortCols: Record<string, string> = {
       demo_date_text: 'ISNULL(demo_date, CAST(created_at AS DATE))',
       client_name: 'client_name',
+      client_type: 'client_type',
       technical_person: 'technical_person',
       status: 'status',
       payment_received: 'ISNULL(payment_received, 0)',
@@ -692,6 +609,7 @@ router.get('/', requirePermission('demos', 'all', 'view'), async (req: Request, 
       sortDir,
       search: req.query.search || '',
       status: req.query.status || 'all',
+      clientType: req.query.clientType || 'all',
       technicalPerson: req.query.technicalPerson || 'all',
       agentName: req.query.agentName || 'all',
       source: req.query.source || 'all',
@@ -800,6 +718,7 @@ router.get('/', requirePermission('demos', 'all', 'view'), async (req: Request, 
           agentNames: dedupCanonicalDemoList(agentOpts.recordset.map((r) => r.val), ivrDir),
           sources: sourceOpts.recordset.map((r) => r.val),
           statuses: statusOpts.recordset.map((r) => r.val),
+          clientTypes: [...DEMO_CLIENT_TYPE_OPTIONS],
         },
       };
     });
@@ -857,6 +776,15 @@ router.post('/', requirePermission('demos', 'all', 'create'), async (req: Reques
       (d.demoDate ? formatDemoDisplayDate(d.demoDate, d.demoTimeSlot) : parsedDt.demoDateText);
 
     const payment = parsePaymentAmount(d.paymentReceived);
+    let canonicalClientType: string | null = null;
+    if (d.clientType && d.clientType.trim() !== '') {
+      canonicalClientType = matchAllowedOption(d.clientType, DEMO_CLIENT_TYPE_OPTIONS);
+      if (!canonicalClientType) {
+        sendError(res, `Invalid Client Type. Allowed values: ${DEMO_CLIENT_TYPE_OPTIONS.join(', ')}`, 400);
+        return;
+      }
+    }
+
     const pool = getPool();
     const ivrDir = await getDemoCanonicalIvrDirectory(pool);
     const canonicalTech = resolveCanonicalDemoName(d.technicalPerson, ivrDir);
@@ -868,6 +796,7 @@ router.post('/', requirePermission('demos', 'all', 'create'), async (req: Reques
       .input('demo_time_slot', sql.NVarChar, parsedDt.demoTimeSlot || null)
       .input('client_name', sql.NVarChar, d.clientName.trim())
       .input('client_contact', sql.NVarChar, d.clientContact.trim())
+      .input('client_type', sql.NVarChar, canonicalClientType)
       .input('technical_person', sql.NVarChar, canonicalTech)
       .input('status', sql.NVarChar, d.status.trim())
       .input('payment_received', sql.Decimal(14, 2), payment)
@@ -877,12 +806,12 @@ router.post('/', requirePermission('demos', 'all', 'create'), async (req: Reques
       .input('created_by', sql.UniqueIdentifier, req.user.userId)
       .query(`
         INSERT INTO demos (
-          demo_date_text, demo_date, demo_time_slot, client_name, client_contact,
+          demo_date_text, demo_date, demo_time_slot, client_name, client_contact, client_type,
           technical_person, status, payment_received, agent_name, source, notes, created_by
         )
         OUTPUT INSERTED.*
         VALUES (
-          @demo_date_text, @demo_date, @demo_time_slot, @client_name, @client_contact,
+          @demo_date_text, @demo_date, @demo_time_slot, @client_name, @client_contact, @client_type,
           @technical_person, @status, @payment_received, @agent_name, @source, @notes, @created_by
         )
       `);
@@ -929,6 +858,15 @@ router.put('/:id', requirePermission('demos', 'all', 'edit'), async (req: Reques
       d.demoDateText?.trim() ||
       (d.demoDate ? formatDemoDisplayDate(d.demoDate, d.demoTimeSlot) : parsedDt.demoDateText);
     const payment = parsePaymentAmount(d.paymentReceived);
+    let canonicalClientType: string | null = null;
+    if (d.clientType && d.clientType.trim() !== '') {
+      canonicalClientType = matchAllowedOption(d.clientType, DEMO_CLIENT_TYPE_OPTIONS);
+      if (!canonicalClientType) {
+        sendError(res, `Invalid Client Type. Allowed values: ${DEMO_CLIENT_TYPE_OPTIONS.join(', ')}`, 400);
+        return;
+      }
+    }
+
     const ivrDir = await getDemoCanonicalIvrDirectory(pool);
     const canonicalTech = resolveCanonicalDemoName(d.technicalPerson, ivrDir);
     const canonicalAgent = resolveCanonicalDemoName(d.agentName, ivrDir);
@@ -941,6 +879,7 @@ router.put('/:id', requirePermission('demos', 'all', 'edit'), async (req: Reques
       .input('demo_time_slot', sql.NVarChar, parsedDt.demoTimeSlot || null)
       .input('client_name', sql.NVarChar, d.clientName.trim())
       .input('client_contact', sql.NVarChar, d.clientContact.trim())
+      .input('client_type', sql.NVarChar, canonicalClientType)
       .input('technical_person', sql.NVarChar, canonicalTech)
       .input('status', sql.NVarChar, d.status.trim())
       .input('payment_received', sql.Decimal(14, 2), payment)
@@ -955,6 +894,7 @@ router.put('/:id', requirePermission('demos', 'all', 'edit'), async (req: Reques
             demo_time_slot = @demo_time_slot,
             client_name = @client_name,
             client_contact = @client_contact,
+            client_type = @client_type,
             technical_person = @technical_person,
             status = @status,
             payment_received = @payment_received,

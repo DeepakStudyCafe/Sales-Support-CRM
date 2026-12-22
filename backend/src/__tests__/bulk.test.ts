@@ -11,16 +11,41 @@ const mockRequest = () => {
   return reqObj;
 };
 
+const mockTxBegin = jest.fn(async () => {});
+const mockTxCommit = jest.fn(async () => {});
+const mockTxRollback = jest.fn(async () => {});
+
 jest.mock('mssql', () => ({
   NVarChar: 'NVarChar',
   UniqueIdentifier: 'UniqueIdentifier',
   Int: 'Int',
-  Decimal: 'Decimal',
+  Decimal: jest.fn(() => 'Decimal'),
   Bit: 'Bit',
+  Date: 'Date',
+  Transaction: jest.fn(() => ({
+    begin: mockTxBegin,
+    commit: mockTxCommit,
+    rollback: mockTxRollback,
+    request: mockRequest,
+  })),
 }));
 
 jest.mock('../config/database', () => ({
-  getPool: jest.fn(async () => ({ request: mockRequest })),
+  getPool: jest.fn(() => ({ request: mockRequest })),
+}));
+
+jest.mock('../config/demoSchema', () => ({
+  ensureDemoSchema: jest.fn(async () => {}),
+}));
+
+jest.mock('../utils/demoCache', () => ({
+  invalidateDemoCache: jest.fn(async () => {}),
+}));
+
+jest.mock('../integrations/ivr.service', () => ({
+  ivrService: {
+    getAgents: jest.fn(async () => []),
+  },
 }));
 
 jest.mock('../utils/logger', () => ({
@@ -29,6 +54,11 @@ jest.mock('../utils/logger', () => ({
 }));
 
 import { bulkController, getImportField, normalizeExcelSheetRows } from '../controllers/bulk.controller';
+import {
+  DEMO_CLIENT_TYPE_OPTIONS,
+  DEMO_STATUS_OPTIONS,
+  validateDemoImportRows,
+} from '../utils/demoOptions';
 
 describe('BulkController Excel Lead Import', () => {
   beforeEach(() => {
@@ -206,5 +236,242 @@ describe('BulkController Excel Lead Import', () => {
       'Requested pricing sheet',
       'Follow up on Monday',
     ]);
+  });
+});
+
+describe('Demo Excel Strict Validation & Client Type', () => {
+  beforeEach(() => {
+    mockQuery.mockReset();
+    mockTxBegin.mockClear();
+    mockTxCommit.mockClear();
+    mockTxRollback.mockClear();
+  });
+
+  const demoOptions = {
+    supportUsers: [{ id: 'u1', name: 'Siddhant' }, { id: 'u2', name: 'Isha' }],
+    salesUsers: [{ id: 'u3', name: 'Mahima Gupta' }, { id: 'u4', name: 'Sunita Kumari' }],
+    sources: ['Masterclass', 'Website'],
+    statuses: [...DEMO_STATUS_OPTIONS],
+    clientTypes: [...DEMO_CLIENT_TYPE_OPTIONS],
+    ivrDir: [],
+  };
+
+  it('rejects rows whose dropdown values do not match CRM dropdown options with clear messages', () => {
+    const { validatedRows, errors } = validateDemoImportRows(
+      [
+        {
+          'Demo Date & Time': '10 Dec (4:30 - 5:30 pm)',
+          'Client Name': 'Test Client',
+          'Client Contact': '9876543210',
+          'Client Type': 'VIP Client',
+          'Technical Person': 'Random Person',
+          Status: 'Unknown Status',
+          'Payment received': '5000',
+          'Sales Agent Name': 'Fake Agent',
+          Source: 'Unknown Source',
+        },
+      ],
+      demoOptions
+    );
+
+    expect(validatedRows).toHaveLength(0);
+    expect(errors.map((e) => e.field)).toEqual([
+      'Client Type',
+      'Technical Person',
+      'Status',
+      'Sales Agent Name',
+      'Source',
+    ]);
+    expect(errors[0].message).toContain('Trial, New, Existing');
+    expect(errors[1].message).toContain('Siddhant, Isha');
+    expect(errors[3].message).toContain('Mahima Gupta, Sunita Kumari');
+    expect(errors[4].message).toContain('Masterclass, Website');
+  });
+
+  it('blocks entire Demo Excel upload (0 rows inserted) if any single row has invalid dropdown data', async () => {
+    const insertedDemoCalls: any[] = [];
+    mockQuery.mockImplementation(async (sqlText: string, inputs: Record<string, unknown>) => {
+      if (sqlText.includes('FROM demos') && sqlText.includes('DISTINCT')) {
+        return { recordset: [{ val: 'Masterclass' }] };
+      }
+      if (sqlText.includes('FROM lead_sources')) {
+        return { recordset: [{ val: 'Website' }] };
+      }
+      if (sqlText.includes('FROM users u')) {
+        return {
+          recordset: [
+            { id: 'u3', full_name: 'Mahima Gupta', role_name: 'Sales' },
+            { id: 'u1', full_name: 'Siddhant', role_name: 'Support' },
+          ],
+        };
+      }
+      if (sqlText.includes('INSERT INTO demos')) {
+        insertedDemoCalls.push({ ...inputs });
+      }
+      return { recordset: [] };
+    });
+
+    const jsonSpy = jest.fn();
+    const res: any = { status: jest.fn(() => res), json: jsonSpy };
+    const req: any = {
+      params: { module: 'demos' },
+      user: { userId: 'user-1' },
+      headers: {},
+      ip: '127.0.0.1',
+      body: {
+        records: [
+          {
+            'Demo Date & Time': '10 Dec (4:30 - 5:30 pm)',
+            'Client Name': 'Valid Row',
+            'Client Contact': '9876543210',
+            'Client Type': 'New',
+            'Technical Person': 'Siddhant',
+            Status: 'Demo Done',
+            'Sales Agent Name': 'Mahima Gupta',
+            Source: 'Website',
+          },
+          {
+            'Demo Date & Time': '11 Dec (4:30 - 5:30 pm)',
+            'Client Name': 'Invalid Row',
+            'Client Contact': '9876543211',
+            'Client Type': 'InvalidType',
+            'Technical Person': 'Siddhant',
+            Status: 'Demo Done',
+            'Sales Agent Name': 'Mahima Gupta',
+            Source: 'Website',
+          },
+        ],
+      },
+    };
+
+    await bulkController.importData(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(insertedDemoCalls).toHaveLength(0);
+    expect(mockTxBegin).not.toHaveBeenCalled();
+    expect(jsonSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        success: false,
+        message: expect.stringContaining('Demo Excel upload blocked'),
+        data: expect.objectContaining({
+          imported: 0,
+          failed: 1,
+        }),
+      })
+    );
+  });
+
+  it('inserts all Demo rows inside a transaction when all dropdown fields are valid', async () => {
+    const insertedDemoCalls: any[] = [];
+    mockQuery.mockImplementation(async (sqlText: string, inputs: Record<string, unknown>) => {
+      if (sqlText.includes('FROM demos') && sqlText.includes('DISTINCT')) {
+        return { recordset: [{ val: 'Masterclass' }] };
+      }
+      if (sqlText.includes('FROM lead_sources')) {
+        return { recordset: [{ val: 'Website' }] };
+      }
+      if (sqlText.includes('FROM users u')) {
+        return {
+          recordset: [
+            { id: 'u3', full_name: 'Mahima Gupta', role_name: 'Sales' },
+            { id: 'u1', full_name: 'Siddhant', role_name: 'Support' },
+          ],
+        };
+      }
+      if (sqlText.includes('INSERT INTO demos')) {
+        insertedDemoCalls.push({ ...inputs });
+      }
+      return { recordset: [] };
+    });
+
+    const jsonSpy = jest.fn();
+    const res: any = { status: jest.fn(() => res), json: jsonSpy };
+    const req: any = {
+      params: { module: 'demos' },
+      user: { userId: 'user-1' },
+      headers: {},
+      ip: '127.0.0.1',
+      body: {
+        records: [
+          {
+            'Demo Date & Time': '10 Dec (4:30 - 5:30 pm)',
+            'Client Name': 'Santosh Adhale',
+            'Client Contact': '9822742328',
+            'Client Type': 'trial',
+            'Technical Person': 'siddhant',
+            Status: 'payment done',
+            'Payment received': '11799',
+            'Sales Agent Name': 'mahima gupta',
+            Source: 'masterclass',
+          },
+        ],
+      },
+    };
+
+    await bulkController.importData(req, res);
+
+    expect(jsonSpy.mock.calls[0]?.[0]).toMatchObject({ success: true });
+    expect(mockTxBegin).toHaveBeenCalledTimes(1);
+    expect(mockTxCommit).toHaveBeenCalledTimes(1);
+    expect(insertedDemoCalls).toHaveLength(1);
+    expect(insertedDemoCalls[0]).toMatchObject({
+      client_name: 'Santosh Adhale',
+      client_type: 'Trial',
+      technical_person: 'Siddhant',
+      status: 'Payment done',
+      payment_received: 11799,
+      agent_name: 'Mahima Gupta',
+      source: 'Masterclass',
+    });
+  });
+
+  it('includes Client Type and all live dropdown options in downloaded Demo Excel template Instructions', async () => {
+    const XLSX = require('xlsx');
+    mockQuery.mockImplementation(async (sqlText: string) => {
+      if (sqlText.includes('FROM demos') && sqlText.includes('DISTINCT')) {
+        return { recordset: [{ val: 'Masterclass' }] };
+      }
+      if (sqlText.includes('FROM lead_sources')) {
+        return { recordset: [{ val: 'Website' }] };
+      }
+      if (sqlText.includes('FROM users u')) {
+        return {
+          recordset: [
+            { id: 'u3', full_name: 'Mahima Gupta', role_name: 'Sales' },
+            { id: 'u1', full_name: 'Siddhant', role_name: 'Support' },
+          ],
+        };
+      }
+      return { recordset: [] };
+    });
+
+    let sentBuffer: Buffer | null = null;
+    const res: any = {
+      setHeader: jest.fn(),
+      send: jest.fn((buf: Buffer) => {
+        sentBuffer = buf;
+      }),
+      status: jest.fn(() => res),
+      json: jest.fn(),
+    };
+
+    await bulkController.downloadTemplate({ params: { module: 'demos' } } as any, res);
+
+    expect(sentBuffer).not.toBeNull();
+    const wb = XLSX.read(sentBuffer!, { type: 'buffer' });
+    expect(wb.SheetNames).toContain('Data');
+    expect(wb.SheetNames).toContain('Instructions');
+
+    const dataRows = XLSX.utils.sheet_to_json(wb.Sheets['Data']) as Array<Record<string, any>>;
+    expect(dataRows[0]).toHaveProperty('Client Type', 'New');
+    expect(dataRows[0]).toHaveProperty('Sales Agent Name', 'Mahima Gupta');
+
+    const instRows = XLSX.utils.sheet_to_json(wb.Sheets['Instructions']) as Array<{ Rule: string; Requirement: string }>;
+    const byRule = Object.fromEntries(instRows.map((r) => [r.Rule, r.Requirement]));
+    expect(byRule['Client Type']).toContain('Trial, New, Existing');
+    expect(byRule['Technical Person']).toContain('Siddhant');
+    expect(byRule['Status']).toContain('Token Amount');
+    expect(byRule['Sales Agent Name']).toContain('Mahima Gupta');
+    expect(byRule['Source']).toContain('Masterclass, Website');
   });
 });

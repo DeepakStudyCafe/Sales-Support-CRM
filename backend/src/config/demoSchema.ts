@@ -37,6 +37,11 @@ export async function ensureDemoSchema(force = false): Promise<void> {
           CREATE INDEX idx_demos_date ON demos (demo_date DESC, created_at DESC);
           CREATE INDEX idx_demos_status ON demos (status) WHERE deleted_at IS NULL;
         END
+
+        IF COL_LENGTH('demos', 'client_type') IS NULL
+        BEGIN
+          ALTER TABLE demos ADD client_type NVARCHAR(50) NULL;
+        END
       `);
 
       // Ensure demos permissions exist and default grants are applied for Admin, Sales, Support

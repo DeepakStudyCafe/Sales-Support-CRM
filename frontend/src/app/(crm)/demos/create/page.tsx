@@ -28,6 +28,8 @@ const STATUS_OPTIONS = [
   'Cancelled',
 ];
 
+const CLIENT_TYPE_OPTIONS = ['Trial', 'New', 'Existing'];
+
 function format24To12(time24: string): string {
   if (!time24) return '';
   const [hStr, mStr] = time24.split(':');
@@ -110,12 +112,14 @@ function DemoFormInner() {
   const [meta, setMeta] = useState<{
     agentNames: string[];
     sources: string[];
+    clientTypes: string[];
   }>({
     agentNames: [],
     sources: [],
+    clientTypes: CLIENT_TYPE_OPTIONS,
   });
 
-  // Form fields matching exact 8 image columns + optional notes
+  // Form fields matching Demo table & Excel columns + optional notes
   const [demoDate, setDemoDate] = useState<string>(() => {
     const nowIst = new Date(Date.now() + 5.5 * 3600 * 1000);
     return nowIst.toISOString().slice(0, 10);
@@ -124,6 +128,7 @@ function DemoFormInner() {
   const [endTime, setEndTime] = useState<string>('');
   const [clientName, setClientName] = useState<string>('');
   const [clientContact, setClientContact] = useState<string>('');
+  const [clientType, setClientType] = useState<string>('');
   const [technicalPerson, setTechnicalPerson] = useState<string>('none');
   const [status, setStatus] = useState<string>('Demo Done');
   const [paymentReceived, setPaymentReceived] = useState<string>('');
@@ -147,6 +152,7 @@ function DemoFormInner() {
           setMeta({
             agentNames: Array.isArray(d.agentNames) ? d.agentNames : [],
             sources: Array.isArray(d.sources) ? d.sources : [],
+            clientTypes: Array.isArray(d.clientTypes) && d.clientTypes.length > 0 ? d.clientTypes : CLIENT_TYPE_OPTIONS,
           });
         }
       })
@@ -173,6 +179,7 @@ function DemoFormInner() {
           setEndTime(parsedSlot.end);
           setClientName(rec.client_name || '');
           setClientContact(rec.client_contact || '');
+          setClientType(rec.client_type || '');
           setTechnicalPerson(rec.technical_person || 'none');
           setStatus(rec.status || 'Demo Done');
           setPaymentReceived(
@@ -205,6 +212,10 @@ function DemoFormInner() {
       toast.error('Client Contact is required');
       return;
     }
+    if (!clientType.trim()) {
+      toast.error('Client Type is required');
+      return;
+    }
     if (!demoDate) {
       toast.error('Demo Date is required');
       return;
@@ -218,6 +229,7 @@ function DemoFormInner() {
         demoTimeSlot: slotStr || undefined,
         clientName: clientName.trim(),
         clientContact: clientContact.trim(),
+        clientType: clientType.trim(),
         technicalPerson: technicalPerson && technicalPerson !== 'none' ? technicalPerson : null,
         status: status.trim() || 'Demo Done',
         paymentReceived: paymentReceived.trim() === '' ? null : Number(paymentReceived),
@@ -312,7 +324,7 @@ function DemoFormInner() {
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-8">
-              {/* Row 1: Client Name, Client Contact, Demo Date */}
+              {/* Row 1: Client Name, Client Contact, Client Type */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
                 <div className="space-y-1.5">
                   <Label htmlFor="client-name" className="text-xs font-semibold h-4 flex items-center">
@@ -343,6 +355,27 @@ function DemoFormInner() {
                 </div>
 
                 <div className="space-y-1.5">
+                  <Label htmlFor="client-type" className="text-xs font-semibold h-4 flex items-center">
+                    Client Type *
+                  </Label>
+                  <Select value={clientType} onValueChange={setClientType}>
+                    <SelectTrigger id="client-type" className="h-9 text-xs">
+                      <SelectValue placeholder="Select Client Type" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {Array.from(new Set([...meta.clientTypes, clientType].filter(Boolean))).map((ct) => (
+                        <SelectItem key={ct} value={ct}>
+                          {ct}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
+              {/* Row 2: Demo Date, Demo Time Slot, Technical Person */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
+                <div className="space-y-1.5">
                   <Label htmlFor="demo-date" className="text-xs font-semibold h-4 flex items-center">
                     Demo Date *
                   </Label>
@@ -355,10 +388,7 @@ function DemoFormInner() {
                     required
                   />
                 </div>
-              </div>
 
-              {/* Row 2: Demo Time Slot, Technical Person, Status */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
                 <div className="space-y-1.5">
                   <Label className="text-xs font-semibold h-4 flex items-center gap-1.5">
                     <Clock className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
@@ -402,7 +432,10 @@ function DemoFormInner() {
                     </SelectContent>
                   </Select>
                 </div>
+              </div>
 
+              {/* Row 3: Status, Payment received, Sales Agent Name */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
                 <div className="space-y-1.5">
                   <Label htmlFor="demo-status" className="text-xs font-semibold h-4 flex items-center">
                     Status *
@@ -420,12 +453,9 @@ function DemoFormInner() {
                     </SelectContent>
                   </Select>
                 </div>
-              </div>
 
-              {/* Row 4: Payment received, Sales Agent Name, Source */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div className="space-y-1.5">
-                  <Label htmlFor="payment-received" className="text-xs font-semibold">
+                  <Label htmlFor="payment-received" className="text-xs font-semibold h-4 flex items-center">
                     Payment received (₹)
                   </Label>
                   <Input
@@ -441,7 +471,7 @@ function DemoFormInner() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="sales-agent-name" className="text-xs font-semibold">
+                  <Label htmlFor="sales-agent-name" className="text-xs font-semibold h-4 flex items-center">
                     Sales Agent Name
                   </Label>
                   <Select
@@ -461,9 +491,12 @@ function DemoFormInner() {
                     </SelectContent>
                   </Select>
                 </div>
+              </div>
 
+              {/* Row 4: Source */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
                 <div className="space-y-1.5">
-                  <Label htmlFor="demo-source" className="text-xs font-semibold">
+                  <Label htmlFor="demo-source" className="text-xs font-semibold h-4 flex items-center">
                     Source
                   </Label>
                   <Select

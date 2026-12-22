@@ -61,6 +61,14 @@ interface ParsedRow {
   [key: string]: any;
 }
 
+interface DemosMetaOptions {
+  supportNames: string[];
+  salesNames: string[];
+  sources: string[];
+  statuses: string[];
+  clientTypes: string[];
+}
+
 export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
   isOpen,
   onClose,
@@ -77,6 +85,8 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
   const [batchName, setBatchName] = useState('');
   const [assignedTo, setAssignedTo] = useState('unassigned');
   const [assignableUsers, setAssignableUsers] = useState<any[]>([]);
+  const [demosMeta, setDemosMeta] = useState<DemosMetaOptions | null>(null);
+  const [uploadErrorBanner, setUploadErrorBanner] = useState<string | null>(null);
   const [importResult, setImportResult] = useState<{
     total: number;
     imported: number;
@@ -86,14 +96,34 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Load active assignable employees when modal opens for leads
+  // Load active assignable employees when modal opens for leads, or live dropdown metadata for demos
   React.useEffect(() => {
-    if (isOpen && module === 'leads') {
+    if (!isOpen) return;
+    if (module === 'leads') {
       api.get('/users/assignable')
         .catch(() => api.get('/users?limit=100&isActive=true'))
         .then((res) => {
           if (res.data?.success && Array.isArray(res.data?.data)) {
             setAssignableUsers(res.data.data);
+          }
+        })
+        .catch(() => {});
+    } else if (module === 'demos') {
+      api.get('/demos/meta')
+        .then((res) => {
+          if (res.data?.success && res.data?.data) {
+            const d = res.data.data;
+            setDemosMeta({
+              supportNames: Array.isArray(d.supportUsers) ? d.supportUsers.map((u: any) => String(u.name || '').trim()).filter(Boolean) : [],
+              salesNames: Array.isArray(d.salesUsers) ? d.salesUsers.map((u: any) => String(u.name || '').trim()).filter(Boolean) : [],
+              sources: Array.isArray(d.sources) ? d.sources.map((s: any) => String(s || '').trim()).filter(Boolean) : [],
+              statuses: Array.isArray(d.statuses) && d.statuses.length > 0
+                ? d.statuses
+                : ['Demo Done', 'Payment done', 'Half Demo', 'Token Amount', 'Scheduled', 'Rescheduled', 'Pending', 'No Show', 'Subscription Declined', 'Cancelled'],
+              clientTypes: Array.isArray(d.clientTypes) && d.clientTypes.length > 0
+                ? d.clientTypes
+                : ['Trial', 'New', 'Existing'],
+            });
           }
         })
         .catch(() => {});
@@ -109,7 +139,11 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
     setIsUploading(false);
     setBatchName('');
     setAssignedTo('unassigned');
+    setUploadErrorBanner(null);
     setImportResult(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
   };
 
   const handleClose = () => {
@@ -172,7 +206,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
     return '';
   };
 
-  const validateRow = (row: any, mod: string): string[] => {
+  const validateRow = (row: any, mod: string, metaOverride?: DemosMetaOptions | null): string[] => {
     const errs: string[] = [];
     if (mod === 'leads') {
       const fn = readField(row, ['Name', 'Full Name', 'Lead Name', 'name', 'full_name', 'First Name', 'firstName', 'first_name']);
@@ -196,22 +230,64 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       const t = readField(row, ['Title', 'title']);
       if (!t) errs.push('Title is required');
     } else if (mod === 'demos') {
+      const meta = metaOverride ?? demosMeta;
+      const clientTypeAllowed = meta?.clientTypes || ['Trial', 'New', 'Existing'];
+      const statusAllowed = meta?.statuses || [
+        'Demo Done',
+        'Payment done',
+        'Half Demo',
+        'Token Amount',
+        'Scheduled',
+        'Rescheduled',
+        'Pending',
+        'No Show',
+        'Subscription Declined',
+        'Cancelled',
+      ];
+      const matchesList = (val: string, list: string[]) =>
+        list.some((opt) => opt.trim().toLowerCase() === val.trim().toLowerCase());
+
       const dt = readField(row, ['Demo Date & Time', 'Demo Date', 'Date', 'Date & Time', 'demo_date_text']);
       const client = readField(row, ['Client Name', 'Client', 'Name', 'client_name']);
       const contact = readField(row, ['Client Contact', 'Contact', 'Phone', 'Mobile', 'client_contact']);
+      const clientType = readField(row, ['Client Type', 'Type', 'Customer Type', 'Demo Type', 'client_type']);
+      const tech = readField(row, ['Technical Person', 'Technical', 'Tech Person', 'technical_person']);
+      const status = readField(row, ['Status', 'Demo Status', 'status']);
       const agent = readField(row, ['Sales Agent Name', 'Agent Name', 'Agent', 'agent_name']);
       const src = readField(row, ['Source', 'Lead Source', 'source']);
       const pay = readField(row, ['Payment received', 'Payment Received', 'Payment', 'Amount', 'payment_received']);
+
       if (!dt) errs.push('Demo Date & Time is required');
       if (!client) errs.push('Client Name is required');
       if (!contact || contact.replace(/\D/g, '').length < 6) {
         errs.push('Client Contact is required');
       }
-      if (!agent) errs.push('Sales Agent Name is required');
-      if (!src) errs.push('Source is required');
+      if (!clientType) {
+        errs.push(`Client Type is required (Allowed: ${clientTypeAllowed.join(', ')})`);
+      } else if (!matchesList(clientType, clientTypeAllowed)) {
+        errs.push(`Invalid Client Type "${clientType}" — Allowed: ${clientTypeAllowed.join(', ')}`);
+      }
+      if (tech && tech.toLowerCase() !== 'unassigned' && meta && meta.supportNames.length > 0 && !matchesList(tech, meta.supportNames)) {
+        errs.push(`Invalid Technical Person "${tech}" — Allowed: ${meta.supportNames.join(', ')}`);
+      }
+      if (!status) {
+        errs.push(`Status is required (Allowed: ${statusAllowed.join(', ')})`);
+      } else if (!matchesList(status, statusAllowed)) {
+        errs.push(`Invalid Status "${status}" — Allowed: ${statusAllowed.join(', ')}`);
+      }
+      if (!agent) {
+        errs.push('Sales Agent Name is required');
+      } else if (meta && meta.salesNames.length > 0 && !matchesList(agent, meta.salesNames)) {
+        errs.push(`Invalid Sales Agent Name "${agent}" — Allowed: ${meta.salesNames.join(', ')}`);
+      }
+      if (!src) {
+        errs.push('Source is required');
+      } else if (meta && meta.sources.length > 0 && !matchesList(src, meta.sources)) {
+        errs.push(`Invalid Source "${src}" — Allowed: ${meta.sources.join(', ')}`);
+      }
       if (pay) {
         const cleaned = pay.replace(/[₹,\s]/g, '');
-        if (cleaned && Number.isNaN(Number(cleaned))) {
+        if (cleaned && (Number.isNaN(Number(cleaned)) || Number(cleaned) < 0)) {
           errs.push('Payment received must be a numeric amount');
         }
       }
@@ -221,6 +297,18 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
     }
     return errs;
   };
+
+  // Re-validate Demo rows if /demos/meta resolves slightly after file parsing
+  React.useEffect(() => {
+    if (module === 'demos' && demosMeta && parsedRows.length > 0) {
+      setParsedRows((prev) =>
+        prev.map((r) => {
+          const errs = validateRow(r, 'demos', demosMeta);
+          return { ...r, _isValid: errs.length === 0, _errors: errs };
+        })
+      );
+    }
+  }, [demosMeta, module]);
 
   const parseExcel = async (fileToParse: File) => {
     const reader = new FileReader();
@@ -262,9 +350,17 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
           };
         });
 
+        setUploadErrorBanner(null);
         setParsedRows(processed);
         setStep(2);
-        toast.success(`Loaded ${processed.length} records. Review validation below.`);
+        const invalidRows = processed.filter((r) => !r._isValid).length;
+        if (module === 'demos' && invalidRows > 0) {
+          setFilterView('invalid');
+          toast.error(`${invalidRows} row(s) have invalid dropdown or required values. Fix all errors before uploading.`);
+        } else {
+          setFilterView('all');
+          toast.success(`Loaded ${processed.length} records. Review validation below.`);
+        }
       } catch (err: any) {
         toast.error('Failed to parse Excel file: ' + err.message);
       }
@@ -274,6 +370,11 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
 
   // Submit to Backend
   const handleExecuteImport = async () => {
+    if (module === 'demos' && invalidCount > 0) {
+      toast.error(`Upload blocked: ${invalidCount} row(s) have invalid values. Fix all errors in Excel before uploading.`);
+      return;
+    }
+
     const validRows = parsedRows.filter(r => r._isValid);
     if (validRows.length === 0) {
       toast.error('No valid rows found to import.');
@@ -281,6 +382,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
     }
 
     setIsUploading(true);
+    setUploadErrorBanner(null);
     try {
       // Send valid rows directly as JSON payload with batchName & assignedTo for leads
       const payload: any = { records: validRows };
@@ -302,7 +404,26 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       toast.success(response.data?.message || `Successfully imported records.`);
       if (onSuccess) onSuccess();
     } catch (err: any) {
-      toast.error('Import failed: ' + (err.response?.data?.message || err.message));
+      const apiMsg = err.response?.data?.message || err.message;
+      const apiErrors: Array<{ row: number; field: string; message: string }> =
+        err.response?.data?.data?.errors || [];
+      if (apiErrors.length > 0) {
+        const byRow = new Map<number, string[]>();
+        for (const e of apiErrors) {
+          const list = byRow.get(e.row) || [];
+          list.push(`${e.field}: ${e.message}`);
+          byRow.set(e.row, list);
+        }
+        setParsedRows((prev) =>
+          prev.map((r) => {
+            const rowErrs = byRow.get(r._rowNumber);
+            return rowErrs ? { ...r, _isValid: false, _errors: rowErrs } : r;
+          })
+        );
+        setFilterView('invalid');
+        setUploadErrorBanner(apiMsg);
+      }
+      toast.error('Import blocked: ' + apiMsg);
     } finally {
       setIsUploading(false);
     }
@@ -511,6 +632,22 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
               </div>
             )}
 
+            {/* Strict Validation Alert Banner for Demos */}
+            {(uploadErrorBanner || (module === 'demos' && invalidCount > 0)) && (
+              <div className="p-3.5 rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-xs space-y-1.5">
+                <div className="flex items-center gap-2 font-bold text-rose-700 dark:text-rose-300">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>
+                    Upload Blocked: {invalidCount} row(s) contain invalid or missing dropdown values.
+                  </span>
+                </div>
+                <p className="text-rose-700/90 dark:text-rose-300/90">
+                  {uploadErrorBanner ||
+                    'No records will be uploaded until every row matches the exact dropdown options from the template Instructions sheet (Client Type, Technical Person, Status, Sales Agent Name, Source). Please fix the red error rows in your Excel file and re-upload.'}
+                </p>
+              </div>
+            )}
+
             {/* Stats & Filter Bar */}
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-xs">
@@ -697,13 +834,18 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                 <Button
                   size="sm"
                   onClick={handleExecuteImport}
-                  disabled={isUploading || validCount === 0}
-                  className="gap-2 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white"
+                  disabled={isUploading || validCount === 0 || (module === 'demos' && invalidCount > 0)}
+                  className="gap-2 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-60"
                 >
                   {isUploading ? (
                     <>
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
                       Importing {validCount} Records...
+                    </>
+                  ) : module === 'demos' && invalidCount > 0 ? (
+                    <>
+                      <XCircle className="h-3.5 w-3.5" />
+                      Fix {invalidCount} Error Row(s) to Upload
                     </>
                   ) : (
                     <>

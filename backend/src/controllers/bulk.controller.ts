@@ -6,14 +6,13 @@ import { ensureDemoSchema } from '../config/demoSchema';
 import { ensureFutureUpdatesSchema } from '../config/futureUpdatesSchema';
 import { invalidateDemoCache } from '../utils/demoCache';
 import { invalidateLeadAnalyticsCache } from '../utils/leadAnalyticsCache';
-import { parseDemoDateTime } from '../utils/demoDate';
-import { sendSuccess, sendError } from '../utils/response';
-import { ivrService } from '../integrations/ivr.service';
 import {
-  CanonicalAgentEntry,
-  canonicalizeAgentCandidate,
-  normalizeAgentWhitespace,
-} from '../utils/agentDirectory';
+  DEMO_CLIENT_TYPE_OPTIONS,
+  DEMO_STATUS_OPTIONS,
+  getDemoDropdownOptions,
+  validateDemoImportRows,
+} from '../utils/demoOptions';
+import { sendSuccess, sendError } from '../utils/response';
 import logger from '../utils/logger';
 
 const normalizeRowKey = (key: string): string =>
@@ -227,33 +226,10 @@ export class BulkController {
 
         case 'demos': {
           const pool = getPool();
-          let crmUsersList: Array<{ full_name: string; role_name: string }> = [];
-          let crmSourcesList: string[] = [];
-          try {
-            const [uRes, sRes] = await Promise.all([
-              pool.request().query<{ full_name: string; role_name: string }>(`
-                SELECT LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))) as full_name, r.name as role_name
-                FROM users u
-                JOIN roles r ON u.role_id = r.id
-                WHERE u.deleted_at IS NULL AND u.is_active = 1
-                ORDER BY full_name ASC
-              `),
-              pool.request().query<{ name: string }>(
-                "SELECT DISTINCT LTRIM(RTRIM(name)) as name FROM lead_sources WHERE is_active = 1 AND name IS NOT NULL ORDER BY name ASC"
-              ),
-            ]);
-            crmUsersList = uRes.recordset || [];
-            crmSourcesList = (sRes.recordset || []).map((r) => r.name).filter(Boolean);
-          } catch {}
-
-          const techNames = crmUsersList
-            .filter((u) => String(u.role_name || '').toLowerCase() === 'support')
-            .map((u) => u.full_name)
-            .filter(Boolean);
-          const salesAgentNames = crmUsersList
-            .filter((u) => ['sales', 'support', 'admin'].includes(String(u.role_name || '').toLowerCase()))
-            .map((u) => u.full_name)
-            .filter(Boolean);
+          const dropdownOpts = await getDemoDropdownOptions(pool);
+          const techNames = dropdownOpts.supportUsers.map((u) => u.name);
+          const salesAgentNames = dropdownOpts.salesUsers.map((u) => u.name);
+          const crmSourcesList = dropdownOpts.sources;
 
           const sampleTech = techNames[0] || 'Technical Executive';
           const sampleSales = salesAgentNames[0] || 'Sales Executive';
@@ -264,6 +240,7 @@ export class BulkController {
             'Demo Date & Time',
             'Client Name',
             'Client Contact',
+            'Client Type',
             'Technical Person',
             'Status',
             'Payment received',
@@ -275,6 +252,7 @@ export class BulkController {
               'Demo Date & Time': '10 Dec (4:30 - 5:30 pm)',
               'Client Name': 'SANTOSH ADHALE',
               'Client Contact': '9822742328',
+              'Client Type': 'New',
               'Technical Person': sampleTech,
               'Status': 'Payment done',
               'Payment received': 11799,
@@ -285,6 +263,7 @@ export class BulkController {
               'Demo Date & Time': '7 Dec (12:00-1:00 pm)',
               'Client Name': 'Vikram Garg',
               'Client Contact': '9899945826',
+              'Client Type': 'Trial',
               'Technical Person': sampleTech,
               'Status': 'Demo Done',
               'Payment received': '',
@@ -297,27 +276,35 @@ export class BulkController {
             { Rule: 'Client Name', Requirement: 'Required, full name of the client' },
             { Rule: 'Client Contact', Requirement: 'Required, client phone number' },
             {
+              Rule: 'Client Type',
+              Requirement: `Required. Allowed dropdown values ONLY: ${DEMO_CLIENT_TYPE_OPTIONS.join(', ')}`,
+            },
+            {
               Rule: 'Technical Person',
               Requirement: techNames.length > 0
-                ? `Optional. Keep exact CRM Support name: ${techNames.join(', ')}`
+                ? `Optional (leave blank or Unassigned). Allowed CRM Support names ONLY: ${techNames.join(', ')}`
                 : 'Optional, exact CRM Support user name',
             },
             {
               Rule: 'Status',
-              Requirement: 'Payment done, Demo Done, Half Demo, Token Amount, Scheduled, Rescheduled, Pending, No Show, Subscription Declined, Cancelled',
+              Requirement: `Required. Allowed dropdown values ONLY: ${DEMO_STATUS_OPTIONS.join(', ')}`,
             },
             { Rule: 'Payment received', Requirement: 'Optional numeric amount (leave blank if unpaid)' },
             {
               Rule: 'Sales Agent Name',
               Requirement: salesAgentNames.length > 0
-                ? `Required. Keep exact CRM user name: ${salesAgentNames.join(', ')}`
+                ? `Required. Allowed CRM Sales Agent names ONLY: ${salesAgentNames.join(', ')}`
                 : 'Required, exact CRM Sales Agent user name',
             },
             {
               Rule: 'Source',
               Requirement: crmSourcesList.length > 0
-                ? `Required. Use CRM source: ${crmSourcesList.join(', ')}`
-                : 'Required, e.g. Masterclass, NIRC, Ultimate Member',
+                ? `Required. Allowed CRM Sources ONLY: ${crmSourcesList.join(', ')}`
+                : 'Required, exact CRM Source name',
+            },
+            {
+              Rule: 'STRICT UPLOAD RULE',
+              Requirement: 'All dropdown fields (Client Type, Technical Person, Status, Sales Agent Name, Source) MUST match the exact values above. Upload will be blocked if ANY row contains an invalid value.',
             },
           ];
           break;
@@ -663,111 +650,64 @@ export class BulkController {
         }
       } else if (module.toLowerCase() === 'demos') {
         await ensureDemoSchema();
-        const liveAgents = await ivrService.getAgents().catch(() => [] as any[]);
-        const demoIvrDir: CanonicalAgentEntry[] = [];
-        if (liveAgents.length > 0) {
-          for (const pa of liveAgents) {
-            const name = normalizeAgentWhitespace(pa.name);
-            if (!name) continue;
-            demoIvrDir.push({
-              name,
-              ext: String(pa.ext_no ?? '').trim() || undefined,
-              phone: String(pa.phone ?? '').trim() || undefined,
-            });
-          }
-        } else {
-          const provRes = await pool.request().query<{ name: string | null; ext_no: string | null; phone: string | null }>(`
-            IF OBJECT_ID('ivr_provider_agents', 'U') IS NOT NULL
-              SELECT name, ext_no, phone FROM ivr_provider_agents
-            ELSE
-              SELECT TOP 0 CAST(NULL AS NVARCHAR(100)) AS name, CAST(NULL AS NVARCHAR(50)) AS ext_no, CAST(NULL AS NVARCHAR(50)) AS phone
-          `).catch(() => ({ recordset: [] as any[] }));
-          for (const pr of provRes.recordset || []) {
-            const name = normalizeAgentWhitespace(pr.name);
-            if (name) {
-              demoIvrDir.push({ name, ext: pr.ext_no || undefined, phone: pr.phone || undefined });
-            }
-          }
+        const dropdownOpts = await getDemoDropdownOptions(pool);
+        const { validatedRows, errors: demoErrors } = validateDemoImportRows(rows, dropdownOpts);
+
+        if (demoErrors.length > 0) {
+          const failedRowsCount = new Set(demoErrors.map((e) => e.row)).size;
+          const previewErrs = demoErrors
+            .slice(0, 3)
+            .map((e) => `Row ${e.row} [${e.field}]: ${e.message}`)
+            .join(' | ');
+          const extraNote = demoErrors.length > 3 ? ` (+${demoErrors.length - 3} more error(s))` : '';
+          res.status(400).json({
+            success: false,
+            message: `Demo Excel upload blocked: ${failedRowsCount} row(s) have invalid or missing values. No data was imported. Fix all errors and re-upload. ${previewErrs}${extraNote}`,
+            data: {
+              total: rows.length,
+              imported: 0,
+              failed: failedRowsCount,
+              errors: demoErrors,
+            },
+          });
+          return;
         }
-        const canonicalizeDemoPerson = (rawVal?: string): string | null => {
-          const clean = normalizeAgentWhitespace(rawVal);
-          if (!clean) return null;
-          const matched = canonicalizeAgentCandidate({ name: clean }, demoIvrDir);
-          return matched ? matched.name : clean;
-        };
 
-        for (let i = 0; i < rows.length; i++) {
-          const r = rows[i];
-          const rowNum = Number(r._rowNumber) || (i + 2);
-
-          const rawDateVal = r['Demo Date & Time'] ?? r['demo_date_text'] ?? r['Date'] ?? r['Demo Date'] ?? getImportField(r, ['Demo Date & Time', 'Demo Date', 'Date', 'Date & Time', 'demo_date_text']);
-          const clientName = getImportField(r, ['Client Name', 'Client', 'Name', 'client_name']);
-          const clientContact = getImportField(r, ['Client Contact', 'Contact', 'Phone', 'Mobile', 'client_contact']);
-          const technicalPerson = canonicalizeDemoPerson(getImportField(r, ['Technical Person', 'Technical', 'Tech Person', 'technical_person']));
-          const status = getImportField(r, ['Status', 'Demo Status', 'status']) || 'Demo Done';
-          const rawPayment = getImportField(r, ['Payment received', 'Payment Received', 'Payment', 'Amount', 'payment_received']);
-          const agentName = canonicalizeDemoPerson(getImportField(r, ['Sales Agent Name', 'Agent Name', 'Agent', 'agent_name']));
-          const source = getImportField(r, ['Source', 'Lead Source', 'source']);
-
-          if (!clientName) {
-            errors.push({ row: rowNum, field: 'Client Name', message: 'Client Name is required' });
-            continue;
-          }
-          if (!clientContact) {
-            errors.push({ row: rowNum, field: 'Client Contact', message: 'Client Contact is required' });
-            continue;
-          }
-
-          const parsedDt = parseDemoDateTime(rawDateVal);
-          if (!parsedDt.demoDateText) {
-            errors.push({ row: rowNum, field: 'Demo Date & Time', message: 'Demo Date & Time is required' });
-            continue;
-          }
-          if (!agentName) {
-            errors.push({ row: rowNum, field: 'Sales Agent Name', message: 'Sales Agent Name is required' });
-            continue;
-          }
-          if (!source) {
-            errors.push({ row: rowNum, field: 'Source', message: 'Source is required' });
-            continue;
-          }
-
-          let paymentVal: number | null = null;
-          if (rawPayment) {
-            const num = Number(rawPayment.replace(/[₹,\s]/g, ''));
-            if (!Number.isNaN(num) && Number.isFinite(num) && num >= 0) {
-              paymentVal = Math.round(num * 100) / 100;
-            }
-          }
-
-          try {
-            await pool.request()
-              .input('demo_date_text', sql.NVarChar, parsedDt.demoDateText)
-              .input('demo_date', sql.Date, parsedDt.demoDate)
-              .input('demo_time_slot', sql.NVarChar, parsedDt.demoTimeSlot)
-              .input('client_name', sql.NVarChar, clientName)
-              .input('client_contact', sql.NVarChar, clientContact)
-              .input('technical_person', sql.NVarChar, technicalPerson || null)
-              .input('status', sql.NVarChar, status)
-              .input('payment_received', sql.Decimal(14, 2), paymentVal)
-              .input('agent_name', sql.NVarChar, agentName || null)
-              .input('source', sql.NVarChar, source || null)
+        const tx = new sql.Transaction(pool);
+        await tx.begin();
+        try {
+          for (const vr of validatedRows) {
+            await tx.request()
+              .input('demo_date_text', sql.NVarChar, vr.demoDateText)
+              .input('demo_date', sql.Date, vr.demoDate)
+              .input('demo_time_slot', sql.NVarChar, vr.demoTimeSlot)
+              .input('client_name', sql.NVarChar, vr.clientName)
+              .input('client_contact', sql.NVarChar, vr.clientContact)
+              .input('client_type', sql.NVarChar, vr.clientType)
+              .input('technical_person', sql.NVarChar, vr.technicalPerson)
+              .input('status', sql.NVarChar, vr.status)
+              .input('payment_received', sql.Decimal(14, 2), vr.paymentReceived)
+              .input('agent_name', sql.NVarChar, vr.agentName)
+              .input('source', sql.NVarChar, vr.source)
               .input('created_by', sql.UniqueIdentifier, currentUserId)
               .query(`
                 INSERT INTO demos (
-                  demo_date_text, demo_date, demo_time_slot, client_name, client_contact,
+                  demo_date_text, demo_date, demo_time_slot, client_name, client_contact, client_type,
                   technical_person, status, payment_received, agent_name, source, created_by
                 )
                 VALUES (
-                  @demo_date_text, @demo_date, @demo_time_slot, @client_name, @client_contact,
+                  @demo_date_text, @demo_date, @demo_time_slot, @client_name, @client_contact, @client_type,
                   @technical_person, @status, @payment_received, @agent_name, @source, @created_by
                 )
               `);
             importedCount++;
-          } catch (insertErr: any) {
-            errors.push({ row: rowNum, field: 'Database', message: insertErr.message });
           }
+          await tx.commit();
+        } catch (txErr: any) {
+          await tx.rollback().catch(() => {});
+          throw txErr;
         }
+
         await invalidateDemoCache();
       } else if (module.toLowerCase() === 'future-updates') {
         await ensureFutureUpdatesSchema();
@@ -1032,6 +972,7 @@ export class BulkController {
               d.demo_date_text AS [Demo Date & Time],
               d.client_name AS [Client Name],
               d.client_contact AS [Client Contact],
+              ISNULL(d.client_type, '') AS [Client Type],
               ISNULL(d.technical_person, '') AS [Technical Person],
               d.status AS [Status],
               d.payment_received AS [Payment received],

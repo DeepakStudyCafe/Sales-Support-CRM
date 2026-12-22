@@ -43,6 +43,7 @@ interface DemoRecord {
   demo_time_slot?: string | null;
   client_name: string;
   client_contact: string;
+  client_type?: string | null;
   technical_person?: string | null;
   status: string;
   payment_received?: number | null;
@@ -72,11 +73,13 @@ export default function DemoStatusPage() {
     agentNames: string[];
     sources: string[];
     statuses: string[];
+    clientTypes: string[];
   }>({
     technicalPersons: [],
     agentNames: [],
     sources: [],
     statuses: [],
+    clientTypes: ['Trial', 'New', 'Existing'],
   });
   const [pagination, setPagination] = useState<PaginationMeta>({
     page: 1,
@@ -90,6 +93,7 @@ export default function DemoStatusPage() {
   const [dateFrom, setDateFrom] = useState<string>('');
   const [dateTo, setDateTo] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [clientTypeFilter, setClientTypeFilter] = useState<string>('all');
   const [techFilter, setTechFilter] = useState<string>('all');
   const [agentFilter, setAgentFilter] = useState<string>('all');
   const [sourceFilter, setSourceFilter] = useState<string>('all');
@@ -117,6 +121,7 @@ export default function DemoStatusPage() {
       };
       if (searchQuery.trim()) params.search = searchQuery.trim();
       if (statusFilter !== 'all') params.status = statusFilter;
+      if (clientTypeFilter !== 'all') params.clientType = clientTypeFilter;
       if (techFilter !== 'all') params.technicalPerson = techFilter;
       if (agentFilter !== 'all') params.agentName = agentFilter;
       if (sourceFilter !== 'all') params.source = sourceFilter;
@@ -142,6 +147,7 @@ export default function DemoStatusPage() {
     sortOrder,
     searchQuery,
     statusFilter,
+    clientTypeFilter,
     techFilter,
     agentFilter,
     sourceFilter,
@@ -158,6 +164,7 @@ export default function DemoStatusPage() {
     setDateFrom('');
     setDateTo('');
     setStatusFilter('all');
+    setClientTypeFilter('all');
     setTechFilter('all');
     setAgentFilter('all');
     setSourceFilter('all');
@@ -238,6 +245,7 @@ export default function DemoStatusPage() {
   const activeFilterCount = [
     datePreset !== 'all',
     statusFilter !== 'all',
+    clientTypeFilter !== 'all',
     techFilter !== 'all',
     agentFilter !== 'all',
     sourceFilter !== 'all',
@@ -288,11 +296,29 @@ export default function DemoStatusPage() {
       key: 'client_name',
       header: 'Client Name',
       sortable: true,
-      cell: (row) => (
-        <span className="font-semibold text-foreground whitespace-nowrap">
-          {row.client_name}
-        </span>
-      ),
+      cell: (row) => {
+        const typeKey = (row.client_type || '').trim().toLowerCase();
+        const typeTone =
+          typeKey === 'trial'
+            ? 'text-amber-700 bg-amber-50/80 border-amber-200/80 dark:text-amber-300 dark:bg-amber-950/40 dark:border-amber-800/60'
+            : typeKey === 'existing'
+              ? 'text-violet-700 bg-violet-50/80 border-violet-200/80 dark:text-violet-300 dark:bg-violet-950/40 dark:border-violet-800/60'
+              : 'text-sky-700 bg-sky-50/80 border-sky-200/80 dark:text-sky-300 dark:bg-sky-950/40 dark:border-sky-800/60';
+        return (
+          <div className="flex items-center whitespace-nowrap gap-2">
+            <span className="font-semibold text-foreground">
+              {row.client_name}
+            </span>
+            {row.client_type && (
+              <span
+                className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-semibold tracking-wide leading-none ${typeTone}`}
+              >
+                {row.client_type}
+              </span>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: 'client_contact',
@@ -537,6 +563,26 @@ export default function DemoStatusPage() {
                 ).map((st) => (
                   <SelectItem key={st} value={st}>
                     {st}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            <Select
+              value={clientTypeFilter}
+              onValueChange={(v) => {
+                setClientTypeFilter(v);
+                setPagination((prev) => ({ ...prev, page: 1 }));
+              }}
+            >
+              <SelectTrigger className="h-8 w-[135px] text-xs bg-background">
+                <SelectValue placeholder="Client Type" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Client Types</SelectItem>
+                {(filterOptions.clientTypes || ['Trial', 'New', 'Existing']).map((ct) => (
+                  <SelectItem key={ct} value={ct}>
+                    {ct}
                   </SelectItem>
                 ))}
               </SelectContent>
