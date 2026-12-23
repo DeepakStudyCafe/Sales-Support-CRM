@@ -211,7 +211,7 @@ export default function RolesAndPermissionsPage() {
               <CardHeader className="pb-3 border-b bg-muted/20 flex flex-row items-center justify-between gap-2">
                 <CardTitle className="text-base uppercase tracking-wider text-xs font-bold text-muted-foreground flex items-center gap-2">
                   <span>
-                    Module: <span className="text-foreground text-sm font-semibold capitalize">{moduleName}</span>
+                    Module: <span className="text-foreground text-sm font-semibold capitalize">{moduleName.replace(/[-_]+/g, ' ')}</span>
                   </span>
                   <Badge variant="secondary" className="text-[11px] font-medium">
                     {grantedCount} / {perms.length} enabled

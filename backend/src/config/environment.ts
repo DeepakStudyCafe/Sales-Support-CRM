@@ -42,6 +42,10 @@ const environmentSchema = z.object({
   IVR_PORTAL_EMAIL: z.string().optional().default(''),
   IVR_PORTAL_PASSWORD: z.string().optional().default(''),
 
+  // External AutomationCafe All Payments Logs API
+  AUTOMATIONCAFE_API_BASE_URL: z.string().optional().default('https://api.automationcafe.ai'),
+  AUTOMATIONCAFE_PAYMENTS_API_KEY: z.string().optional().default(''),
+
   // Email
   SMTP_HOST: z.string().optional().default('smtp.gmail.com'),
   SMTP_PORT: z.string().transform(Number).default('587'),

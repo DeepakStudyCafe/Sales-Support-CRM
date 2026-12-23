@@ -47,6 +47,7 @@ import {
   MonitorPlay,
   ClipboardCheck,
   Rocket,
+  CreditCard,
 } from 'lucide-react';
 
 export interface SubMenuItem {
@@ -123,6 +124,14 @@ export const menuItems: MenuItem[] = [
       { title: 'Customers', href: '/customers', icon: UserCheck, module: 'customers', submodule: 'all' },
       { title: 'Follow-ups', href: '/follow-ups', icon: CalendarCheck, module: 'followups', submodule: 'all' },
     ],
+  },
+  {
+    title: 'All Payments Logs',
+    icon: CreditCard,
+    href: '/all-payments-logs',
+    module: 'all-payments-logs',
+    submodule: 'all',
+    action: 'view',
   },
   {
     title: 'Calling & IVR',
@@ -469,12 +478,19 @@ export function Sidebar({
                     className={cn(
                       "group flex items-center gap-2.5 rounded-xl py-2 text-xs font-semibold tracking-wide transition-all duration-200",
                       isCollapsed ? "justify-center px-2" : "px-2.5",
-                      pathname === item.href
+                      pathname === item.href || (item.href && pathname.startsWith(`${item.href}/`))
                         ? "bg-indigo-600 text-white shadow-sm"
                         : "text-slate-600 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-slate-900 hover:text-slate-900 dark:hover:text-slate-100"
                     )}
                   >
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-100 dark:bg-slate-900">
+                    <span
+                      className={cn(
+                        "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-all duration-200",
+                        pathname === item.href || (item.href && pathname.startsWith(`${item.href}/`))
+                          ? "bg-white/20 text-white"
+                          : "bg-slate-100 dark:bg-slate-900 text-slate-500 dark:text-slate-400 group-hover:bg-indigo-50 group-hover:text-indigo-600 dark:group-hover:bg-indigo-950 dark:group-hover:text-indigo-400"
+                      )}
+                    >
                       <Icon className="h-3.5 w-3.5" />
                     </span>
                     {!isCollapsed && <span className="truncate">{item.title}</span>}

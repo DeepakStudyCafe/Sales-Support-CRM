@@ -6,6 +6,7 @@ import { initializeRedis, closeRedis } from './config/redis';
 import { ensureIvrSchema } from './config/ivrSchema';
 import { ensureDemoSchema } from './config/demoSchema';
 import { ensureFutureUpdatesSchema } from './config/futureUpdatesSchema';
+import { ensureAllPaymentsPermissions } from './config/allPaymentsPermissions';
 import { initializeSocketServer } from './events/socket.server';
 import { initializeQueues, closeQueues } from './jobs/queue.setup';
 import { initializeCampaignWorker, closeCampaignWorker } from './jobs/campaign.worker';
@@ -24,6 +25,7 @@ async function startServer(): Promise<void> {
       await ensureIvrSchema();
       await ensureDemoSchema();
       await ensureFutureUpdatesSchema();
+      await ensureAllPaymentsPermissions();
     } catch (dbErr) {
       logger.warn('⚠️ SQL Server connection failed at startup. Will retry on queries.', {
         error: (dbErr as Error).message,

@@ -2,6 +2,8 @@ import { Router } from 'express';
 import { Request, Response } from 'express';
 import { roleRepository } from '../repositories/role.repository';
 import { authService } from '../services/auth.service';
+import { ensureAllPaymentsPermissions } from '../config/allPaymentsPermissions';
+import { getPool, sql } from '../config/database';
 import { requirePermission } from '../middleware/permission.middleware';
 import { sendSuccess, sendError } from '../utils/response';
 import { z } from 'zod';
@@ -16,15 +18,20 @@ router.get('/', (req: Request, res: Response) => {
 });
 
 // Get all permissions
-router.get('/permissions', requirePermission('users', 'permissions', 'view'), (req: Request, res: Response) => {
-  roleRepository.getAllPermissions()
-    .then(perms => sendSuccess(res, perms))
-    .catch(err => sendError(res, (err as Error).message, 500));
+router.get('/permissions', requirePermission('users', 'permissions', 'view'), async (_req: Request, res: Response) => {
+  try {
+    await ensureAllPaymentsPermissions();
+    const perms = await roleRepository.getAllPermissions();
+    sendSuccess(res, perms);
+  } catch (err) {
+    sendError(res, (err as Error).message, 500);
+  }
 });
 
 // Get permission matrix
 router.get('/matrix', requirePermission('users', 'permissions', 'view'), async (req: Request, res: Response) => {
   try {
+    await ensureAllPaymentsPermissions();
     const matrix = await roleRepository.getFullPermissionMatrix();
     sendSuccess(res, matrix);
   } catch (err) {
@@ -67,8 +74,25 @@ router.put('/:roleId/permissions', requirePermission('users', 'permissions', 'ed
   try {
     await roleRepository.setRolePermissions(req.params.roleId, parsed.data.permissions);
 
-    // Note: Permission cache for all users of this role will be cleared on next request
-    // For immediate effect, we'd need to track users by role and clear each
+    // Clear cached permissions for users holding this role so RBAC updates take effect immediately
+    try {
+      const pool = getPool();
+      const usersRes = await pool
+        .request()
+        .input('roleId', sql.UniqueIdentifier, req.params.roleId)
+        .query<{ id: string }>('SELECT id FROM users WHERE role_id = @roleId AND deleted_at IS NULL');
+      const { getRedis } = await import('../config/redis');
+      const redis = getRedis();
+      await Promise.all(
+        (usersRes.recordset || []).flatMap((u) => [
+          authService.clearPermissionCache(u.id),
+          redis.del(`permissions:${u.id}`).catch(() => {}),
+        ])
+      );
+    } catch {
+      // Non-fatal if cache clear fails
+    }
+
     sendSuccess(res, null, 'Permissions updated successfully');
   } catch (err) {
     sendError(res, (err as Error).message, 500);
