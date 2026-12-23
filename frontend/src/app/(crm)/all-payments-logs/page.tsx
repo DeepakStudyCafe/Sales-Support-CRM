@@ -80,20 +80,27 @@ interface GatewayOption {
 
 const DEFAULT_GATEWAYS = ['AutomationCafe', 'BannerBuddy', 'StudyCafe', 'CodeCamp', 'LearnLoop'];
 
-const GATEWAY_BADGE_MAP: Record<string, string> = {
-  automationcafe: 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800/70',
-  bannerbuddy: 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/50 dark:text-purple-300 dark:border-purple-800/70',
-  studycafe: 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800/70',
-  codecamp: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/70',
-  learnloop: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/70',
-};
-
-const STATUS_BADGE_MAP: Record<string, string> = {
-  captured: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800',
-  success: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800',
-  failed: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800',
-  refunded: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800',
-  created: 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800',
+const STATUS_PILL_MAP: Record<string, { pill: string; dot: string }> = {
+  captured: {
+    pill: 'bg-emerald-50 text-emerald-700 border-emerald-200/80 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800',
+    dot: 'bg-emerald-500',
+  },
+  success: {
+    pill: 'bg-emerald-50 text-emerald-700 border-emerald-200/80 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800',
+    dot: 'bg-emerald-500',
+  },
+  failed: {
+    pill: 'bg-rose-50 text-rose-700 border-rose-200/80 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800',
+    dot: 'bg-rose-500',
+  },
+  refunded: {
+    pill: 'bg-amber-50 text-amber-700 border-amber-200/80 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800',
+    dot: 'bg-amber-500',
+  },
+  created: {
+    pill: 'bg-sky-50 text-sky-700 border-sky-200/80 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800',
+    dot: 'bg-sky-500',
+  },
 };
 
 function getIstDateIso(offsetDays = 0): string {
@@ -128,6 +135,14 @@ function formatCompactInr(amount?: number | null): string {
   return `${sign}₹${abs.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
 }
 
+function formatAmountDigits(amount?: number | null): string {
+  const num = Number(amount || 0);
+  return new Intl.NumberFormat('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(Number.isFinite(num) ? num : 0);
+}
+
 function formatPaymentDateParts(rawDate?: string | null): { dateStr: string; timeStr: string } {
   if (!rawDate) return { dateStr: '-', timeStr: '' };
   const d = new Date(rawDate);
@@ -146,7 +161,7 @@ function formatPaymentDateParts(rawDate?: string | null): { dateStr: string; tim
     hour12: true,
   })
     .format(d)
-    .toLowerCase();
+    .toUpperCase();
   return { dateStr, timeStr };
 }
 
@@ -614,7 +629,7 @@ export default function AllPaymentsLogsPage() {
   })();
 
   return (
-    <div className="space-y-4 pb-8">
+    <div className="space-y-4">
       <PageHeader
         title="All Payments Logs"
         subtitle="Live Razorpay transactions, gateway revenue summaries, and real-time sync"
@@ -644,7 +659,7 @@ export default function AllPaymentsLogsPage() {
       {canViewSummary && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
           {/* 1. Total Transactions */}
-          <Card className="border-slate-200/80 dark:border-slate-800 border-t-[3px] border-t-indigo-500 bg-card shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <Card className="border-slate-200/80 dark:border-slate-800 bg-card shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
             <CardContent className="p-4">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
@@ -670,7 +685,7 @@ export default function AllPaymentsLogsPage() {
           </Card>
 
           {/* 2. Success / Paid Orders */}
-          <Card className="border-slate-200/80 dark:border-slate-800 border-t-[3px] border-t-blue-500 bg-card shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <Card className="border-slate-200/80 dark:border-slate-800 bg-card shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
             <CardContent className="p-4">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
@@ -698,7 +713,7 @@ export default function AllPaymentsLogsPage() {
           {/* 3. Refunds Issued */}
           <Card
             title={summary ? formatFullInr(summary.RefundedAmount) : undefined}
-            className="border-slate-200/80 dark:border-slate-800 border-t-[3px] border-t-amber-500 bg-card shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+            className="border-slate-200/80 dark:border-slate-800 bg-card shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
           >
             <CardContent className="p-4">
               <div className="flex items-start justify-between gap-2">
@@ -725,7 +740,7 @@ export default function AllPaymentsLogsPage() {
           </Card>
 
           {/* 4. Failed / Drop-offs */}
-          <Card className="border-slate-200/80 dark:border-slate-800 border-t-[3px] border-t-rose-500 bg-card shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <Card className="border-slate-200/80 dark:border-slate-800 bg-card shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
             <CardContent className="p-4">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
@@ -753,7 +768,7 @@ export default function AllPaymentsLogsPage() {
           {/* 5. Total Revenue */}
           <Card
             title={summary ? formatFullInr(summary.TotalRevenue) : undefined}
-            className="border-slate-200/80 dark:border-slate-800 border-t-[3px] border-t-emerald-500 bg-card shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+            className="border-slate-200/80 dark:border-slate-800 bg-card shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
           >
             <CardContent className="p-4">
               <div className="flex items-start justify-between gap-2">
@@ -782,7 +797,7 @@ export default function AllPaymentsLogsPage() {
       )}
 
       {/* Action Toolbar, Search & Expandable Filter Panel */}
-      <Card className="border-slate-200/80 dark:border-slate-800 bg-card shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+      <Card className="border-slate-200/80 dark:border-slate-800 bg-card shadow-none hover:shadow-none">
         <CardContent className="p-3.5 space-y-3">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
             {/* Left: Search Form + Filters Toggle + Clear */}
@@ -808,7 +823,7 @@ export default function AllPaymentsLogsPage() {
                     </button>
                   )}
                 </div>
-                <Button type="submit" size="sm" variant="secondary" className="h-9 px-3 text-xs font-medium">
+                <Button type="submit" size="sm" className="h-9 px-3.5 text-xs font-medium bg-blue-600 hover:bg-blue-700 text-white">
                   Search
                 </Button>
               </form>
@@ -1012,12 +1027,12 @@ export default function AllPaymentsLogsPage() {
       <Card className="relative overflow-hidden border-slate-200/80 dark:border-slate-800 bg-card shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
         {/* Subtle top progress bar during background refetch / sync */}
         {(isFetching || isSyncing) && (
-          <div className="absolute top-0 left-0 right-0 h-0.5 bg-indigo-100 dark:bg-indigo-950 overflow-hidden z-20">
-            <div className="h-full w-1/3 bg-indigo-600 animate-[pulse_1s_ease-in-out_infinite] rounded-full" />
+          <div className="absolute top-0 left-0 right-0 h-0.5 bg-blue-100 dark:bg-blue-950 overflow-hidden z-20">
+            <div className="h-full w-full bg-blue-600 animate-pulse" />
           </div>
         )}
 
-        <div className="overflow-x-auto min-h-[420px] max-h-[calc(100vh-260px)] overflow-y-auto">
+        <div className="overflow-x-auto h-[calc(100vh-235px)] min-h-[520px] overflow-y-auto">
           <table className="w-full text-xs text-left border-collapse">
             <thead className="sticky top-0 z-10 bg-slate-50/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-border/80 text-[11px] uppercase tracking-wider text-muted-foreground">
               <tr>
@@ -1032,13 +1047,13 @@ export default function AllPaymentsLogsPage() {
                     className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
                   />
                 </th>
-                <th className="px-3 py-3 font-semibold whitespace-nowrap">Gateway</th>
-                <th className="px-3 py-3 font-semibold whitespace-nowrap">Payment &amp; Order ID</th>
-                <th className="px-3 py-3 font-semibold whitespace-nowrap">Amount</th>
-                <th className="px-3 py-3 font-semibold whitespace-nowrap">Customer Contact</th>
-                <th className="px-3 py-3 font-semibold whitespace-nowrap">Status</th>
-                <th className="px-3 py-3 font-semibold whitespace-nowrap">Date &amp; Time</th>
-                <th className="px-3 py-3 font-semibold text-right whitespace-nowrap">Actions</th>
+                <th className="px-3.5 py-3 font-semibold whitespace-nowrap">Gateway</th>
+                <th className="px-3.5 py-3 font-semibold whitespace-nowrap">Payment &amp; Order ID</th>
+                <th className="px-3.5 py-3 font-semibold whitespace-nowrap">Amount</th>
+                <th className="px-3.5 py-3 font-semibold whitespace-nowrap">Customer Contact</th>
+                <th className="px-3.5 py-3 font-semibold whitespace-nowrap">Status</th>
+                <th className="px-3.5 py-3 font-semibold whitespace-nowrap">Date &amp; Time</th>
+                <th className="px-3.5 py-3 font-semibold text-right whitespace-nowrap">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border/60">
@@ -1065,15 +1080,11 @@ export default function AllPaymentsLogsPage() {
               ) : (
                 rows.map((row) => {
                   const isSelected = selectedIds.includes(row.Id);
-                  const gwKey = String(row.Gateway || '').toLowerCase().trim();
-                  const gwCls =
-                    GATEWAY_BADGE_MAP[gwKey] ||
-                    'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700';
-
                   const statusKey = String(row.Status || '').toLowerCase().trim();
-                  const statusCls =
-                    STATUS_BADGE_MAP[statusKey] ||
-                    'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700';
+                  const statusStyle = STATUS_PILL_MAP[statusKey] || {
+                    pill: 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
+                    dot: 'bg-slate-400',
+                  };
 
                   const customerName = resolveCustomerName(row);
                   const { dateStr, timeStr } = formatPaymentDateParts(row.PaymentDate || row.CreatedAt);
@@ -1082,33 +1093,33 @@ export default function AllPaymentsLogsPage() {
                     <tr
                       key={row.Id}
                       className={cn(
-                        'transition-colors hover:bg-muted/35',
+                        'transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-900/50',
                         isSelected && 'bg-indigo-50/40 dark:bg-indigo-950/20'
                       )}
                     >
                       {/* Checkbox */}
-                      <td className="px-3 py-3 text-center align-top">
+                      <td className="px-3 py-3 text-center align-middle">
                         <input
                           type="checkbox"
                           checked={isSelected}
                           onChange={() => toggleRowSelect(row.Id)}
                           aria-label={`Select payment ${row.PaymentId || row.Id}`}
-                          className="h-3.5 w-3.5 mt-1 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                          className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
                         />
                       </td>
 
                       {/* Gateway */}
-                      <td className="px-3 py-3 align-top whitespace-nowrap">
-                        <Badge variant="outline" className={cn('text-[11px] font-semibold', gwCls)}>
+                      <td className="px-3.5 py-3.5 align-middle whitespace-nowrap">
+                        <span className="inline-flex items-center px-3 py-1 rounded-lg border border-blue-200/80 bg-blue-50/70 text-blue-700 dark:border-blue-800/70 dark:bg-blue-950/50 dark:text-blue-300 text-[12px] font-semibold">
                           {row.Gateway || '-'}
-                        </Badge>
+                        </span>
                       </td>
 
                       {/* Payment & Order ID */}
-                      <td className="px-3 py-3 align-top whitespace-nowrap">
+                      <td className="px-3.5 py-3.5 align-middle whitespace-nowrap">
                         <div className="flex flex-col gap-0.5">
                           <div className="group/copy flex items-center gap-1.5">
-                            <span className="font-mono font-semibold text-foreground">
+                            <span className="font-semibold text-slate-800 dark:text-slate-100 text-[13px] tracking-[-0.01em]">
                               {row.PaymentId || '-'}
                             </span>
                             {row.PaymentId && (
@@ -1116,24 +1127,24 @@ export default function AllPaymentsLogsPage() {
                                 type="button"
                                 onClick={() => handleCopy(row.PaymentId, `pay:${row.Id}`, 'Payment ID')}
                                 title="Copy Payment ID"
-                                className="opacity-0 group-hover/copy:opacity-100 focus:opacity-100 p-0.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-opacity"
+                                className="opacity-0 group-hover/copy:opacity-100 focus:opacity-100 p-0.5 rounded hover:bg-muted text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-opacity"
                               >
                                 {copiedKey === `pay:${row.Id}` ? (
-                                  <Check className="h-3 w-3 text-emerald-600" />
+                                  <Check className="h-3.5 w-3.5 text-emerald-600" />
                                 ) : (
-                                  <Copy className="h-3 w-3" />
+                                  <Copy className="h-3.5 w-3.5" />
                                 )}
                               </button>
                             )}
                           </div>
                           {row.OrderId && (
-                            <div className="group/order flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                              <span className="font-mono">{row.OrderId}</span>
+                            <div className="group/order flex items-center gap-1.5 text-[11.5px] font-normal text-slate-400 dark:text-slate-500">
+                              <span>{row.OrderId}</span>
                               <button
                                 type="button"
                                 onClick={() => handleCopy(row.OrderId, `ord:${row.Id}`, 'Order ID')}
                                 title="Copy Order ID"
-                                className="opacity-0 group-hover/order:opacity-100 focus:opacity-100 p-0.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-opacity"
+                                className="opacity-0 group-hover/order:opacity-100 focus:opacity-100 p-0.5 rounded hover:bg-muted text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-opacity"
                               >
                                 {copiedKey === `ord:${row.Id}` ? (
                                   <Check className="h-3 w-3 text-emerald-600" />
@@ -1147,13 +1158,14 @@ export default function AllPaymentsLogsPage() {
                       </td>
 
                       {/* Amount + Method */}
-                      <td className="px-3 py-3 align-top whitespace-nowrap">
-                        <div className="flex flex-col items-start gap-1">
-                          <span className="font-mono font-bold text-foreground tabular-nums text-[13px]">
-                            {formatFullInr(row.Amount)}
+                      <td className="px-3.5 py-3.5 align-middle whitespace-nowrap">
+                        <div className="flex flex-col items-start gap-0.5">
+                          <span className="font-bold tabular-nums text-[14px] text-slate-900 dark:text-slate-100">
+                            <span className="text-emerald-600 dark:text-emerald-400 mr-0.5">₹</span>
+                            {formatAmountDigits(row.Amount)}
                           </span>
                           {row.Method && (
-                            <span className="inline-flex items-center px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground leading-none">
+                            <span className="text-[10.5px] font-medium uppercase tracking-wide text-slate-400 dark:text-slate-500 leading-none">
                               {row.Method}
                             </span>
                           )}
@@ -1161,60 +1173,60 @@ export default function AllPaymentsLogsPage() {
                       </td>
 
                       {/* Customer Contact */}
-                      <td className="px-3 py-3 align-top">
-                        <div className="flex flex-col gap-0.5 min-w-[190px]">
+                      <td className="px-3.5 py-3.5 align-middle">
+                        <div className="flex flex-col gap-1 min-w-[205px]">
                           {customerName && (
-                            <div className="group/cn flex items-center gap-1.5">
-                              <User className="h-3 w-3 text-muted-foreground shrink-0" />
-                              <span className="font-semibold text-foreground truncate max-w-[200px]">
+                            <div className="group/cn flex items-center gap-1.5 text-[13px]">
+                              <User className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                              <span className="font-semibold text-slate-900 dark:text-slate-100 truncate max-w-[220px]">
                                 {customerName}
                               </span>
                               <button
                                 type="button"
                                 onClick={() => handleCopy(customerName, `cname:${row.Id}`, 'Customer Name')}
                                 title="Copy Name"
-                                className="opacity-0 group-hover/cn:opacity-100 focus:opacity-100 p-0.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-opacity"
+                                className="opacity-0 group-hover/cn:opacity-100 focus:opacity-100 p-0.5 rounded hover:bg-muted text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-opacity"
                               >
                                 {copiedKey === `cname:${row.Id}` ? (
-                                  <Check className="h-3 w-3 text-emerald-600" />
+                                  <Check className="h-3.5 w-3.5 text-emerald-600" />
                                 ) : (
-                                  <Copy className="h-3 w-3" />
+                                  <Copy className="h-3.5 w-3.5" />
                                 )}
                               </button>
                             </div>
                           )}
                           {row.CustomerEmail && (
-                            <div className="group/em flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                              <Mail className="h-3 w-3 shrink-0" />
-                              <span className="truncate max-w-[210px]">{row.CustomerEmail}</span>
+                            <div className="group/em flex items-center gap-1.5 text-[12.5px] font-normal text-slate-600 dark:text-slate-300">
+                              <Mail className="h-3.5 w-3.5 text-blue-500 shrink-0" />
+                              <span className="truncate max-w-[220px]">{row.CustomerEmail}</span>
                               <button
                                 type="button"
                                 onClick={() => handleCopy(row.CustomerEmail, `email:${row.Id}`, 'Email')}
                                 title="Copy Email"
-                                className="opacity-0 group-hover/em:opacity-100 focus:opacity-100 p-0.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-opacity"
+                                className="opacity-0 group-hover/em:opacity-100 focus:opacity-100 p-0.5 rounded hover:bg-muted text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-opacity"
                               >
                                 {copiedKey === `email:${row.Id}` ? (
-                                  <Check className="h-3 w-3 text-emerald-600" />
+                                  <Check className="h-3.5 w-3.5 text-emerald-600" />
                                 ) : (
-                                  <Copy className="h-3 w-3" />
+                                  <Copy className="h-3.5 w-3.5" />
                                 )}
                               </button>
                             </div>
                           )}
                           {row.CustomerContact && (
-                            <div className="group/ph flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                              <Phone className="h-3 w-3 shrink-0" />
-                              <span className="font-mono">{row.CustomerContact}</span>
+                            <div className="group/ph flex items-center gap-1.5 text-[12.5px] font-normal text-slate-600 dark:text-slate-300">
+                              <Phone className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                              <span>{row.CustomerContact}</span>
                               <button
                                 type="button"
                                 onClick={() => handleCopy(row.CustomerContact, `phone:${row.Id}`, 'Phone')}
                                 title="Copy Phone"
-                                className="opacity-0 group-hover/ph:opacity-100 focus:opacity-100 p-0.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-opacity"
+                                className="opacity-0 group-hover/ph:opacity-100 focus:opacity-100 p-0.5 rounded hover:bg-muted text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-opacity"
                               >
                                 {copiedKey === `phone:${row.Id}` ? (
-                                  <Check className="h-3 w-3 text-emerald-600" />
+                                  <Check className="h-3.5 w-3.5 text-emerald-600" />
                                 ) : (
-                                  <Copy className="h-3 w-3" />
+                                  <Copy className="h-3.5 w-3.5" />
                                 )}
                               </button>
                             </div>
@@ -1226,18 +1238,24 @@ export default function AllPaymentsLogsPage() {
                       </td>
 
                       {/* Status */}
-                      <td className="px-3 py-3 align-top whitespace-nowrap">
-                        <Badge variant="outline" className={cn('capitalize font-semibold text-[11px]', statusCls)}>
+                      <td className="px-3.5 py-3.5 align-middle whitespace-nowrap">
+                        <span
+                          className={cn(
+                            'inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[12px] font-semibold lowercase',
+                            statusStyle.pill
+                          )}
+                        >
+                          <span className={cn('h-1.5 w-1.5 rounded-full shrink-0', statusStyle.dot)} />
                           {row.Status || 'unknown'}
-                        </Badge>
+                        </span>
                       </td>
 
                       {/* Date & Time */}
-                      <td className="px-3 py-3 align-top whitespace-nowrap">
-                        <div className="flex flex-col leading-tight">
-                          <span className="font-medium text-foreground">{dateStr}</span>
+                      <td className="px-3.5 py-3.5 align-middle whitespace-nowrap">
+                        <div className="flex flex-col leading-tight gap-0.5">
+                          <span className="text-[12.5px] font-medium text-slate-700 dark:text-slate-200">{dateStr}</span>
                           {timeStr && (
-                            <span className="text-[11px] font-mono text-muted-foreground mt-0.5">
+                            <span className="text-[11.5px] font-normal text-slate-400 dark:text-slate-500">
                               {timeStr}
                             </span>
                           )}
@@ -1245,15 +1263,15 @@ export default function AllPaymentsLogsPage() {
                       </td>
 
                       {/* Actions */}
-                      <td className="px-3 py-3 align-top text-right whitespace-nowrap">
+                      <td className="px-3.5 py-3.5 align-middle text-right whitespace-nowrap">
                         <Button
                           type="button"
-                          variant="outline"
+                          variant="ghost"
                           size="sm"
                           onClick={() => setRawModalRow(row)}
-                          className="h-7 px-2.5 text-[11px] gap-1"
+                          className="h-7 px-3 rounded-full bg-blue-50/80 hover:bg-blue-100 text-blue-600 hover:text-blue-700 border border-blue-200/70 dark:bg-blue-950/50 dark:hover:bg-blue-950/80 dark:text-blue-300 dark:border-blue-800/60 text-[12px] font-semibold gap-1.5"
                         >
-                          <Eye className="h-3 w-3" />
+                          <Eye className="h-3.5 w-3.5" />
                           View Raw
                         </Button>
                       </td>

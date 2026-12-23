@@ -329,7 +329,10 @@ export class AuthService {
   async clearPermissionCache(userId: string): Promise<void> {
     try {
       const redis = getRedis();
-      await redis.del(`perms:${userId}`);
+      await Promise.all([
+        redis.del(`perms:${userId}`),
+        redis.del(`permissions:${userId}`),
+      ]);
     } catch {
       // Ignore cache clear failures
     }

@@ -354,7 +354,7 @@ describe('External All Payments Logs Integration & RBAC', () => {
     );
   });
 
-  it('clamps export limit and ignores malformed numeric/date query params safely', () => {
+  it('clamps export limit, sanitizes numeric ids, and ignores malformed numeric/date query params safely', () => {
     const params = buildAllPaymentsFilterParams({
       page: 0,
       limit: 9999,
@@ -362,16 +362,18 @@ describe('External All Payments Logs Integration & RBAC', () => {
       toDate: '2026-12-21',
       minAmount: -5,
       maxAmount: '5000',
+      ids: '12,notanid,34,56;DROP TABLE',
     });
 
     expect(params).toEqual({
       limit: 200,
       toDate: '2026-12-21',
       maxAmount: 5000,
+      ids: '12,34',
     });
   });
 
-  it('never leaks API key on upstream 401/500 failure', async () => {
+  it('never leaks API key on upstream 401/500 failure or echoed error bodies', async () => {
     mockAxiosGet.mockRejectedValueOnce({
       isAxiosError: true,
       message: 'Request failed with status code 401',
@@ -382,6 +384,17 @@ describe('External All Payments Logs Integration & RBAC', () => {
 
     await expect(allPaymentsService.getPayments({ page: 1 })).rejects.toThrow(
       'External Payments API authentication failed on server configuration.'
+    );
+
+    mockAxiosGet.mockRejectedValueOnce({
+      isAxiosError: true,
+      message: 'Upstream failed with test-secret-api-key-never-leak',
+      response: { status: 500, data: { message: 'Bad key test-secret-api-key-never-leak' } },
+    });
+    jest.spyOn(require('axios'), 'isAxiosError').mockReturnValueOnce(true);
+
+    await expect(allPaymentsService.getPayments({ page: 1 })).rejects.toThrow(
+      'Bad key [REDACTED]'
     );
   });
 });

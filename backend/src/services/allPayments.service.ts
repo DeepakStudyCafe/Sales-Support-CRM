@@ -95,13 +95,13 @@ export function buildAllPaymentsFilterParams(query: AllPaymentsQuery): Record<st
     if (Number.isFinite(l) && l >= 1) params.limit = Math.min(200, Math.floor(l));
   }
   if (query.gateway && String(query.gateway).trim()) {
-    params.gateway = String(query.gateway).trim();
+    params.gateway = String(query.gateway).trim().slice(0, 60);
   }
   if (query.status && String(query.status).trim()) {
-    params.status = String(query.status).trim();
+    params.status = String(query.status).trim().slice(0, 40);
   }
   if (query.search && String(query.search).trim()) {
-    params.search = String(query.search).trim();
+    params.search = String(query.search).trim().slice(0, 120);
   }
   if (query.fromDate && /^\d{4}-\d{2}-\d{2}$/.test(String(query.fromDate).trim())) {
     params.fromDate = String(query.fromDate).trim();
@@ -118,16 +118,27 @@ export function buildAllPaymentsFilterParams(query: AllPaymentsQuery): Record<st
     if (Number.isFinite(max) && max >= 0) params.maxAmount = max;
   }
   if (query.format && String(query.format).trim()) {
-    params.format = String(query.format).trim().toLowerCase();
+    params.format = String(query.format).trim().toLowerCase() === 'csv' ? 'csv' : 'json';
   }
   if (query.ids && String(query.ids).trim()) {
-    params.ids = String(query.ids).trim();
+    const safeIds = String(query.ids)
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => /^\d+$/.test(s));
+    if (safeIds.length > 0) {
+      params.ids = safeIds.join(',');
+    }
   }
 
   return params;
 }
 
-function handleUpstreamError(error: unknown, operation: string): never {
+function scrubSecret(text: string, secret?: string): string {
+  if (!secret || !text) return text;
+  return text.split(secret).join('[REDACTED]');
+}
+
+function handleUpstreamError(error: unknown, operation: string, apiKey?: string): never {
   if (error instanceof AllPaymentsConfigError || error instanceof AllPaymentsUpstreamError) {
     throw error;
   }
@@ -135,11 +146,12 @@ function handleUpstreamError(error: unknown, operation: string): never {
   if (axios.isAxiosError(error)) {
     const axiosErr = error as AxiosError<any>;
     const upstreamStatus = axiosErr.response?.status;
-    const upstreamMessage =
+    const rawMsg =
       (typeof axiosErr.response?.data?.message === 'string' && axiosErr.response.data.message) ||
       (typeof axiosErr.response?.data?.error === 'string' && axiosErr.response.data.error) ||
       axiosErr.message ||
       'Upstream payment logs service request failed';
+    const upstreamMessage = scrubSecret(rawMsg, apiKey);
 
     logger.error('AutomationCafe All Payments upstream request failed', {
       operation,
@@ -163,7 +175,7 @@ function handleUpstreamError(error: unknown, operation: string): never {
     throw new AllPaymentsUpstreamError(upstreamMessage, 502);
   }
 
-  const msg = (error as Error)?.message || 'Failed to contact External Payments API';
+  const msg = scrubSecret((error as Error)?.message || 'Failed to contact External Payments API', apiKey);
   logger.error('Unexpected error in AllPaymentsService', { operation, message: msg });
   throw new AllPaymentsUpstreamError(msg, 502);
 }
@@ -204,7 +216,7 @@ export class AllPaymentsService {
       });
       return res.data;
     } catch (err) {
-      handleUpstreamError(err, 'getPayments');
+      handleUpstreamError(err, 'getPayments', apiKey);
     }
   }
 
@@ -234,7 +246,7 @@ export class AllPaymentsService {
       });
       return res.data;
     } catch (err) {
-      handleUpstreamError(err, 'getSummary');
+      handleUpstreamError(err, 'getSummary', apiKey);
     }
   }
 
@@ -268,7 +280,7 @@ export class AllPaymentsService {
       });
       return { format, payload: res.data };
     } catch (err) {
-      handleUpstreamError(err, 'exportPayments');
+      handleUpstreamError(err, 'exportPayments', apiKey);
     }
   }
 
@@ -299,7 +311,7 @@ export class AllPaymentsService {
       });
       return res.data;
     } catch (err) {
-      handleUpstreamError(err, 'syncPayments');
+      handleUpstreamError(err, 'syncPayments', apiKey);
     }
   }
 
@@ -330,7 +342,7 @@ export class AllPaymentsService {
         }))
         .filter((item: SafeGatewayOption) => item.id.length > 0);
     } catch (err) {
-      handleUpstreamError(err, 'getGateways');
+      handleUpstreamError(err, 'getGateways', apiKey);
     }
   }
 }
