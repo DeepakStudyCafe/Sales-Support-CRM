@@ -48,6 +48,9 @@ import {
   ClipboardCheck,
   Rocket,
   CreditCard,
+  MonitorSmartphone,
+  FileSpreadsheet,
+  Handshake,
 } from 'lucide-react';
 
 export interface SubMenuItem {
@@ -92,29 +95,23 @@ export const menuItems: MenuItem[] = [
     ],
   },
   {
-    title: 'Future Updates',
-    icon: Rocket,
-    module: 'future_updates',
-    children: [
-      { title: 'All Updates', href: '/future-updates', icon: ClipboardCheck, module: 'future_updates', submodule: 'all' },
-      { title: 'Add Update', href: '/future-updates/create', icon: PlusCircle, module: 'future_updates', submodule: 'all', action: 'create' },
-    ],
-  },
-  {
     title: 'User Management',
     icon: Users,
-    module: 'users',
-    children: [
-      { title: 'All Users', href: '/users', icon: Users, module: 'users', submodule: 'all' },
-      { title: 'Create Admin', href: '/users/create-admin', icon: ShieldCheck, module: 'users', submodule: 'all', action: 'create' },
-      { title: 'Create Sales User', href: '/users/create-sales', icon: UserPlus, module: 'users', submodule: 'all', action: 'create' },
-      { title: 'Create Support User', href: '/users/create-support', icon: PlusCircle, module: 'users', submodule: 'all', action: 'create' },
-      { title: 'Teams & Departments', href: '/users/teams', icon: Building2, module: 'users', submodule: 'teams' },
-      { title: 'Roles & Permissions', href: '/users/roles-permissions', icon: SlidersHorizontal, module: 'users', submodule: 'permissions' },
-    ],
+    href: '/ac-users',
+    module: 'external-users',
+    submodule: 'all',
+    action: 'view',
   },
   {
-    title: 'Sales',
+    title: 'All Payments Logs',
+    icon: CreditCard,
+    href: '/all-payments-logs',
+    module: 'all-payments-logs',
+    submodule: 'all',
+    action: 'view',
+  },
+  {
+    title: 'Sales Management',
     icon: Briefcase,
     module: 'leads',
     children: [
@@ -124,14 +121,6 @@ export const menuItems: MenuItem[] = [
       { title: 'Customers', href: '/customers', icon: UserCheck, module: 'customers', submodule: 'all' },
       { title: 'Follow-ups', href: '/follow-ups', icon: CalendarCheck, module: 'followups', submodule: 'all' },
     ],
-  },
-  {
-    title: 'All Payments Logs',
-    icon: CreditCard,
-    href: '/all-payments-logs',
-    module: 'all-payments-logs',
-    submodule: 'all',
-    action: 'view',
   },
   {
     title: 'Calling & IVR',
@@ -154,6 +143,60 @@ export const menuItems: MenuItem[] = [
     ],
   },
   {
+    title: 'Support Management',
+    icon: Headphones,
+    module: 'tickets',
+    children: [
+      { title: 'Tickets Hub', href: '/tickets', icon: Ticket, module: 'tickets', submodule: 'all' },
+    ],
+  },
+  {
+    title: 'Future Updates',
+    icon: Rocket,
+    module: 'future_updates',
+    children: [
+      { title: 'All Updates', href: '/future-updates', icon: ClipboardCheck, module: 'future_updates', submodule: 'all' },
+      { title: 'Add Update', href: '/future-updates/create', icon: PlusCircle, module: 'future_updates', submodule: 'all', action: 'create' },
+    ],
+  },
+  {
+    title: 'Agent Management',
+    icon: Users,
+    module: 'users',
+    children: [
+      { title: 'All Users', href: '/users', icon: Users, module: 'users', submodule: 'all' },
+      { title: 'Create Admin', href: '/users/create-admin', icon: ShieldCheck, module: 'users', submodule: 'all', action: 'create' },
+      { title: 'Create Sales User', href: '/users/create-sales', icon: UserPlus, module: 'users', submodule: 'all', action: 'create' },
+      { title: 'Create Support User', href: '/users/create-support', icon: PlusCircle, module: 'users', submodule: 'all', action: 'create' },
+      { title: 'Teams & Departments', href: '/users/teams', icon: Building2, module: 'users', submodule: 'teams' },
+      { title: 'Roles & Permissions', href: '/users/roles-permissions', icon: SlidersHorizontal, module: 'users', submodule: 'permissions' },
+    ],
+  },
+  {
+    title: 'Device Management',
+    icon: MonitorSmartphone,
+    href: '/ac-devices',
+    module: 'external-devices',
+    submodule: 'all',
+    action: 'view',
+  },
+  {
+    title: 'Tally Enquire',
+    icon: FileSpreadsheet,
+    href: '/tally-enquire',
+    module: 'tally-enquire',
+    submodule: 'all',
+    action: 'view',
+  },
+  {
+    title: 'Partner Enquire',
+    icon: Handshake,
+    href: '/partner-enquire',
+    module: 'partner-enquire',
+    submodule: 'all',
+    action: 'view',
+  },
+  {
     title: 'Follow-ups & Tasks',
     icon: CalendarCheck,
     module: 'followups',
@@ -172,14 +215,6 @@ export const menuItems: MenuItem[] = [
     children: [
       { title: 'All Customers', href: '/customers', icon: Users, module: 'customers', submodule: 'all' },
       { title: 'Client 360 View', href: '/contact-360', icon: Sparkles, module: 'customers', submodule: 'all' },
-    ],
-  },
-  {
-    title: 'Support',
-    icon: Headphones,
-    module: 'tickets',
-    children: [
-      { title: 'Tickets Hub', href: '/tickets', icon: Ticket, module: 'tickets', submodule: 'all' },
     ],
   },
   {
@@ -428,7 +463,7 @@ export function Sidebar({
               });
 
             return (
-              <div key={item.title} className="mb-0.5">
+              <div key={`${item.module}-${item.title}`} className="mb-0.5">
                 {hasChildren ? (
                   <button
                     type="button"

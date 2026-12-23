@@ -3,6 +3,7 @@ import { Request, Response } from 'express';
 import { roleRepository } from '../repositories/role.repository';
 import { authService } from '../services/auth.service';
 import { ensureAllPaymentsPermissions } from '../config/allPaymentsPermissions';
+import { ensureExternalCrmPermissions } from '../config/externalCrmPermissions';
 import { getPool, sql } from '../config/database';
 import { requirePermission } from '../middleware/permission.middleware';
 import { sendSuccess, sendError } from '../utils/response';
@@ -20,7 +21,7 @@ router.get('/', (req: Request, res: Response) => {
 // Get all permissions
 router.get('/permissions', requirePermission('users', 'permissions', 'view'), async (_req: Request, res: Response) => {
   try {
-    await ensureAllPaymentsPermissions();
+    await Promise.all([ensureAllPaymentsPermissions(), ensureExternalCrmPermissions()]);
     const perms = await roleRepository.getAllPermissions();
     sendSuccess(res, perms);
   } catch (err) {
@@ -31,7 +32,7 @@ router.get('/permissions', requirePermission('users', 'permissions', 'view'), as
 // Get permission matrix
 router.get('/matrix', requirePermission('users', 'permissions', 'view'), async (req: Request, res: Response) => {
   try {
-    await ensureAllPaymentsPermissions();
+    await Promise.all([ensureAllPaymentsPermissions(), ensureExternalCrmPermissions()]);
     const matrix = await roleRepository.getFullPermissionMatrix();
     sendSuccess(res, matrix);
   } catch (err) {

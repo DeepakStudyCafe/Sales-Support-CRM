@@ -25,6 +25,9 @@ import contact360Routes from './contact360.routes';
 import demosRoutes from './demos.routes';
 import futureUpdatesRoutes from './futureUpdates.routes';
 import allPaymentsRoutes from './allPayments.routes';
+import externalDevicesRoutes from './externalDevices.routes';
+import externalUsersRoutes from './externalUsers.routes';
+import externalInquiriesRoutes from './externalInquiries.routes';
 
 const router = Router();
 
@@ -49,6 +52,9 @@ router.use('/leads', leadsRoutes);
 router.use('/demos', demosRoutes);
 router.use('/future-updates', futureUpdatesRoutes);
 router.use('/all-payments', allPaymentsRoutes);
+router.use('/external-devices', externalDevicesRoutes);
+router.use('/external-users', externalUsersRoutes);
+router.use('/external-inquiries', externalInquiriesRoutes);
 router.use('/customers', customersRoutes);
 router.use('/opportunities', opportunitiesRoutes);
 router.use('/quotations', quotationsRoutes);

@@ -78,7 +78,7 @@ interface GatewayOption {
   configured: boolean;
 }
 
-const DEFAULT_GATEWAYS = ['AutomationCafe', 'BannerBuddy', 'StudyCafe', 'CodeCamp', 'LearnLoop'];
+const DEFAULT_GATEWAYS = ['AutomationCafe', 'BannerBuddy', 'StudyCafe'];
 
 const STATUS_PILL_MAP: Record<string, { pill: string; dot: string }> = {
   captured: {
