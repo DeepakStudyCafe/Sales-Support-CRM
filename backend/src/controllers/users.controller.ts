@@ -6,6 +6,7 @@ import { sendSuccess, sendError, sendPaginated } from '../utils/response';
 import { getPaginationParams } from '../utils/pagination';
 import { getPool } from '../config/database';
 import { syncLiveIvrAgentsToCrm } from '../services/ivrMasterSync.service';
+import { invalidateDemoCache } from '../utils/demoCache';
 
 const createUserSchema = z.object({
   email: z.string().email(),
@@ -83,6 +84,7 @@ export class UsersController {
     }
     try {
       const result = await userService.createUser({ ...parsed.data, createdBy: req.user.userId });
+      await invalidateDemoCache().catch(() => {});
       sendSuccess(res, result, 'User created successfully', 201);
     } catch (err) {
       sendError(res, (err as Error).message, 400);
@@ -98,6 +100,7 @@ export class UsersController {
     }
     try {
       const user = await userService.updateUser(req.params.id, parsed.data, req.user.userId);
+      await invalidateDemoCache().catch(() => {});
       sendSuccess(res, user, 'User updated successfully');
     } catch (err) {
       sendError(res, (err as Error).message, 400);
@@ -108,6 +111,7 @@ export class UsersController {
     if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
     try {
       const user = await userService.activateUser(req.params.id, req.user.userId);
+      await invalidateDemoCache().catch(() => {});
       sendSuccess(res, user, 'User activated');
     } catch (err) {
       sendError(res, (err as Error).message, 400);
@@ -118,6 +122,7 @@ export class UsersController {
     if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
     try {
       const user = await userService.deactivateUser(req.params.id, req.user.userId);
+      await invalidateDemoCache().catch(() => {});
       sendSuccess(res, user, 'User deactivated');
     } catch (err) {
       sendError(res, (err as Error).message, 400);
@@ -138,6 +143,7 @@ export class UsersController {
     if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
     try {
       await userService.deleteUser(req.params.id, req.user.userId);
+      await invalidateDemoCache().catch(() => {});
       sendSuccess(res, null, 'User deleted successfully');
     } catch (err) {
       sendError(res, (err as Error).message, 400);

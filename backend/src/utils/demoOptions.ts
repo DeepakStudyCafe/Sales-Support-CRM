@@ -95,20 +95,109 @@ export function dedupCanonicalDemoList(values: Array<string | null | undefined>,
 export interface DemoDropdownOptions {
   supportUsers: Array<{ id: string; name: string }>;
   salesUsers: Array<{ id: string; name: string }>;
+  allCrmUsers: Array<{ id: string; name: string; role: string }>;
   sources: string[];
   statuses: string[];
   clientTypes: string[];
   ivrDir: CanonicalAgentEntry[];
 }
 
+/**
+ * Normalize Indian mobile contact to uniform "+91XXXXXXXXXX" (10 digits, zero gaps).
+ * Returns null if the digits cannot be normalized to an exact 10-digit mobile number.
+ */
+export function normalizeDemoClientContact(raw: unknown): string | null {
+  const digits = String(raw ?? '').replace(/\D/g, '');
+  let tenDigits = '';
+  if (digits.length === 10) {
+    tenDigits = digits;
+  } else if (digits.length === 12 && digits.startsWith('91')) {
+    tenDigits = digits.slice(2);
+  } else if (digits.length === 11 && digits.startsWith('0')) {
+    tenDigits = digits.slice(1);
+  } else {
+    return null;
+  }
+  return /^\d{10}$/.test(tenDigits) ? `+91${tenDigits}` : null;
+}
+
+/**
+ * Format any client_contact for uniform table/API display ("+91XXXXXXXXXX" when 10 digits resolve).
+ */
+export function formatDemoClientContact(raw: unknown): string {
+  const normalized = normalizeDemoClientContact(raw);
+  if (normalized) return normalized;
+  return String(raw ?? '').replace(/\s+/g, '').trim();
+}
+
+/**
+ * Resolve a raw person name (e.g. "Mahima", "Rahul patel") dynamically to its exact
+ * CRM Agent Management user full name from `preferredUsers` (or `allCrmUsers`), without hardcoding.
+ */
+export function resolveDemoPersonToCrmName(
+  raw: string | null | undefined,
+  preferredUsers: Array<{ id: string; name: string }>,
+  allCrmUsers: Array<{ id: string; name: string; role?: string }> = [],
+  ivrDir: CanonicalAgentEntry[] = []
+): string | null {
+  const clean = normalizeAgentWhitespace(raw);
+  if (!clean) return null;
+  if (clean.toLowerCase() === 'unassigned') return 'Unassigned';
+
+  const matchInList = (list: Array<{ name: string }>): string | null => {
+    if (!list || list.length === 0) return null;
+    const lower = clean.toLowerCase();
+    const exact = list.find((u) => normalizeAgentWhitespace(u.name).toLowerCase() === lower);
+    if (exact) return exact.name;
+
+    const strippedBrand = lower.replace(/\s+study\s*cafe$/i, '').trim();
+    if (strippedBrand && strippedBrand !== lower) {
+      const brandMatch = list.find((u) => normalizeAgentWhitespace(u.name).toLowerCase() === strippedBrand);
+      if (brandMatch) return brandMatch.name;
+    }
+
+    const firstWord = strippedBrand.split(' ')[0];
+    if (firstWord && firstWord.length >= 3) {
+      const firstMatches = list.filter((u) => {
+        const uFirst = normalizeAgentWhitespace(u.name).toLowerCase().split(' ')[0];
+        return uFirst === firstWord;
+      });
+      if (firstMatches.length === 1) return firstMatches[0].name;
+    }
+    return null;
+  };
+
+  const fromPreferred = matchInList(preferredUsers);
+  if (fromPreferred) return fromPreferred;
+
+  const fromAllCrm = matchInList(allCrmUsers);
+  if (fromAllCrm) return fromAllCrm;
+
+  // Try resolving via IVR alias first, then map back into CRM Agent Management name
+  const ivrCanonical = resolveCanonicalDemoName(clean, ivrDir);
+  if (ivrCanonical && ivrCanonical.toLowerCase() !== clean.toLowerCase()) {
+    const ivrMatchedPreferred = preferredUsers.find(
+      (u) => normalizeAgentWhitespace(u.name).toLowerCase() === ivrCanonical.toLowerCase()
+    );
+    if (ivrMatchedPreferred) return ivrMatchedPreferred.name;
+    const ivrMatchedAll = allCrmUsers.find(
+      (u) => normalizeAgentWhitespace(u.name).toLowerCase() === ivrCanonical.toLowerCase()
+    );
+    if (ivrMatchedAll) return ivrMatchedAll.name;
+    return ivrCanonical;
+  }
+
+  return clean;
+}
+
 export async function getDemoDropdownOptions(pool: sql.ConnectionPool): Promise<DemoDropdownOptions> {
   const [ivrDir, sourceRes, leadSourcesRes, crmUsersRes] = await Promise.all([
     getDemoCanonicalIvrDirectory(pool),
     pool.request().query<{ val: string }>(
-      "SELECT DISTINCT LTRIM(RTRIM(source)) as val FROM demos WHERE deleted_at IS NULL AND source IS NOT NULL AND LTRIM(RTRIM(source)) <> '' ORDER BY val ASC"
+      "SELECT DISTINCT LTRIM(RTRIM(source)) as val FROM demos WHERE deleted_at IS NULL AND source IS NOT NULL AND LTRIM(RTRIM(source)) <> '' AND LOWER(LTRIM(RTRIM(source))) <> 'demo side' ORDER BY val ASC"
     ).catch(() => ({ recordset: [] as Array<{ val: string }> })),
     pool.request().query<{ val: string }>(
-      "SELECT DISTINCT LTRIM(RTRIM(name)) as val FROM lead_sources WHERE is_active = 1 AND name IS NOT NULL AND LTRIM(RTRIM(name)) <> '' ORDER BY val ASC"
+      "SELECT DISTINCT LTRIM(RTRIM(name)) as val FROM lead_sources WHERE is_active = 1 AND name IS NOT NULL AND LTRIM(RTRIM(name)) <> '' AND LOWER(LTRIM(RTRIM(name))) <> 'demo side' ORDER BY val ASC"
     ).catch(() => ({ recordset: [] as Array<{ val: string }> })),
     pool.request().query<{ id: string; full_name: string; role_name: string }>(
       `SELECT u.id, LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))) as full_name, r.name as role_name
@@ -121,15 +210,19 @@ export async function getDemoDropdownOptions(pool: sql.ConnectionPool): Promise<
 
   const supportUsersDedupMap = new Map<string, { id: string; name: string }>();
   const salesUsersDedupMap = new Map<string, { id: string; name: string }>();
+  const allCrmUsers: Array<{ id: string; name: string; role: string }> = [];
+
   for (const u of crmUsersRes.recordset || []) {
-    const canonical = resolveCanonicalDemoName(u.full_name, ivrDir);
-    if (!canonical) continue;
+    const exactCrmName = normalizeAgentWhitespace(u.full_name);
+    if (!exactCrmName) continue;
     const roleLower = String(u.role_name || '').trim().toLowerCase();
-    if (roleLower === 'support' && !supportUsersDedupMap.has(canonical.toLowerCase())) {
-      supportUsersDedupMap.set(canonical.toLowerCase(), { id: u.id, name: canonical });
+    allCrmUsers.push({ id: u.id, name: exactCrmName, role: roleLower });
+
+    if (roleLower === 'support' && !supportUsersDedupMap.has(exactCrmName.toLowerCase())) {
+      supportUsersDedupMap.set(exactCrmName.toLowerCase(), { id: u.id, name: exactCrmName });
     }
-    if (['sales', 'support', 'admin'].includes(roleLower) && !salesUsersDedupMap.has(canonical.toLowerCase())) {
-      salesUsersDedupMap.set(canonical.toLowerCase(), { id: u.id, name: canonical });
+    if (roleLower === 'sales' && !salesUsersDedupMap.has(exactCrmName.toLowerCase())) {
+      salesUsersDedupMap.set(exactCrmName.toLowerCase(), { id: u.id, name: exactCrmName });
     }
   }
 
@@ -137,12 +230,13 @@ export async function getDemoDropdownOptions(pool: sql.ConnectionPool): Promise<
     new Set([
       ...(leadSourcesRes.recordset || []).map((r) => normalizeAgentWhitespace(r.val)),
       ...(sourceRes.recordset || []).map((r) => normalizeAgentWhitespace(r.val)),
-    ].filter(Boolean))
+    ].filter((s) => Boolean(s) && s.toLowerCase() !== 'demo side'))
   ).sort((a, b) => a.localeCompare(b));
 
   return {
     supportUsers: Array.from(supportUsersDedupMap.values()),
     salesUsers: Array.from(salesUsersDedupMap.values()),
+    allCrmUsers,
     sources: mergedSources,
     statuses: [...DEMO_STATUS_OPTIONS],
     clientTypes: [...DEMO_CLIENT_TYPE_OPTIONS],
@@ -265,8 +359,13 @@ export function validateDemoImportRows(
       rowHasError = true;
     }
 
-    if (!clientContact || clientContact.replace(/\D/g, '').length < 6) {
-      errors.push({ row: rowNum, field: 'Client Contact', message: 'Client Contact is required (valid phone number)' });
+    const normalizedContact = normalizeDemoClientContact(clientContact);
+    if (!normalizedContact) {
+      errors.push({
+        row: rowNum,
+        field: 'Client Contact',
+        message: 'Client Contact is required and must be a valid 10-digit mobile number (+91)',
+      });
       rowHasError = true;
     }
 
@@ -375,14 +474,14 @@ export function validateDemoImportRows(
       rowHasError = true;
     }
 
-    if (!rowHasError && matchedClientType && matchedStatus && matchedAgentName && matchedSource) {
+    if (!rowHasError && matchedClientType && matchedStatus && matchedAgentName && matchedSource && normalizedContact) {
       validatedRows.push({
         rowNum,
         demoDateText: parsedDt.demoDateText,
         demoDate: parsedDt.demoDate,
         demoTimeSlot: parsedDt.demoTimeSlot || null,
         clientName,
-        clientContact,
+        clientContact: normalizedContact,
         clientType: matchedClientType,
         technicalPerson: matchedTechPerson,
         status: matchedStatus,

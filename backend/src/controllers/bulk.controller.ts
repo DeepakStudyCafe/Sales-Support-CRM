@@ -9,6 +9,7 @@ import { invalidateLeadAnalyticsCache } from '../utils/leadAnalyticsCache';
 import {
   DEMO_CLIENT_TYPE_OPTIONS,
   DEMO_STATUS_OPTIONS,
+  formatDemoClientContact,
   getDemoDropdownOptions,
   validateDemoImportRows,
 } from '../utils/demoOptions';
@@ -1020,7 +1021,13 @@ export class BulkController {
       }
 
       const dbRes = await request.query(query);
-      const rows = dbRes.recordset;
+      const rows =
+        module.toLowerCase() === 'demos'
+          ? (dbRes.recordset || []).map((row: any) => ({
+              ...row,
+              'Client Contact': formatDemoClientContact(row['Client Contact']),
+            }))
+          : dbRes.recordset;
 
       const wb = XLSX.utils.book_new();
       const ws = XLSX.utils.json_to_sheet(rows);

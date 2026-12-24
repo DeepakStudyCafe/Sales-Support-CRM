@@ -36,9 +36,110 @@ function format24To12(time24: string): string {
   const h = Number(hStr);
   const m = Number(mStr);
   if (Number.isNaN(h) || Number.isNaN(m)) return '';
-  const period = h >= 12 ? 'pm' : 'am';
+  const period = h >= 12 ? 'PM' : 'AM';
   const h12 = h % 12 === 0 ? 12 : h % 12;
   return `${h12}:${String(m).padStart(2, '0')} ${period}`;
+}
+
+function TimeAmPmInput({
+  id,
+  value24,
+  onChange24,
+  placeholder,
+}: {
+  id: string;
+  value24: string;
+  onChange24: (next24: string) => void;
+  placeholder: string;
+}) {
+  const [textVal, setTextVal] = useState<string>('');
+  const [period, setPeriod] = useState<'AM' | 'PM'>('PM');
+
+  useEffect(() => {
+    if (!value24 || !value24.includes(':')) {
+      setTextVal('');
+      return;
+    }
+    const [hStr, mStr] = value24.split(':');
+    const h = Number(hStr);
+    const m = Number(mStr);
+    if (Number.isNaN(h) || Number.isNaN(m)) return;
+    const p: 'AM' | 'PM' = h >= 12 ? 'PM' : 'AM';
+    const h12 = h % 12 === 0 ? 12 : h % 12;
+    setPeriod(p);
+    setTextVal(`${String(h12).padStart(2, '0')}:${String(m).padStart(2, '0')}`);
+  }, [value24]);
+
+  const commit = (rawText: string, nextPeriod: 'AM' | 'PM') => {
+    const m = rawText.trim().match(/^(\d{1,2}):(\d{2})$/);
+    if (!m) {
+      if (!rawText.trim()) onChange24('');
+      return;
+    }
+    let h = Number(m[1]);
+    const min = Number(m[2]);
+    if (h < 1 || h > 12 || min < 0 || min > 59) return;
+    if (nextPeriod === 'PM' && h < 12) h += 12;
+    else if (nextPeriod === 'AM' && h === 12) h = 0;
+    onChange24(`${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`);
+  };
+
+  const handleTextChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const inputType = (e.nativeEvent as InputEvent)?.inputType || '';
+    const isDeleting = inputType.startsWith('delete');
+    const raw = e.target.value.replace(/[^\d:]/g, '').slice(0, 5);
+
+    if (isDeleting) {
+      setTextVal(raw);
+      commit(raw, period);
+      return;
+    }
+
+    const digits = raw.replace(/\D/g, '').slice(0, 4);
+    let formatted = raw;
+    if (!raw.includes(':') && digits.length >= 3) {
+      formatted = `${digits.slice(0, 2)}:${digits.slice(2)}`;
+    }
+    setTextVal(formatted);
+    commit(formatted, period);
+  };
+
+  const togglePeriod = () => {
+    const nextPeriod: 'AM' | 'PM' = period === 'AM' ? 'PM' : 'AM';
+    setPeriod(nextPeriod);
+    commit(textVal, nextPeriod);
+  };
+
+  return (
+    <div className="flex items-center h-9 rounded-md border border-input bg-background overflow-hidden focus-within:ring-1 focus-within:ring-ring">
+      <input
+        id={id}
+        type="text"
+        inputMode="numeric"
+        placeholder={placeholder}
+        value={textVal}
+        onChange={handleTextChange}
+        maxLength={5}
+        className="h-full w-full min-w-0 bg-transparent px-2.5 text-xs font-mono focus:outline-none"
+      />
+      <button
+        type="button"
+        onClick={togglePeriod}
+        className="h-full px-2 border-l border-input bg-muted/60 hover:bg-muted text-[11px] font-semibold text-foreground shrink-0 transition-colors"
+        title="Toggle AM / PM"
+      >
+        {period}
+      </button>
+    </div>
+  );
+}
+
+function extract10DigitPhone(raw?: string | null): string {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) return digits.slice(2);
+  if (digits.length === 11 && digits.startsWith('0')) return digits.slice(1);
+  if (digits.length > 10) return digits.slice(-10);
+  return digits;
 }
 
 function buildTimeSlotString(start24: string, end24: string): string {
@@ -119,7 +220,7 @@ function DemoFormInner() {
     clientTypes: CLIENT_TYPE_OPTIONS,
   });
 
-  // Form fields matching Demo table & Excel columns + optional notes
+  // Form fields matching Demo table & Excel columns + notes (all mandatory)
   const [demoDate, setDemoDate] = useState<string>(() => {
     const nowIst = new Date(Date.now() + 5.5 * 3600 * 1000);
     return nowIst.toISOString().slice(0, 10);
@@ -129,14 +230,14 @@ function DemoFormInner() {
   const [clientName, setClientName] = useState<string>('');
   const [clientContact, setClientContact] = useState<string>('');
   const [clientType, setClientType] = useState<string>('');
-  const [technicalPerson, setTechnicalPerson] = useState<string>('none');
+  const [technicalPerson, setTechnicalPerson] = useState<string>('');
   const [status, setStatus] = useState<string>('Demo Done');
   const [paymentReceived, setPaymentReceived] = useState<string>('');
   const [agentName, setAgentName] = useState<string>('');
   const [source, setSource] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
 
-  // Load Support-role users & autocomplete metadata
+  // Load Support-role & Sales-role users & Source metadata from DB
   useEffect(() => {
     api
       .get('/demos/meta')
@@ -178,9 +279,9 @@ function DemoFormInner() {
           setStartTime(parsedSlot.start);
           setEndTime(parsedSlot.end);
           setClientName(rec.client_name || '');
-          setClientContact(rec.client_contact || '');
+          setClientContact(extract10DigitPhone(rec.client_contact));
           setClientType(rec.client_type || '');
-          setTechnicalPerson(rec.technical_person || 'none');
+          setTechnicalPerson(rec.technical_person || '');
           setStatus(rec.status || 'Demo Done');
           setPaymentReceived(
             rec.payment_received !== null && rec.payment_received !== undefined
@@ -208,8 +309,9 @@ function DemoFormInner() {
       toast.error('Client Name is required');
       return;
     }
-    if (!clientContact.trim()) {
-      toast.error('Client Contact is required');
+    const contactDigits = clientContact.replace(/\D/g, '');
+    if (contactDigits.length !== 10) {
+      toast.error('Client Contact must be exactly 10 digits (+91)');
       return;
     }
     if (!clientType.trim()) {
@@ -220,21 +322,45 @@ function DemoFormInner() {
       toast.error('Demo Date is required');
       return;
     }
+    if (!startTime || !endTime) {
+      toast.error('Demo Time Slot (Start & End Time in AM/PM) is required');
+      return;
+    }
+    if (!technicalPerson.trim()) {
+      toast.error('Technical Person (Support Team) is required');
+      return;
+    }
+    if (!status.trim()) {
+      toast.error('Status is required');
+      return;
+    }
+    if (paymentReceived.trim() === '' || Number.isNaN(Number(paymentReceived)) || Number(paymentReceived) < 0) {
+      toast.error('Payment received is required (enter 0 if unpaid)');
+      return;
+    }
+    if (!agentName.trim()) {
+      toast.error('Sales Agent Name is required');
+      return;
+    }
+    if (!source.trim()) {
+      toast.error('Source is required');
+      return;
+    }
 
     setIsSaving(true);
     try {
       const slotStr = buildTimeSlotString(startTime, endTime);
       const payload = {
         demoDate,
-        demoTimeSlot: slotStr || undefined,
+        demoTimeSlot: slotStr,
         clientName: clientName.trim(),
-        clientContact: clientContact.trim(),
+        clientContact: `+91${contactDigits}`,
         clientType: clientType.trim(),
-        technicalPerson: technicalPerson && technicalPerson !== 'none' ? technicalPerson : null,
-        status: status.trim() || 'Demo Done',
-        paymentReceived: paymentReceived.trim() === '' ? null : Number(paymentReceived),
-        agentName: agentName.trim() || null,
-        source: source.trim() || null,
+        technicalPerson: technicalPerson.trim(),
+        status: status.trim(),
+        paymentReceived: Number(paymentReceived),
+        agentName: agentName.trim(),
+        source: source.trim(),
         notes: notes.trim() || null,
       };
 
@@ -253,24 +379,11 @@ function DemoFormInner() {
     }
   };
 
-  // Preserve historical values if editing a legacy/imported row
-  const techOptions = Array.from(
-    new Set([
-      ...supportUsers.map((u) => u.name),
-      ...(technicalPerson && technicalPerson !== 'none' ? [technicalPerson] : []),
-    ].filter(Boolean))
-  );
-  const salesAgentOptions = Array.from(
-    new Set([
-      ...salesUsers.map((u) => u.name),
-      ...(agentName ? [agentName] : []),
-    ].filter(Boolean))
-  );
+  // Strictly dynamic CRM role lists (Support role -> Technical Person, Sales role -> Sales Agent Name)
+  const techOptions = Array.from(new Set(supportUsers.map((u) => u.name).filter(Boolean)));
+  const salesAgentOptions = Array.from(new Set(salesUsers.map((u) => u.name).filter(Boolean)));
   const sourceOptions = Array.from(
-    new Set([
-      ...meta.sources,
-      ...(source ? [source] : []),
-    ].filter(Boolean))
+    new Set(meta.sources.filter((s) => Boolean(s) && s.trim().toLowerCase() !== 'demo side'))
   );
 
   return (
@@ -344,14 +457,26 @@ function DemoFormInner() {
                   <Label htmlFor="client-contact" className="text-xs font-semibold h-4 flex items-center">
                     Client Contact *
                   </Label>
-                  <Input
-                    id="client-contact"
-                    placeholder="e.g. 9822742328"
-                    value={clientContact}
-                    onChange={(e) => setClientContact(e.target.value)}
-                    className="h-9 text-xs font-mono"
-                    required
-                  />
+                  <div className="flex items-center">
+                    <span className="h-9 px-2.5 inline-flex items-center rounded-l-md border border-r-0 border-input bg-muted text-xs font-mono font-semibold text-foreground select-none">
+                      +91
+                    </span>
+                    <Input
+                      id="client-contact"
+                      type="tel"
+                      inputMode="numeric"
+                      maxLength={10}
+                      pattern="\d{10}"
+                      placeholder="10-digit number"
+                      value={clientContact}
+                      onChange={(e) => {
+                        const digitsOnly = e.target.value.replace(/\D/g, '').slice(0, 10);
+                        setClientContact(digitsOnly);
+                      }}
+                      className="h-9 text-xs font-mono rounded-l-none"
+                      required
+                    />
+                  </div>
                 </div>
 
                 <div className="space-y-1.5">
@@ -392,38 +517,33 @@ function DemoFormInner() {
                 <div className="space-y-1.5">
                   <Label className="text-xs font-semibold h-4 flex items-center gap-1.5">
                     <Clock className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                    Demo Time Slot (Optional)
+                    Demo Time Slot (AM / PM) *
                   </Label>
                   <div className="grid grid-cols-2 gap-2">
-                    <Input
+                    <TimeAmPmInput
                       id="demo-start-time"
-                      type="time"
-                      aria-label="Start Time"
-                      value={startTime}
-                      onChange={(e) => setStartTime(e.target.value)}
-                      className="h-9 text-xs"
+                      value24={startTime}
+                      onChange24={setStartTime}
+                      placeholder="04:30"
                     />
-                    <Input
+                    <TimeAmPmInput
                       id="demo-end-time"
-                      type="time"
-                      aria-label="End Time"
-                      value={endTime}
-                      onChange={(e) => setEndTime(e.target.value)}
-                      className="h-9 text-xs"
+                      value24={endTime}
+                      onChange24={setEndTime}
+                      placeholder="05:30"
                     />
                   </div>
                 </div>
 
                 <div className="space-y-1.5">
                   <Label htmlFor="technical-person" className="text-xs font-semibold h-4 flex items-center">
-                    Technical Person (Support Team)
+                    Technical Person (Support Team) *
                   </Label>
                   <Select value={technicalPerson} onValueChange={setTechnicalPerson}>
                     <SelectTrigger id="technical-person" className="h-9 text-xs">
                       <SelectValue placeholder="Select Support Executive" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="none">Unassigned</SelectItem>
                       {techOptions.map((name) => (
                         <SelectItem key={name} value={name}>
                           {name}
@@ -456,33 +576,30 @@ function DemoFormInner() {
 
                 <div className="space-y-1.5">
                   <Label htmlFor="payment-received" className="text-xs font-semibold h-4 flex items-center">
-                    Payment received (₹)
+                    Payment received (₹) *
                   </Label>
                   <Input
                     id="payment-received"
                     type="number"
                     min="0"
                     step="0.01"
-                    placeholder="e.g. 11799 (leave blank if unpaid)"
+                    placeholder="e.g. 11799 (enter 0 if unpaid)"
                     value={paymentReceived}
                     onChange={(e) => setPaymentReceived(e.target.value)}
                     className="h-9 text-xs font-mono"
+                    required
                   />
                 </div>
 
                 <div className="space-y-1.5">
                   <Label htmlFor="sales-agent-name" className="text-xs font-semibold h-4 flex items-center">
-                    Sales Agent Name
+                    Sales Agent Name *
                   </Label>
-                  <Select
-                    value={agentName || 'none'}
-                    onValueChange={(v) => setAgentName(v === 'none' ? '' : v)}
-                  >
+                  <Select value={agentName} onValueChange={setAgentName}>
                     <SelectTrigger id="sales-agent-name" className="h-9 text-xs">
                       <SelectValue placeholder="Select Sales Agent" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="none">Unassigned</SelectItem>
                       {salesAgentOptions.map((ag) => (
                         <SelectItem key={ag} value={ag}>
                           {ag}
@@ -497,17 +614,13 @@ function DemoFormInner() {
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
                 <div className="space-y-1.5">
                   <Label htmlFor="demo-source" className="text-xs font-semibold h-4 flex items-center">
-                    Source
+                    Source *
                   </Label>
-                  <Select
-                    value={source || 'none'}
-                    onValueChange={(v) => setSource(v === 'none' ? '' : v)}
-                  >
+                  <Select value={source} onValueChange={setSource}>
                     <SelectTrigger id="demo-source" className="h-9 text-xs">
                       <SelectValue placeholder="Select Source" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="none">Select Source</SelectItem>
                       {sourceOptions.map((src) => (
                         <SelectItem key={src} value={src}>
                           {src}

@@ -11,25 +11,33 @@ import { CanonicalAgentEntry } from '../utils/agentDirectory';
 import {
   DEMO_CLIENT_TYPE_OPTIONS,
   DEMO_STATUS_OPTIONS,
+  DemoDropdownOptions,
   dedupCanonicalDemoList,
-  getDemoCanonicalIvrDirectory,
+  formatDemoClientContact,
   getDemoDropdownOptions,
   matchAllowedOption,
+  normalizeDemoClientContact,
   resolveCanonicalDemoName,
+  resolveDemoPersonToCrmName,
 } from '../utils/demoOptions';
 
 function resolveRawVariantsForFilter(
   selectedValue: unknown,
   distinctDbValues: string[],
-  ivrDir: CanonicalAgentEntry[]
+  preferredUsers: Array<{ id: string; name: string }>,
+  dropdownOpts: DemoDropdownOptions
 ): string[] {
   const selected = String(selectedValue || '').trim();
-  const targetCanonical = resolveCanonicalDemoName(selected, ivrDir);
+  const targetCanonical =
+    resolveDemoPersonToCrmName(selected, preferredUsers, dropdownOpts.allCrmUsers, dropdownOpts.ivrDir) ||
+    resolveCanonicalDemoName(selected, dropdownOpts.ivrDir);
   if (!targetCanonical) return [selected];
   const targetLower = targetCanonical.toLowerCase();
   const matches = new Set<string>([selected, targetCanonical]);
   for (const dbVal of distinctDbValues) {
-    const resolved = resolveCanonicalDemoName(dbVal, ivrDir);
+    const resolved =
+      resolveDemoPersonToCrmName(dbVal, preferredUsers, dropdownOpts.allCrmUsers, dropdownOpts.ivrDir) ||
+      resolveCanonicalDemoName(dbVal, dropdownOpts.ivrDir);
     if (resolved && resolved.toLowerCase() === targetLower) {
       matches.add(dbVal);
     }
@@ -43,18 +51,18 @@ const isUuid = (v?: string): boolean =>
   !!v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 
 const demoInputSchema = z.object({
-  demoDateText: z.string().max(150).optional(),
-  demoDate: z.string().optional().nullable(),
-  demoTimeSlot: z.string().max(100).optional().nullable(),
-  clientName: z.string().min(1, 'Client Name is required').max(200),
-  clientContact: z.string().min(5, 'Client Contact is required').max(50),
-  clientType: z.string().max(50).optional().nullable(),
-  technicalPerson: z.string().max(150).optional().nullable(),
-  status: z.string().min(1).max(80).default('Demo Done'),
-  paymentReceived: z.union([z.number(), z.string(), z.null()]).optional(),
-  agentName: z.string().max(150).optional().nullable(),
-  source: z.string().max(150).optional().nullable(),
-  notes: z.string().max(4000).optional().nullable(),
+  demoDateText: z.string().trim().max(150).optional(),
+  demoDate: z.string().trim().min(1, 'Demo Date is required'),
+  demoTimeSlot: z.string().trim().min(1, 'Demo Time Slot is required').max(100),
+  clientName: z.string().trim().min(1, 'Client Name is required').max(200),
+  clientContact: z.string().trim().min(10, 'Client Contact must be a valid 10-digit mobile number').max(50),
+  clientType: z.string().trim().min(1, 'Client Type is required').max(50),
+  technicalPerson: z.string().trim().min(1, 'Technical Person is required').max(150),
+  status: z.string().trim().min(1, 'Status is required').max(80),
+  paymentReceived: z.union([z.number(), z.string()]),
+  agentName: z.string().trim().min(1, 'Sales Agent Name is required').max(150),
+  source: z.string().trim().min(1, 'Source is required').max(150),
+  notes: z.string().trim().max(4000).optional().nullable(),
 });
 
 function parsePaymentAmount(raw: unknown): number | null {
@@ -69,23 +77,15 @@ function parsePaymentAmount(raw: unknown): number | null {
 router.get('/meta', requirePermission('demos', 'all', 'view'), async (_req: Request, res: Response) => {
   try {
     await ensureDemoSchema();
-    const payload = await getDemoCached('meta:v2', async () => {
+    const payload = await getDemoCached('meta:v3', async () => {
       const pool = getPool();
-      const [dropdownOpts, techRes, agentRes] = await Promise.all([
-        getDemoDropdownOptions(pool),
-        pool.request().query<{ val: string }>(
-          "SELECT DISTINCT LTRIM(RTRIM(technical_person)) as val FROM demos WHERE deleted_at IS NULL AND technical_person IS NOT NULL AND LTRIM(RTRIM(technical_person)) <> '' ORDER BY val ASC"
-        ),
-        pool.request().query<{ val: string }>(
-          "SELECT DISTINCT LTRIM(RTRIM(agent_name)) as val FROM demos WHERE deleted_at IS NULL AND agent_name IS NOT NULL AND LTRIM(RTRIM(agent_name)) <> '' ORDER BY val ASC"
-        ),
-      ]);
+      const dropdownOpts = await getDemoDropdownOptions(pool);
 
       return {
         supportUsers: dropdownOpts.supportUsers,
         salesUsers: dropdownOpts.salesUsers,
-        technicalPersons: dedupCanonicalDemoList(techRes.recordset.map((r) => r.val), dropdownOpts.ivrDir),
-        agentNames: dedupCanonicalDemoList(agentRes.recordset.map((r) => r.val), dropdownOpts.ivrDir),
+        technicalPersons: dropdownOpts.supportUsers.map((u) => u.name),
+        agentNames: dropdownOpts.salesUsers.map((u) => u.name),
         sources: dropdownOpts.sources,
         statuses: dropdownOpts.statuses,
         clientTypes: dropdownOpts.clientTypes,
@@ -106,58 +106,58 @@ function buildDemoWhereBinder(
 ) {
   return () => {
     const r = pool.request();
-    const where: string[] = ['deleted_at IS NULL'];
+    const where: string[] = ['d.deleted_at IS NULL'];
 
     if (query.search && String(query.search).trim()) {
       where.push(`(
-        client_name LIKE @search OR
-        client_contact LIKE @search OR
-        client_type LIKE @search OR
-        technical_person LIKE @search OR
-        agent_name LIKE @search OR
-        source LIKE @search OR
-        status LIKE @search OR
-        demo_date_text LIKE @search
+        d.client_name LIKE @search OR
+        d.client_contact LIKE @search OR
+        d.client_type LIKE @search OR
+        d.technical_person LIKE @search OR
+        d.agent_name LIKE @search OR
+        d.source LIKE @search OR
+        d.status LIKE @search OR
+        d.demo_date_text LIKE @search
       )`);
       r.input('search', sql.NVarChar, `%${String(query.search).trim()}%`);
     }
     if (query.clientType && query.clientType !== 'all') {
       if (query.clientType === '__none__') {
-        where.push("(client_type IS NULL OR LTRIM(RTRIM(client_type)) = '')");
+        where.push("(d.client_type IS NULL OR LTRIM(RTRIM(d.client_type)) = '')");
       } else {
-        where.push('LOWER(LTRIM(RTRIM(client_type))) = LOWER(LTRIM(RTRIM(@client_type)))');
+        where.push('LOWER(LTRIM(RTRIM(d.client_type))) = LOWER(LTRIM(RTRIM(@client_type)))');
         r.input('client_type', sql.NVarChar, String(query.clientType));
       }
     }
     if (query.status && query.status !== 'all') {
-      where.push('LOWER(LTRIM(RTRIM(status))) = LOWER(LTRIM(RTRIM(@status)))');
+      where.push('LOWER(LTRIM(RTRIM(d.status))) = LOWER(LTRIM(RTRIM(@status)))');
       r.input('status', sql.NVarChar, String(query.status));
     }
     if (query.technicalPerson && query.technicalPerson !== 'all') {
       if (query.technicalPerson === '__none__') {
-        where.push("(technical_person IS NULL OR LTRIM(RTRIM(technical_person)) = '')");
+        where.push("(d.technical_person IS NULL OR LTRIM(RTRIM(d.technical_person)) = '')");
       } else {
         const list = techVariants && techVariants.length > 0 ? techVariants : [String(query.technicalPerson)];
         const placeholders = list.map((_, idx) => `LOWER(LTRIM(RTRIM(@tech_${idx})))`);
         list.forEach((v, idx) => r.input(`tech_${idx}`, sql.NVarChar, v));
-        where.push(`LOWER(LTRIM(RTRIM(technical_person))) IN (${placeholders.join(', ')})`);
+        where.push(`LOWER(LTRIM(RTRIM(d.technical_person))) IN (${placeholders.join(', ')})`);
       }
     }
     if (query.agentName && query.agentName !== 'all') {
       if (query.agentName === '__none__') {
-        where.push("(agent_name IS NULL OR LTRIM(RTRIM(agent_name)) = '')");
+        where.push("(d.agent_name IS NULL OR LTRIM(RTRIM(d.agent_name)) = '')");
       } else {
         const list = agentVariants && agentVariants.length > 0 ? agentVariants : [String(query.agentName)];
         const placeholders = list.map((_, idx) => `LOWER(LTRIM(RTRIM(@agent_${idx})))`);
         list.forEach((v, idx) => r.input(`agent_${idx}`, sql.NVarChar, v));
-        where.push(`LOWER(LTRIM(RTRIM(agent_name))) IN (${placeholders.join(', ')})`);
+        where.push(`LOWER(LTRIM(RTRIM(d.agent_name))) IN (${placeholders.join(', ')})`);
       }
     }
     if (query.source && query.source !== 'all') {
       if (query.source === '__none__') {
-        where.push("(source IS NULL OR LTRIM(RTRIM(source)) = '')");
+        where.push("(d.source IS NULL OR LTRIM(RTRIM(d.source)) = '')");
       } else {
-        where.push('LOWER(LTRIM(RTRIM(source))) = LOWER(LTRIM(RTRIM(@source)))');
+        where.push('LOWER(LTRIM(RTRIM(d.source))) = LOWER(LTRIM(RTRIM(@source)))');
         r.input('source', sql.NVarChar, String(query.source));
       }
     }
@@ -172,12 +172,12 @@ function buildDemoWhereBinder(
 
     const df = query.dateFrom ? toIstDateOnly(query.dateFrom) : null;
     if (df) {
-      where.push("COALESCE(CAST(demo_date AS DATE), CAST(created_at AT TIME ZONE 'UTC' AT TIME ZONE 'India Standard Time' AS DATE)) >= CAST(@date_from AS DATE)");
+      where.push("COALESCE(CAST(d.demo_date AS DATE), CAST(d.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'India Standard Time' AS DATE)) >= CAST(@date_from AS DATE)");
       r.input('date_from', sql.VarChar(10), df);
     }
     const dt = query.dateTo ? toIstDateOnly(query.dateTo) : null;
     if (dt) {
-      where.push("COALESCE(CAST(demo_date AS DATE), CAST(created_at AT TIME ZONE 'UTC' AT TIME ZONE 'India Standard Time' AS DATE)) <= CAST(@date_to AS DATE)");
+      where.push("COALESCE(CAST(d.demo_date AS DATE), CAST(d.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'India Standard Time' AS DATE)) <= CAST(@date_to AS DATE)");
       r.input('date_to', sql.VarChar(10), dt);
     }
 
@@ -189,7 +189,7 @@ function buildDemoWhereBinder(
 router.get('/analytics', requirePermission('demos', 'all', 'view'), async (req: Request, res: Response) => {
   try {
     await ensureDemoSchema();
-    const cacheKey = `analytics:${JSON.stringify({
+    const cacheKey = `analytics:v3:${JSON.stringify({
       search: req.query.search || '',
       status: req.query.status || 'all',
       clientType: req.query.clientType || 'all',
@@ -202,8 +202,8 @@ router.get('/analytics', requirePermission('demos', 'all', 'view'), async (req: 
 
     const analyticsPayload = await getDemoCached(cacheKey, async () => {
       const pool = getPool();
-      const [ivrDir, rawTechDistinct, rawAgentDistinct] = await Promise.all([
-        getDemoCanonicalIvrDirectory(pool),
+      const [dropdownOpts, rawTechDistinct, rawAgentDistinct] = await Promise.all([
+        getDemoDropdownOptions(pool),
         pool.request().query<{ val: string }>(
           "SELECT DISTINCT LTRIM(RTRIM(technical_person)) as val FROM demos WHERE deleted_at IS NULL AND technical_person IS NOT NULL AND LTRIM(RTRIM(technical_person)) <> ''"
         ),
@@ -214,11 +214,21 @@ router.get('/analytics', requirePermission('demos', 'all', 'view'), async (req: 
 
       const techVariants =
         req.query.technicalPerson && req.query.technicalPerson !== 'all' && req.query.technicalPerson !== '__none__'
-          ? resolveRawVariantsForFilter(req.query.technicalPerson, rawTechDistinct.recordset.map((x) => x.val), ivrDir)
+          ? resolveRawVariantsForFilter(
+              req.query.technicalPerson,
+              rawTechDistinct.recordset.map((x) => x.val),
+              dropdownOpts.supportUsers,
+              dropdownOpts
+            )
           : undefined;
       const agentVariants =
         req.query.agentName && req.query.agentName !== 'all' && req.query.agentName !== '__none__'
-          ? resolveRawVariantsForFilter(req.query.agentName, rawAgentDistinct.recordset.map((x) => x.val), ivrDir)
+          ? resolveRawVariantsForFilter(
+              req.query.agentName,
+              rawAgentDistinct.recordset.map((x) => x.val),
+              dropdownOpts.salesUsers,
+              dropdownOpts
+            )
           : undefined;
 
       const bind = buildDemoWhereBinder(pool, req.query, techVariants, agentVariants);
@@ -232,7 +242,7 @@ router.get('/analytics', requirePermission('demos', 'all', 'view'), async (req: 
       const qPaySlab = bind();
       const qPayExact = bind();
 
-      const dateExpr = "COALESCE(CAST(demo_date AS DATE), CAST(created_at AT TIME ZONE 'UTC' AT TIME ZONE 'India Standard Time' AS DATE))";
+      const dateExpr = "COALESCE(CAST(d.demo_date AS DATE), CAST(d.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'India Standard Time' AS DATE))";
 
       const [
         summaryRes,
@@ -244,9 +254,6 @@ router.get('/analytics', requirePermission('demos', 'all', 'view'), async (req: 
         sourceRes,
         paySlabRes,
         payExactRes,
-        techOpts,
-        agentOpts,
-        sourceOpts,
         statusOpts,
       ] = await Promise.all([
         qSummary.r.query<{
@@ -265,18 +272,18 @@ router.get('/analytics', requirePermission('demos', 'all', 'view'), async (req: 
         }>(`
           SELECT
             COUNT(1) as total,
-            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(status))) = 'payment done' THEN 1 ELSE 0 END), 0) as payment_done,
-            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(status))) = 'demo done' THEN 1 ELSE 0 END), 0) as demo_done,
-            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(status))) = 'half demo' THEN 1 ELSE 0 END), 0) as half_demo,
-            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(status))) IN ('scheduled', 'rescheduled', 'pending') THEN 1 ELSE 0 END), 0) as scheduled,
-            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(status))) IN ('subscription declined', 'cancelled', 'no show') THEN 1 ELSE 0 END), 0) as declined_or_cancelled,
-            ISNULL(SUM(CASE WHEN ISNULL(payment_received, 0) > 0 THEN 1 ELSE 0 END), 0) as paid_count,
-            ISNULL(SUM(CASE WHEN ISNULL(payment_received, 0) <= 0 THEN 1 ELSE 0 END), 0) as unpaid_count,
-            ISNULL(SUM(ISNULL(payment_received, 0)), 0) as total_payment_received,
-            ISNULL(AVG(CASE WHEN ISNULL(payment_received, 0) > 0 THEN CAST(payment_received AS FLOAT) ELSE NULL END), 0) as avg_payment,
+            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(d.status))) = 'payment done' THEN 1 ELSE 0 END), 0) as payment_done,
+            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(d.status))) = 'demo done' THEN 1 ELSE 0 END), 0) as demo_done,
+            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(d.status))) = 'half demo' THEN 1 ELSE 0 END), 0) as half_demo,
+            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(d.status))) IN ('scheduled', 'rescheduled', 'pending') THEN 1 ELSE 0 END), 0) as scheduled,
+            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(d.status))) IN ('subscription declined', 'cancelled', 'no show') THEN 1 ELSE 0 END), 0) as declined_or_cancelled,
+            ISNULL(SUM(CASE WHEN ISNULL(d.payment_received, 0) > 0 THEN 1 ELSE 0 END), 0) as paid_count,
+            ISNULL(SUM(CASE WHEN ISNULL(d.payment_received, 0) <= 0 THEN 1 ELSE 0 END), 0) as unpaid_count,
+            ISNULL(SUM(ISNULL(d.payment_received, 0)), 0) as total_payment_received,
+            ISNULL(AVG(CASE WHEN ISNULL(d.payment_received, 0) > 0 THEN CAST(d.payment_received AS FLOAT) ELSE NULL END), 0) as avg_payment,
             MIN(${dateExpr}) as min_date,
             MAX(${dateExpr}) as max_date
-          FROM demos
+          FROM demos d
           ${qSummary.whereSql}
         `),
         qDate.r.query<{
@@ -290,11 +297,11 @@ router.get('/analytics', requirePermission('demos', 'all', 'view'), async (req: 
           SELECT
             ${dateExpr} as iso_date,
             COUNT(1) as total,
-            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(status))) = 'payment done' THEN 1 ELSE 0 END), 0) as payment_done,
-            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(status))) = 'demo done' THEN 1 ELSE 0 END), 0) as demo_done,
-            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(status))) = 'half demo' THEN 1 ELSE 0 END), 0) as half_demo,
-            ISNULL(SUM(ISNULL(payment_received, 0)), 0) as payment_amount
-          FROM demos
+            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(d.status))) = 'payment done' THEN 1 ELSE 0 END), 0) as payment_done,
+            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(d.status))) = 'demo done' THEN 1 ELSE 0 END), 0) as demo_done,
+            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(d.status))) = 'half demo' THEN 1 ELSE 0 END), 0) as half_demo,
+            ISNULL(SUM(ISNULL(d.payment_received, 0)), 0) as payment_amount
+          FROM demos d
           ${qDate.whereSql}
           GROUP BY ${dateExpr}
           ORDER BY ${dateExpr} ASC
@@ -307,14 +314,14 @@ router.get('/analytics', requirePermission('demos', 'all', 'view'), async (req: 
           payment_amount: number;
         }>(`
           SELECT
-            COALESCE(NULLIF(LTRIM(RTRIM(demo_time_slot)), ''), 'Unspecified') as time_slot,
+            COALESCE(NULLIF(LTRIM(RTRIM(d.demo_time_slot)), ''), 'Unspecified') as time_slot,
             COUNT(1) as total,
-            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(status))) = 'payment done' THEN 1 ELSE 0 END), 0) as payment_done,
-            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(status))) = 'demo done' THEN 1 ELSE 0 END), 0) as demo_done,
-            ISNULL(SUM(ISNULL(payment_received, 0)), 0) as payment_amount
-          FROM demos
+            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(d.status))) = 'payment done' THEN 1 ELSE 0 END), 0) as payment_done,
+            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(d.status))) = 'demo done' THEN 1 ELSE 0 END), 0) as demo_done,
+            ISNULL(SUM(ISNULL(d.payment_received, 0)), 0) as payment_amount
+          FROM demos d
           ${qTime.whereSql}
-          GROUP BY COALESCE(NULLIF(LTRIM(RTRIM(demo_time_slot)), ''), 'Unspecified')
+          GROUP BY COALESCE(NULLIF(LTRIM(RTRIM(d.demo_time_slot)), ''), 'Unspecified')
           ORDER BY total DESC, time_slot ASC
         `),
         qStatus.r.query<{
@@ -323,12 +330,12 @@ router.get('/analytics', requirePermission('demos', 'all', 'view'), async (req: 
           payment_amount: number;
         }>(`
           SELECT
-            COALESCE(NULLIF(LTRIM(RTRIM(status)), ''), 'Unspecified') as status,
+            COALESCE(NULLIF(LTRIM(RTRIM(d.status)), ''), 'Unspecified') as status,
             COUNT(1) as total,
-            ISNULL(SUM(ISNULL(payment_received, 0)), 0) as payment_amount
-          FROM demos
+            ISNULL(SUM(ISNULL(d.payment_received, 0)), 0) as payment_amount
+          FROM demos d
           ${qStatus.whereSql}
-          GROUP BY COALESCE(NULLIF(LTRIM(RTRIM(status)), ''), 'Unspecified')
+          GROUP BY COALESCE(NULLIF(LTRIM(RTRIM(d.status)), ''), 'Unspecified')
           ORDER BY total DESC
         `),
         qTech.r.query<{
@@ -340,15 +347,15 @@ router.get('/analytics', requirePermission('demos', 'all', 'view'), async (req: 
           payment_amount: number;
         }>(`
           SELECT
-            COALESCE(NULLIF(LTRIM(RTRIM(technical_person)), ''), 'Unassigned') as name,
+            COALESCE(NULLIF(LTRIM(RTRIM(d.technical_person)), ''), 'Unassigned') as name,
             COUNT(1) as total,
-            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(status))) = 'payment done' THEN 1 ELSE 0 END), 0) as payment_done,
-            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(status))) = 'demo done' THEN 1 ELSE 0 END), 0) as demo_done,
-            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(status))) = 'half demo' THEN 1 ELSE 0 END), 0) as half_demo,
-            ISNULL(SUM(ISNULL(payment_received, 0)), 0) as payment_amount
-          FROM demos
+            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(d.status))) = 'payment done' THEN 1 ELSE 0 END), 0) as payment_done,
+            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(d.status))) = 'demo done' THEN 1 ELSE 0 END), 0) as demo_done,
+            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(d.status))) = 'half demo' THEN 1 ELSE 0 END), 0) as half_demo,
+            ISNULL(SUM(ISNULL(d.payment_received, 0)), 0) as payment_amount
+          FROM demos d
           ${qTech.whereSql}
-          GROUP BY COALESCE(NULLIF(LTRIM(RTRIM(technical_person)), ''), 'Unassigned')
+          GROUP BY COALESCE(NULLIF(LTRIM(RTRIM(d.technical_person)), ''), 'Unassigned')
           ORDER BY total DESC, payment_amount DESC
         `),
         qAgent.r.query<{
@@ -360,15 +367,15 @@ router.get('/analytics', requirePermission('demos', 'all', 'view'), async (req: 
           payment_amount: number;
         }>(`
           SELECT
-            COALESCE(NULLIF(LTRIM(RTRIM(agent_name)), ''), 'Unassigned') as name,
+            COALESCE(NULLIF(LTRIM(RTRIM(d.agent_name)), ''), 'Unassigned') as name,
             COUNT(1) as total,
-            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(status))) = 'payment done' THEN 1 ELSE 0 END), 0) as payment_done,
-            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(status))) = 'demo done' THEN 1 ELSE 0 END), 0) as demo_done,
-            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(status))) = 'half demo' THEN 1 ELSE 0 END), 0) as half_demo,
-            ISNULL(SUM(ISNULL(payment_received, 0)), 0) as payment_amount
-          FROM demos
+            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(d.status))) = 'payment done' THEN 1 ELSE 0 END), 0) as payment_done,
+            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(d.status))) = 'demo done' THEN 1 ELSE 0 END), 0) as demo_done,
+            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(d.status))) = 'half demo' THEN 1 ELSE 0 END), 0) as half_demo,
+            ISNULL(SUM(ISNULL(d.payment_received, 0)), 0) as payment_amount
+          FROM demos d
           ${qAgent.whereSql}
-          GROUP BY COALESCE(NULLIF(LTRIM(RTRIM(agent_name)), ''), 'Unassigned')
+          GROUP BY COALESCE(NULLIF(LTRIM(RTRIM(d.agent_name)), ''), 'Unassigned')
           ORDER BY total DESC, payment_amount DESC
         `),
         qSource.r.query<{
@@ -379,14 +386,14 @@ router.get('/analytics', requirePermission('demos', 'all', 'view'), async (req: 
           payment_amount: number;
         }>(`
           SELECT
-            COALESCE(NULLIF(LTRIM(RTRIM(source)), ''), 'Direct / Blank') as name,
+            COALESCE(NULLIF(LTRIM(RTRIM(d.source)), ''), 'Direct / Blank') as name,
             COUNT(1) as total,
-            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(status))) = 'payment done' THEN 1 ELSE 0 END), 0) as payment_done,
-            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(status))) = 'demo done' THEN 1 ELSE 0 END), 0) as demo_done,
-            ISNULL(SUM(ISNULL(payment_received, 0)), 0) as payment_amount
-          FROM demos
+            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(d.status))) = 'payment done' THEN 1 ELSE 0 END), 0) as payment_done,
+            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(d.status))) = 'demo done' THEN 1 ELSE 0 END), 0) as demo_done,
+            ISNULL(SUM(ISNULL(d.payment_received, 0)), 0) as payment_amount
+          FROM demos d
           ${qSource.whereSql}
-          GROUP BY COALESCE(NULLIF(LTRIM(RTRIM(source)), ''), 'Direct / Blank')
+          GROUP BY COALESCE(NULLIF(LTRIM(RTRIM(d.source)), ''), 'Direct / Blank')
           ORDER BY total DESC, payment_amount DESC
         `),
         qPaySlab.r.query<{
@@ -397,32 +404,32 @@ router.get('/analytics', requirePermission('demos', 'all', 'view'), async (req: 
         }>(`
           SELECT
             CASE
-              WHEN ISNULL(payment_received, 0) <= 0 THEN N'Unpaid (₹0)'
-              WHEN payment_received <= 8500 THEN N'₹1 - ₹8,500'
-              WHEN payment_received <= 11000 THEN N'₹8,501 - ₹11,000'
+              WHEN ISNULL(d.payment_received, 0) <= 0 THEN N'Unpaid (₹0)'
+              WHEN d.payment_received <= 8500 THEN N'₹1 - ₹8,500'
+              WHEN d.payment_received <= 11000 THEN N'₹8,501 - ₹11,000'
               ELSE N'₹11,001+'
             END as slab,
             CASE
-              WHEN ISNULL(payment_received, 0) <= 0 THEN 0
-              WHEN payment_received <= 8500 THEN 1
-              WHEN payment_received <= 11000 THEN 2
+              WHEN ISNULL(d.payment_received, 0) <= 0 THEN 0
+              WHEN d.payment_received <= 8500 THEN 1
+              WHEN d.payment_received <= 11000 THEN 2
               ELSE 3
             END as sort_key,
             COUNT(1) as total,
-            ISNULL(SUM(ISNULL(payment_received, 0)), 0) as payment_amount
-          FROM demos
+            ISNULL(SUM(ISNULL(d.payment_received, 0)), 0) as payment_amount
+          FROM demos d
           ${qPaySlab.whereSql}
           GROUP BY
             CASE
-              WHEN ISNULL(payment_received, 0) <= 0 THEN N'Unpaid (₹0)'
-              WHEN payment_received <= 8500 THEN N'₹1 - ₹8,500'
-              WHEN payment_received <= 11000 THEN N'₹8,501 - ₹11,000'
+              WHEN ISNULL(d.payment_received, 0) <= 0 THEN N'Unpaid (₹0)'
+              WHEN d.payment_received <= 8500 THEN N'₹1 - ₹8,500'
+              WHEN d.payment_received <= 11000 THEN N'₹8,501 - ₹11,000'
               ELSE N'₹11,001+'
             END,
             CASE
-              WHEN ISNULL(payment_received, 0) <= 0 THEN 0
-              WHEN payment_received <= 8500 THEN 1
-              WHEN payment_received <= 11000 THEN 2
+              WHEN ISNULL(d.payment_received, 0) <= 0 THEN 0
+              WHEN d.payment_received <= 8500 THEN 1
+              WHEN d.payment_received <= 11000 THEN 2
               ELSE 3
             END
           ORDER BY sort_key ASC
@@ -433,23 +440,14 @@ router.get('/analytics', requirePermission('demos', 'all', 'view'), async (req: 
           payment_amount: number;
         }>(`
           SELECT
-            CAST(payment_received AS FLOAT) as amount,
+            CAST(d.payment_received AS FLOAT) as amount,
             COUNT(1) as total,
-            ISNULL(SUM(ISNULL(payment_received, 0)), 0) as payment_amount
-          FROM demos
-          ${qPayExact.whereSql} AND ISNULL(payment_received, 0) > 0
-          GROUP BY CAST(payment_received AS FLOAT)
+            ISNULL(SUM(ISNULL(d.payment_received, 0)), 0) as payment_amount
+          FROM demos d
+          ${qPayExact.whereSql} AND ISNULL(d.payment_received, 0) > 0
+          GROUP BY CAST(d.payment_received AS FLOAT)
           ORDER BY total DESC, amount DESC
         `),
-        pool.request().query<{ val: string }>(
-          "SELECT DISTINCT LTRIM(RTRIM(technical_person)) as val FROM demos WHERE deleted_at IS NULL AND technical_person IS NOT NULL AND LTRIM(RTRIM(technical_person)) <> '' ORDER BY val ASC"
-        ),
-        pool.request().query<{ val: string }>(
-          "SELECT DISTINCT LTRIM(RTRIM(agent_name)) as val FROM demos WHERE deleted_at IS NULL AND agent_name IS NOT NULL AND LTRIM(RTRIM(agent_name)) <> '' ORDER BY val ASC"
-        ),
-        pool.request().query<{ val: string }>(
-          "SELECT DISTINCT LTRIM(RTRIM(source)) as val FROM demos WHERE deleted_at IS NULL AND source IS NOT NULL AND LTRIM(RTRIM(source)) <> '' ORDER BY val ASC"
-        ),
         pool.request().query<{ val: string }>(
           "SELECT DISTINCT LTRIM(RTRIM(status)) as val FROM demos WHERE deleted_at IS NULL AND status IS NOT NULL AND LTRIM(RTRIM(status)) <> '' ORDER BY val ASC"
         ),
@@ -516,7 +514,8 @@ router.get('/analytics', requirePermission('demos', 'all', 'view'), async (req: 
         byTechnicalPerson: (() => {
           const merged = new Map<string, { name: string; total: number; paymentDone: number; demoDone: number; halfDemo: number; paymentAmount: number }>();
           for (const r of techRes.recordset) {
-            const canon = resolveCanonicalDemoName(r.name, ivrDir) || r.name;
+            const canon =
+              resolveDemoPersonToCrmName(r.name, dropdownOpts.supportUsers, dropdownOpts.allCrmUsers, dropdownOpts.ivrDir) || r.name;
             const k = canon.toLowerCase();
             const prev = merged.get(k) || { name: canon, total: 0, paymentDone: 0, demoDone: 0, halfDemo: 0, paymentAmount: 0 };
             prev.total += Number(r.total || 0);
@@ -531,7 +530,8 @@ router.get('/analytics', requirePermission('demos', 'all', 'view'), async (req: 
         byAgent: (() => {
           const merged = new Map<string, { name: string; total: number; paymentDone: number; demoDone: number; halfDemo: number; paymentAmount: number }>();
           for (const r of agentRes.recordset) {
-            const canon = resolveCanonicalDemoName(r.name, ivrDir) || r.name;
+            const canon =
+              resolveDemoPersonToCrmName(r.name, dropdownOpts.salesUsers, dropdownOpts.allCrmUsers, dropdownOpts.ivrDir) || r.name;
             const k = canon.toLowerCase();
             const prev = merged.get(k) || { name: canon, total: 0, paymentDone: 0, demoDone: 0, halfDemo: 0, paymentAmount: 0 };
             prev.total += Number(r.total || 0);
@@ -561,13 +561,10 @@ router.get('/analytics', requirePermission('demos', 'all', 'view'), async (req: 
           paymentAmount: Math.round(Number(r.payment_amount || 0) * 100) / 100,
         })),
         filterOptions: {
-          technicalPersons: dedupCanonicalDemoList(
-            techOpts.recordset.map((r) => r.val),
-            ivrDir
-          ),
-          agentNames: dedupCanonicalDemoList(agentOpts.recordset.map((r) => r.val), ivrDir),
-          sources: sourceOpts.recordset.map((r) => r.val),
-          statuses: statusOpts.recordset.map((r) => r.val),
+          technicalPersons: dropdownOpts.supportUsers.map((u) => u.name),
+          agentNames: dropdownOpts.salesUsers.map((u) => u.name),
+          sources: dropdownOpts.sources,
+          statuses: dedupCanonicalDemoList([...DEMO_STATUS_OPTIONS, ...statusOpts.recordset.map((r) => r.val)], []),
           clientTypes: [...DEMO_CLIENT_TYPE_OPTIONS],
         },
       };
@@ -587,22 +584,22 @@ router.get('/', requirePermission('demos', 'all', 'view'), async (req: Request, 
     const offset = (page - 1) * limit;
 
     const allowedSortCols: Record<string, string> = {
-      demo_date_text: 'ISNULL(demo_date, CAST(created_at AS DATE))',
-      client_name: 'client_name',
-      client_type: 'client_type',
-      technical_person: 'technical_person',
-      status: 'status',
-      payment_received: 'ISNULL(payment_received, 0)',
-      agent_name: 'agent_name',
-      source: 'source',
-      created_at: 'created_at',
+      demo_date_text: 'ISNULL(d.demo_date, CAST(d.created_at AS DATE))',
+      client_name: 'd.client_name',
+      client_type: 'd.client_type',
+      technical_person: 'd.technical_person',
+      status: 'd.status',
+      payment_received: 'ISNULL(d.payment_received, 0)',
+      agent_name: 'd.agent_name',
+      source: 'd.source',
+      created_at: 'd.created_at',
     };
     const sortKey = String(req.query.sortBy || 'demo_date_text');
-    const sortCol = allowedSortCols[sortKey] || 'ISNULL(demo_date, CAST(created_at AS DATE))';
+    const sortCol = allowedSortCols[sortKey] || 'ISNULL(d.demo_date, CAST(d.created_at AS DATE))';
     const sortDir = String(req.query.sortOrder || 'DESC').toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
-    const orderBySql = sortCol === 'created_at' ? `created_at ${sortDir}` : `${sortCol} ${sortDir}, created_at DESC`;
+    const orderBySql = sortCol === 'd.created_at' ? `d.created_at ${sortDir}` : `${sortCol} ${sortDir}, d.created_at DESC`;
 
-    const cacheKey = `list:${JSON.stringify({
+    const cacheKey = `list:v3:${JSON.stringify({
       page,
       limit,
       sortKey,
@@ -619,8 +616,8 @@ router.get('/', requirePermission('demos', 'all', 'view'), async (req: Request, 
 
     const listPayload = await getDemoCached(cacheKey, async () => {
       const pool = getPool();
-      const [ivrDir, rawTechDistinct, rawAgentDistinct] = await Promise.all([
-        getDemoCanonicalIvrDirectory(pool),
+      const [dropdownOpts, rawTechDistinct, rawAgentDistinct] = await Promise.all([
+        getDemoDropdownOptions(pool),
         pool.request().query<{ val: string }>(
           "SELECT DISTINCT LTRIM(RTRIM(technical_person)) as val FROM demos WHERE deleted_at IS NULL AND technical_person IS NOT NULL AND LTRIM(RTRIM(technical_person)) <> ''"
         ),
@@ -630,11 +627,21 @@ router.get('/', requirePermission('demos', 'all', 'view'), async (req: Request, 
       ]);
       const techVariants =
         req.query.technicalPerson && req.query.technicalPerson !== 'all' && req.query.technicalPerson !== '__none__'
-          ? resolveRawVariantsForFilter(req.query.technicalPerson, rawTechDistinct.recordset.map((x) => x.val), ivrDir)
+          ? resolveRawVariantsForFilter(
+              req.query.technicalPerson,
+              rawTechDistinct.recordset.map((x) => x.val),
+              dropdownOpts.supportUsers,
+              dropdownOpts
+            )
           : undefined;
       const agentVariants =
         req.query.agentName && req.query.agentName !== 'all' && req.query.agentName !== '__none__'
-          ? resolveRawVariantsForFilter(req.query.agentName, rawAgentDistinct.recordset.map((x) => x.val), ivrDir)
+          ? resolveRawVariantsForFilter(
+              req.query.agentName,
+              rawAgentDistinct.recordset.map((x) => x.val),
+              dropdownOpts.salesUsers,
+              dropdownOpts
+            )
           : undefined;
 
       const bind = buildDemoWhereBinder(pool, req.query, techVariants, agentVariants);
@@ -643,7 +650,7 @@ router.get('/', requirePermission('demos', 'all', 'view'), async (req: Request, 
       listQ.r.input('offset', sql.Int, offset);
       listQ.r.input('limit', sql.Int, limit);
 
-      const [statsRes, listRes, techOpts, agentOpts, sourceOpts, statusOpts] = await Promise.all([
+      const [statsRes, listRes, statusOpts] = await Promise.all([
         statsQ.r.query<{
           total: number;
           payment_done: number;
@@ -654,30 +661,23 @@ router.get('/', requirePermission('demos', 'all', 'view'), async (req: Request, 
         }>(`
           SELECT
             COUNT(1) as total,
-            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(status))) = 'payment done' THEN 1 ELSE 0 END), 0) as payment_done,
-            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(status))) = 'demo done' THEN 1 ELSE 0 END), 0) as demo_done,
-            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(status))) = 'half demo' THEN 1 ELSE 0 END), 0) as half_demo,
-            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(status))) IN ('scheduled', 'rescheduled', 'pending') THEN 1 ELSE 0 END), 0) as scheduled,
-            ISNULL(SUM(ISNULL(payment_received, 0)), 0) as total_payment_received
-          FROM demos
+            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(d.status))) = 'payment done' THEN 1 ELSE 0 END), 0) as payment_done,
+            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(d.status))) = 'demo done' THEN 1 ELSE 0 END), 0) as demo_done,
+            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(d.status))) = 'half demo' THEN 1 ELSE 0 END), 0) as half_demo,
+            ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(d.status))) IN ('scheduled', 'rescheduled', 'pending') THEN 1 ELSE 0 END), 0) as scheduled,
+            ISNULL(SUM(ISNULL(d.payment_received, 0)), 0) as total_payment_received
+          FROM demos d
           ${statsQ.whereSql}
         `),
         listQ.r.query(`
-          SELECT *
-          FROM demos
+          SELECT d.*,
+                 NULLIF(LTRIM(RTRIM(CONCAT(cu.first_name, ' ', ISNULL(cu.last_name, '')))), '') AS created_by_name
+          FROM demos d
+          LEFT JOIN users cu ON d.created_by = cu.id
           ${listQ.whereSql}
           ORDER BY ${orderBySql}
           OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY
         `),
-        pool.request().query<{ val: string }>(
-          "SELECT DISTINCT LTRIM(RTRIM(technical_person)) as val FROM demos WHERE deleted_at IS NULL AND technical_person IS NOT NULL AND LTRIM(RTRIM(technical_person)) <> '' ORDER BY val ASC"
-        ),
-        pool.request().query<{ val: string }>(
-          "SELECT DISTINCT LTRIM(RTRIM(agent_name)) as val FROM demos WHERE deleted_at IS NULL AND agent_name IS NOT NULL AND LTRIM(RTRIM(agent_name)) <> '' ORDER BY val ASC"
-        ),
-        pool.request().query<{ val: string }>(
-          "SELECT DISTINCT LTRIM(RTRIM(source)) as val FROM demos WHERE deleted_at IS NULL AND source IS NOT NULL AND LTRIM(RTRIM(source)) <> '' ORDER BY val ASC"
-        ),
         pool.request().query<{ val: string }>(
           "SELECT DISTINCT LTRIM(RTRIM(status)) as val FROM demos WHERE deleted_at IS NULL AND status IS NOT NULL AND LTRIM(RTRIM(status)) <> '' ORDER BY val ASC"
         ),
@@ -698,8 +698,13 @@ router.get('/', requirePermission('demos', 'all', 'view'), async (req: Request, 
         success: true,
         data: (listRes.recordset || []).map((row: any) => ({
           ...row,
-          technical_person: resolveCanonicalDemoName(row.technical_person, ivrDir) || row.technical_person,
-          agent_name: resolveCanonicalDemoName(row.agent_name, ivrDir) || row.agent_name,
+          client_contact: formatDemoClientContact(row.client_contact),
+          technical_person:
+            resolveDemoPersonToCrmName(row.technical_person, dropdownOpts.supportUsers, dropdownOpts.allCrmUsers, dropdownOpts.ivrDir) ||
+            row.technical_person,
+          agent_name:
+            resolveDemoPersonToCrmName(row.agent_name, dropdownOpts.salesUsers, dropdownOpts.allCrmUsers, dropdownOpts.ivrDir) ||
+            row.agent_name,
         })),
         pagination: {
           page,
@@ -711,13 +716,10 @@ router.get('/', requirePermission('demos', 'all', 'view'), async (req: Request, 
         },
         stats: s,
         filterOptions: {
-          technicalPersons: dedupCanonicalDemoList(
-            techOpts.recordset.map((r) => r.val),
-            ivrDir
-          ),
-          agentNames: dedupCanonicalDemoList(agentOpts.recordset.map((r) => r.val), ivrDir),
-          sources: sourceOpts.recordset.map((r) => r.val),
-          statuses: statusOpts.recordset.map((r) => r.val),
+          technicalPersons: dropdownOpts.supportUsers.map((u) => u.name),
+          agentNames: dropdownOpts.salesUsers.map((u) => u.name),
+          sources: dropdownOpts.sources,
+          statuses: dedupCanonicalDemoList([...DEMO_STATUS_OPTIONS, ...statusOpts.recordset.map((r) => r.val)], []),
           clientTypes: [...DEMO_CLIENT_TYPE_OPTIONS],
         },
       };
@@ -770,38 +772,61 @@ router.post('/', requirePermission('demos', 'all', 'create'), async (req: Reques
       return;
     }
 
+    const normalizedContact = normalizeDemoClientContact(d.clientContact);
+    if (!normalizedContact) {
+      sendError(res, 'Client Contact must be a valid 10-digit mobile number (+91)', 400);
+      return;
+    }
+
+    const payment = parsePaymentAmount(d.paymentReceived);
+    if (payment === null) {
+      sendError(res, 'Payment received is required (enter 0 if unpaid)', 400);
+      return;
+    }
+
+    const canonicalClientType = matchAllowedOption(d.clientType, DEMO_CLIENT_TYPE_OPTIONS);
+    if (!canonicalClientType) {
+      sendError(res, `Invalid Client Type. Allowed values: ${DEMO_CLIENT_TYPE_OPTIONS.join(', ')}`, 400);
+      return;
+    }
+
+    if (d.source.trim().toLowerCase() === 'demo side') {
+      sendError(res, 'Source "Demo side" is no longer allowed. Please choose a valid source.', 400);
+      return;
+    }
+
     const parsedDt = parseDemoDateTime(rawDateInput, d.demoTimeSlot);
     const displayDateText =
       d.demoDateText?.trim() ||
       (d.demoDate ? formatDemoDisplayDate(d.demoDate, d.demoTimeSlot) : parsedDt.demoDateText);
 
-    const payment = parsePaymentAmount(d.paymentReceived);
-    let canonicalClientType: string | null = null;
-    if (d.clientType && d.clientType.trim() !== '') {
-      canonicalClientType = matchAllowedOption(d.clientType, DEMO_CLIENT_TYPE_OPTIONS);
-      if (!canonicalClientType) {
-        sendError(res, `Invalid Client Type. Allowed values: ${DEMO_CLIENT_TYPE_OPTIONS.join(', ')}`, 400);
-        return;
-      }
-    }
-
     const pool = getPool();
-    const ivrDir = await getDemoCanonicalIvrDirectory(pool);
-    const canonicalTech = resolveCanonicalDemoName(d.technicalPerson, ivrDir);
-    const canonicalAgent = resolveCanonicalDemoName(d.agentName, ivrDir);
+    const dropdownOpts = await getDemoDropdownOptions(pool);
+    const canonicalTech = resolveDemoPersonToCrmName(
+      d.technicalPerson,
+      dropdownOpts.supportUsers,
+      dropdownOpts.allCrmUsers,
+      dropdownOpts.ivrDir
+    );
+    const canonicalAgent = resolveDemoPersonToCrmName(
+      d.agentName,
+      dropdownOpts.salesUsers,
+      dropdownOpts.allCrmUsers,
+      dropdownOpts.ivrDir
+    );
     const inserted = await pool
       .request()
       .input('demo_date_text', sql.NVarChar, displayDateText)
       .input('demo_date', sql.Date, parsedDt.demoDate)
       .input('demo_time_slot', sql.NVarChar, parsedDt.demoTimeSlot || null)
       .input('client_name', sql.NVarChar, d.clientName.trim())
-      .input('client_contact', sql.NVarChar, d.clientContact.trim())
+      .input('client_contact', sql.NVarChar, normalizedContact)
       .input('client_type', sql.NVarChar, canonicalClientType)
       .input('technical_person', sql.NVarChar, canonicalTech)
       .input('status', sql.NVarChar, d.status.trim())
       .input('payment_received', sql.Decimal(14, 2), payment)
       .input('agent_name', sql.NVarChar, canonicalAgent)
-      .input('source', sql.NVarChar, d.source?.trim() || null)
+      .input('source', sql.NVarChar, d.source.trim())
       .input('notes', sql.NVarChar, d.notes?.trim() || null)
       .input('created_by', sql.UniqueIdentifier, req.user.userId)
       .query(`
@@ -853,23 +878,47 @@ router.put('/:id', requirePermission('demos', 'all', 'edit'), async (req: Reques
       return;
     }
 
+    const normalizedContact = normalizeDemoClientContact(d.clientContact);
+    if (!normalizedContact) {
+      sendError(res, 'Client Contact must be a valid 10-digit mobile number (+91)', 400);
+      return;
+    }
+
+    const payment = parsePaymentAmount(d.paymentReceived);
+    if (payment === null) {
+      sendError(res, 'Payment received is required (enter 0 if unpaid)', 400);
+      return;
+    }
+
+    const canonicalClientType = matchAllowedOption(d.clientType, DEMO_CLIENT_TYPE_OPTIONS);
+    if (!canonicalClientType) {
+      sendError(res, `Invalid Client Type. Allowed values: ${DEMO_CLIENT_TYPE_OPTIONS.join(', ')}`, 400);
+      return;
+    }
+
+    if (d.source.trim().toLowerCase() === 'demo side') {
+      sendError(res, 'Source "Demo side" is no longer allowed. Please choose a valid source.', 400);
+      return;
+    }
+
     const parsedDt = parseDemoDateTime(rawDateInput, d.demoTimeSlot);
     const displayDateText =
       d.demoDateText?.trim() ||
       (d.demoDate ? formatDemoDisplayDate(d.demoDate, d.demoTimeSlot) : parsedDt.demoDateText);
-    const payment = parsePaymentAmount(d.paymentReceived);
-    let canonicalClientType: string | null = null;
-    if (d.clientType && d.clientType.trim() !== '') {
-      canonicalClientType = matchAllowedOption(d.clientType, DEMO_CLIENT_TYPE_OPTIONS);
-      if (!canonicalClientType) {
-        sendError(res, `Invalid Client Type. Allowed values: ${DEMO_CLIENT_TYPE_OPTIONS.join(', ')}`, 400);
-        return;
-      }
-    }
 
-    const ivrDir = await getDemoCanonicalIvrDirectory(pool);
-    const canonicalTech = resolveCanonicalDemoName(d.technicalPerson, ivrDir);
-    const canonicalAgent = resolveCanonicalDemoName(d.agentName, ivrDir);
+    const dropdownOpts = await getDemoDropdownOptions(pool);
+    const canonicalTech = resolveDemoPersonToCrmName(
+      d.technicalPerson,
+      dropdownOpts.supportUsers,
+      dropdownOpts.allCrmUsers,
+      dropdownOpts.ivrDir
+    );
+    const canonicalAgent = resolveDemoPersonToCrmName(
+      d.agentName,
+      dropdownOpts.salesUsers,
+      dropdownOpts.allCrmUsers,
+      dropdownOpts.ivrDir
+    );
 
     const updated = await pool
       .request()
@@ -878,13 +927,13 @@ router.put('/:id', requirePermission('demos', 'all', 'edit'), async (req: Reques
       .input('demo_date', sql.Date, parsedDt.demoDate)
       .input('demo_time_slot', sql.NVarChar, parsedDt.demoTimeSlot || null)
       .input('client_name', sql.NVarChar, d.clientName.trim())
-      .input('client_contact', sql.NVarChar, d.clientContact.trim())
+      .input('client_contact', sql.NVarChar, normalizedContact)
       .input('client_type', sql.NVarChar, canonicalClientType)
       .input('technical_person', sql.NVarChar, canonicalTech)
       .input('status', sql.NVarChar, d.status.trim())
       .input('payment_received', sql.Decimal(14, 2), payment)
       .input('agent_name', sql.NVarChar, canonicalAgent)
-      .input('source', sql.NVarChar, d.source?.trim() || null)
+      .input('source', sql.NVarChar, d.source.trim())
       .input('notes', sql.NVarChar, d.notes?.trim() || null)
       .input('updated_by', sql.UniqueIdentifier, req.user.userId)
       .query(`

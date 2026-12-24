@@ -42,6 +42,17 @@ export async function ensureDemoSchema(force = false): Promise<void> {
         BEGIN
           ALTER TABLE demos ADD client_type NVARCHAR(50) NULL;
         END
+
+        -- Ensure Event source exists & deactivate legacy Demo side source in lead_sources
+        IF OBJECT_ID('lead_sources', 'U') IS NOT NULL
+        BEGIN
+          IF NOT EXISTS (SELECT 1 FROM lead_sources WHERE LOWER(LTRIM(RTRIM(name))) = 'event')
+            INSERT INTO lead_sources (id, name, description, is_active) VALUES (NEWID(), 'Event', 'Event lead/demo source', 1);
+          ELSE
+            UPDATE lead_sources SET is_active = 1 WHERE LOWER(LTRIM(RTRIM(name))) = 'event' AND is_active = 0;
+
+          UPDATE lead_sources SET is_active = 0 WHERE LOWER(LTRIM(RTRIM(name))) = 'demo side' AND is_active = 1;
+        END
       `);
 
       // Ensure demos permissions exist and default grants are applied for Admin, Sales, Support

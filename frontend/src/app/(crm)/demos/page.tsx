@@ -50,7 +50,42 @@ interface DemoRecord {
   agent_name?: string | null;
   source?: string | null;
   notes?: string | null;
+  created_by?: string | null;
+  created_by_name?: string | null;
   created_at: string;
+}
+
+function formatUniformDemoContact(raw?: string | null): string {
+  const s = String(raw || '').trim();
+  if (!s) return '-';
+  const digits = s.replace(/\D/g, '');
+  if (digits.length === 10) return `+91${digits}`;
+  if (digits.length === 12 && digits.startsWith('91')) return `+91${digits.slice(2)}`;
+  if (digits.length === 11 && digits.startsWith('0')) return `+91${digits.slice(1)}`;
+  return s.replace(/\s+/g, '');
+}
+
+function formatCreatedAtIst(raw?: string | null): { date: string; time: string } | null {
+  if (!raw) return null;
+  const s = String(raw).trim();
+  const normalized = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}/.test(s) && !/[Zz]|[+-]\d{2}:?\d{2}$/.test(s)
+    ? `${s.replace(' ', 'T')}Z`
+    : s;
+  const d = new Date(normalized);
+  if (Number.isNaN(d.getTime())) return null;
+  const date = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  }).format(d);
+  const time = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Kolkata',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  }).format(d);
+  return { date, time };
 }
 
 export default function DemoStatusPage() {
@@ -265,7 +300,10 @@ export default function DemoStatusPage() {
           const isoPart = String(row.demo_date).slice(0, 10);
           const m = isoPart.match(/^(\d{4})-(\d{2})-(\d{2})$/);
           if (m) {
-            const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+            const months = [
+              'January', 'February', 'March', 'April', 'May', 'June',
+              'July', 'August', 'September', 'October', 'November', 'December',
+            ];
             const mon = months[Number(m[2]) - 1] || m[2];
             dateStr = `${Number(m[3])} ${mon} ${m[1]}`;
           }
@@ -284,7 +322,7 @@ export default function DemoStatusPage() {
               {dateStr}
             </span>
             {timeStr && (
-              <span className="text-[11px] font-mono text-violet-600 dark:text-violet-400 mt-0.5">
+              <span className="text-xs font-medium text-violet-600 dark:text-violet-400 mt-0.5">
                 {timeStr}
               </span>
             )}
@@ -323,25 +361,29 @@ export default function DemoStatusPage() {
     {
       key: 'client_contact',
       header: 'Client Contact',
-      cell: (row) => (
-        <div className="flex items-center gap-1.5 whitespace-nowrap">
-          <span className="font-mono text-foreground">{row.client_contact || '-'}</span>
-          {row.client_contact && (
-            <button
-              type="button"
-              onClick={(e) => handleCopyContact(e, row.client_contact, row.id)}
-              title="Copy client contact"
-              className="p-0.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
-            >
-              {copiedKey === row.id ? (
-                <Check className="h-3 w-3 text-emerald-600" />
-              ) : (
-                <Copy className="h-3 w-3" />
-              )}
-            </button>
-          )}
-        </div>
-      ),
+      cell: (row) => {
+        const formattedContact = formatUniformDemoContact(row.client_contact);
+        const hasContact = formattedContact !== '-';
+        return (
+          <div className="flex items-center gap-1.5 whitespace-nowrap">
+            <span className="font-mono tabular-nums text-foreground">{formattedContact}</span>
+            {hasContact && (
+              <button
+                type="button"
+                onClick={(e) => handleCopyContact(e, formattedContact, row.id)}
+                title="Copy client contact"
+                className="p-0.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
+              >
+                {copiedKey === row.id ? (
+                  <Check className="h-3 w-3 text-emerald-600" />
+                ) : (
+                  <Copy className="h-3 w-3" />
+                )}
+              </button>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: 'technical_person',
@@ -391,6 +433,26 @@ export default function DemoStatusPage() {
           {row.source || '-'}
         </span>
       ),
+    },
+    {
+      key: 'created_at',
+      header: 'Created By',
+      sortable: true,
+      cell: (row) => {
+        const createdIst = formatCreatedAtIst(row.created_at);
+        return (
+          <div className="flex flex-col leading-tight whitespace-nowrap">
+            <span className="text-xs font-medium text-foreground">
+              {row.created_by_name || '-'}
+            </span>
+            {createdIst && (
+              <span className="text-[11px] text-muted-foreground mt-0.5">
+                {createdIst.date} · {createdIst.time}
+              </span>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: 'actions',

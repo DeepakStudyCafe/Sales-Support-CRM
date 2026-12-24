@@ -57,6 +57,10 @@ import { bulkController, getImportField, normalizeExcelSheetRows } from '../cont
 import {
   DEMO_CLIENT_TYPE_OPTIONS,
   DEMO_STATUS_OPTIONS,
+  formatDemoClientContact,
+  getDemoDropdownOptions,
+  normalizeDemoClientContact,
+  resolveDemoPersonToCrmName,
   validateDemoImportRows,
 } from '../utils/demoOptions';
 
@@ -473,5 +477,49 @@ describe('Demo Excel Strict Validation & Client Type', () => {
     expect(byRule['Status']).toContain('Token Amount');
     expect(byRule['Sales Agent Name']).toContain('Mahima Gupta');
     expect(byRule['Source']).toContain('Masterclass, Website');
+  });
+
+  it('strictly separates Sales vs Support roles, excludes Demo side, normalizes +91 10-digit contacts, and resolves CRM names dynamically', async () => {
+    const fakePool: any = {
+      request: () => ({
+        query: jest.fn(async (sqlText: string) => {
+          if (sqlText.includes('FROM demos')) {
+            return { recordset: [{ val: 'Masterclass' }] };
+          }
+          if (sqlText.includes('FROM lead_sources')) {
+            return { recordset: [{ val: 'Event' }, { val: 'Website' }] };
+          }
+          if (sqlText.includes('FROM users u')) {
+            return {
+              recordset: [
+                { id: 's1', full_name: 'Mahima Gupta', role_name: 'Sales' },
+                { id: 's2', full_name: 'Sunita Kumari', role_name: 'Sales' },
+                { id: 't1', full_name: 'Chanchal Sharma', role_name: 'Support' },
+                { id: 't2', full_name: 'Rahul Patel', role_name: 'Support' },
+                { id: 'a1', full_name: 'Super Admin', role_name: 'Super Admin' },
+              ],
+            };
+          }
+          return { recordset: [] };
+        }),
+      }),
+    };
+
+    const opts = await getDemoDropdownOptions(fakePool);
+    expect(opts.salesUsers.map((u) => u.name)).toEqual(['Mahima Gupta', 'Sunita Kumari']);
+    expect(opts.supportUsers.map((u) => u.name)).toEqual(['Chanchal Sharma', 'Rahul Patel']);
+    expect(opts.sources).toContain('Event');
+    expect(opts.sources.map((s) => s.toLowerCase())).not.toContain('demo side');
+
+    expect(resolveDemoPersonToCrmName('Mahima', opts.salesUsers, opts.allCrmUsers)).toBe('Mahima Gupta');
+    expect(resolveDemoPersonToCrmName('Rahul patel', opts.supportUsers, opts.allCrmUsers)).toBe('Rahul Patel');
+
+    // Contact normalization: accepts exact 10 digits or 91/0 prefixed 10 digits, rejects 9 or 13 digits
+    expect(normalizeDemoClientContact('9822742328')).toBe('+919822742328');
+    expect(normalizeDemoClientContact('88269 43114')).toBe('+918826943114');
+    expect(normalizeDemoClientContact('919811719815')).toBe('+919811719815');
+    expect(normalizeDemoClientContact('987654321')).toBeNull(); // 9 digits rejected
+    expect(normalizeDemoClientContact('98765432101')).toBeNull(); // 11 digits (not starting with 0) rejected
+    expect(formatDemoClientContact('88269 43114')).toBe('+918826943114');
   });
 });
