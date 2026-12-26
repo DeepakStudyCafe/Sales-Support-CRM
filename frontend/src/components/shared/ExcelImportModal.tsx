@@ -559,7 +559,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                           <SelectItem key={u.id} value={u.id}>
                             <div className="flex items-center gap-1.5">
                               <span className="font-semibold">{u.first_name} {u.last_name}</span>
-                              <span className="text-[10px] text-muted-foreground">({u.role_name || 'Agent'})</span>
+                              <span className="text-[10px] text-muted-foreground">({u.team_name || u.role_name || 'Agent'})</span>
                             </div>
                           </SelectItem>
                         ))}
@@ -625,7 +625,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                     <Tag className="h-3 w-3" /> Batch: {batchName.trim() || 'General Upload'}
                   </Badge>
                   <Badge variant="outline" className="border-emerald-500/40 bg-emerald-500/5 text-emerald-600 text-[11px] gap-1 font-medium">
-                    <Users className="h-3 w-3" /> Assignee: {assignableUsers.find(u => u.id === assignedTo) ? `${assignableUsers.find(u => u.id === assignedTo)?.first_name} ${assignableUsers.find(u => u.id === assignedTo)?.last_name} (${assignableUsers.find(u => u.id === assignedTo)?.role_name})` : 'Unassigned / Current User'}
+                    <Users className="h-3 w-3" /> Assignee: {assignableUsers.find(u => u.id === assignedTo) ? `${assignableUsers.find(u => u.id === assignedTo)?.first_name} ${assignableUsers.find(u => u.id === assignedTo)?.last_name} (${assignableUsers.find(u => u.id === assignedTo)?.team_name || assignableUsers.find(u => u.id === assignedTo)?.role_name})` : 'Unassigned / Current User'}
                   </Badge>
                 </div>
                 <span className="text-[11px] text-muted-foreground">All valid leads will be tagged with this batch</span>

@@ -616,35 +616,41 @@ export default function LeadsAnalyticsPage() {
             )}
           </div>
 
-          {/* Right Controls: Presets OR Custom From/To Date Inputs in Place */}
+          {/* Right Controls: Presets OR Custom From/To Date Inputs in One Single Line */}
           <div className="flex items-center gap-1.5 flex-wrap ml-auto justify-end">
             {datePreset === 'custom' ? (
-              <>
-                <span className="text-[11px] font-medium text-muted-foreground mr-0.5">Custom Date (IST):</span>
-                <Input
-                  type="date"
-                  value={dateFrom}
-                  onChange={(e) => setDateFrom(e.target.value)}
-                  className="h-8 w-[138px] text-xs bg-background"
-                />
-                <span className="text-xs text-muted-foreground">to</span>
-                <Input
-                  type="date"
-                  value={dateTo}
-                  onChange={(e) => setDateTo(e.target.value)}
-                  className="h-8 w-[138px] text-xs bg-background"
-                />
+              <div className="flex flex-nowrap items-center gap-2 shrink-0">
+                <span className="text-[11px] font-medium text-muted-foreground whitespace-nowrap shrink-0">
+                  Custom Date (IST):
+                </span>
+                <div className="w-[140px] shrink-0">
+                  <Input
+                    type="date"
+                    value={dateFrom}
+                    onChange={(e) => setDateFrom(e.target.value)}
+                    className="h-8 w-full text-xs bg-background"
+                  />
+                </div>
+                <span className="text-xs text-muted-foreground shrink-0">to</span>
+                <div className="w-[140px] shrink-0">
+                  <Input
+                    type="date"
+                    value={dateTo}
+                    onChange={(e) => setDateTo(e.target.value)}
+                    className="h-8 w-full text-xs bg-background"
+                  />
+                </div>
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
                   onClick={() => handlePresetClick('all')}
-                  className="h-8 px-2.5 text-xs gap-1"
+                  className="h-8 px-2.5 text-xs gap-1 whitespace-nowrap shrink-0"
                 >
                   <X className="h-3 w-3" />
                   Presets
                 </Button>
-              </>
+              </div>
             ) : (
               DATE_PILLS.map((pill) => {
                 const active = datePreset === pill.id;

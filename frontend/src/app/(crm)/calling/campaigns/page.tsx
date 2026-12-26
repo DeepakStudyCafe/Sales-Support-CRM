@@ -507,7 +507,7 @@ export default function CallingCampaignsPage() {
                     >
                       <span className="truncate">{u.first_name} {u.last_name}</span>
                       <span className="text-[10px] text-muted-foreground mt-0.5">
-                        {u.role_name || 'Agent'}
+                        {u.team_name || u.role_name || 'Agent'}
                       </span>
                     </button>
                   );

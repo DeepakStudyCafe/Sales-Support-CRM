@@ -51,6 +51,9 @@ import {
   MonitorSmartphone,
   FileSpreadsheet,
   Handshake,
+  User,
+  Flame,
+  FolderTree,
 } from 'lucide-react';
 
 export interface SubMenuItem {
@@ -147,7 +150,13 @@ export const menuItems: MenuItem[] = [
     icon: Headphones,
     module: 'tickets',
     children: [
-      { title: 'Tickets Hub', href: '/tickets', icon: Ticket, module: 'tickets', submodule: 'all' },
+      { title: 'All Tickets', href: '/tickets', icon: Ticket, module: 'tickets', submodule: 'all' },
+      { title: 'My Tickets', href: '/tickets/my', icon: User, module: 'tickets', submodule: 'all' },
+      { title: 'Assigned Queue', href: '/tickets/assigned', icon: UserCheck, module: 'tickets', submodule: 'all' },
+      { title: 'Escalations & Overdue', href: '/tickets/escalations', icon: Flame, module: 'tickets', submodule: 'escalations' },
+      { title: 'Resolved & Closed', href: '/tickets/resolved', icon: CheckCircle2, module: 'tickets', submodule: 'all' },
+      { title: 'Ticket Categories', href: '/tickets/categories', icon: FolderTree, module: 'tickets', submodule: 'categories', action: 'manage' },
+      { title: 'SLA Management', href: '/tickets/sla', icon: ShieldCheck, module: 'tickets', submodule: 'sla', action: 'manage' },
     ],
   },
   {
@@ -545,7 +554,7 @@ export function Sidebar({
                           const childBase = childParts[0];
                           const childTab = childParts[1];
 
-                          const isHub = ['/leads', '/tickets', '/calling/inbound'].includes(childBase);
+                          const isHub = ['/leads', '/calling/inbound'].includes(childBase);
                           let isActive = false;
                           if (childTab) {
                             isActive = pathname === childBase && currentTab === childTab;

@@ -37,9 +37,15 @@ export class UsersController {
           COALESCE(NULLIF(u.ivr_extension, ''), ia.extension) as ivr_extension,
           COALESCE(NULLIF(u.ivr_agent_id, ''), ia.agent_id) as ivr_agent_id,
           ia.did_number as did_number,
-          r.name as role_name
+          r.name as role_name,
+          u.team_id,
+          t.name as team_name,
+          COALESCE(u.department_id, t.department_id) as department_id,
+          d.name as department_name
         FROM users u
         JOIN roles r ON u.role_id = r.id
+        LEFT JOIN teams t ON u.team_id = t.id
+        LEFT JOIN departments d ON COALESCE(u.department_id, t.department_id) = d.id
         LEFT JOIN ivr_agents ia ON ia.user_id = u.id
         WHERE u.is_active = 1 AND u.deleted_at IS NULL
         ORDER BY u.first_name ASC

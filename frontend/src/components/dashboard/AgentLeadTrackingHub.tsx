@@ -666,7 +666,7 @@ export function AgentLeadTrackingHub({
                 <SelectItem value="all">All Employees (Company Wide)</SelectItem>
                 {users.map((u) => (
                   <SelectItem key={u.id} value={u.id}>
-                    {u.first_name} {u.last_name} ({u.role_name || 'Agent'})
+                    {u.first_name} {u.last_name} ({u.team_name || u.role_name || 'Agent'})
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -964,7 +964,7 @@ export function AgentLeadTrackingHub({
                 <SelectContent className="max-h-60">
                   {users.map((u) => (
                     <SelectItem key={u.id} value={u.id}>
-                      {u.first_name} {u.last_name} ({u.role_name || 'Agent'})
+                      {u.first_name} {u.last_name} ({u.team_name || u.role_name || 'Agent'})
                     </SelectItem>
                   ))}
                 </SelectContent>

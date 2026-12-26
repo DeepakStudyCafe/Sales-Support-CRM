@@ -1,19 +1,27 @@
 "use client";
 
-import { useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import React, { Suspense } from 'react';
+import { TicketsListView } from '@/components/tickets/TicketsListView';
 import { LoadingSpinner } from '@/components/shared/LoadingSpinner';
 
-export default function ResolvedTicketsRedirect() {
-  const router = useRouter();
-
-  useEffect(() => {
-    router.replace('/tickets?tab=resolved');
-  }, [router]);
-
+export default function ResolvedTicketsPage() {
   return (
-    <div className="py-24 text-center">
-      <LoadingSpinner size="lg" text="Redirecting to Resolved Tickets in Support Hub..." />
-    </div>
+    <Suspense
+      fallback={
+        <div className="py-24 text-center">
+          <LoadingSpinner size="lg" text="Loading Resolved & Closed..." />
+        </div>
+      }
+    >
+      <TicketsListView
+        mode="resolved"
+        title="Resolved & Closed"
+        subtitle="Completed support tickets and historical resolutions"
+        breadcrumbs={[
+          { label: 'Support Management', href: '/tickets' },
+          { label: 'Resolved & Closed' },
+        ]}
+      />
+    </Suspense>
   );
 }

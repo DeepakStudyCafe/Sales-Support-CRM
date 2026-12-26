@@ -4,7 +4,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { DataTable, ColumnDef } from '@/components/tables/DataTable';
 import { Button } from '@/components/ui/button';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { ExcelExportButton } from '@/components/shared/ExcelExportButton';
 import { useUrlPageState } from '@/hooks/useUrlPageState';
@@ -51,15 +51,41 @@ export default function AllUsersPage() {
   const [isSyncingIvr, setIsSyncingIvr] = useState(false);
   const [revealedPwdRows, setRevealedPwdRows] = useState<Record<string, boolean>>({});
   const [copiedField, setCopiedField] = useState<{ id: string; type: 'email' | 'password' } | null>(null);
+  const [teamOptions, setTeamOptions] = useState<Array<{ id: string; name: string; department_name?: string; member_count?: number }>>([]);
   const [roleOptions, setRoleOptions] = useState<Array<{ id: string; name: string }>>([]);
 
-  useEffect(() => {
-    api.get('/roles').then((res) => {
-      if (res.data?.success && Array.isArray(res.data.data)) {
-        setRoleOptions(res.data.data);
+  const fetchFilterOptions = useCallback(() => {
+    Promise.all([
+      api.get('/teams').catch(() => null),
+      api.get('/roles').catch(() => null),
+    ]).then(([teamsRes, rolesRes]) => {
+      if (teamsRes?.data?.success && Array.isArray(teamsRes.data.data)) {
+        setTeamOptions(teamsRes.data.data);
       }
-    }).catch(() => {});
+      if (rolesRes?.data?.success && Array.isArray(rolesRes.data.data)) {
+        setRoleOptions(rolesRes.data.data);
+      }
+    });
   }, []);
+
+  useEffect(() => {
+    if (activeTab === 'all') {
+      fetchFilterOptions();
+    }
+  }, [activeTab, fetchFilterOptions]);
+
+  const buildFilterParams = useCallback(() => {
+    const teamId = roleFilter.startsWith('team:') ? roleFilter.slice(5) : undefined;
+    const roleId = roleFilter.startsWith('role:') ? roleFilter.slice(5) : undefined;
+    return {
+      page: pagination.page,
+      limit: pagination.limit,
+      search: searchQuery || undefined,
+      isActive: statusFilter === 'all' ? undefined : statusFilter === 'active',
+      teamId,
+      roleId,
+    };
+  }, [pagination.page, pagination.limit, searchQuery, statusFilter, roleFilter]);
 
   const fetchUsers = useCallback(async (opts?: { silent?: boolean }) => {
     if (!urlReady) return;
@@ -68,20 +94,11 @@ export default function AllUsersPage() {
     }
     try {
       const res = await api.get('/users', {
-        params: {
-          page: pagination.page,
-          limit: pagination.limit,
-          search: searchQuery || undefined,
-          isActive: statusFilter === 'all' ? undefined : statusFilter === 'active',
-        },
+        params: buildFilterParams(),
       });
 
       if (res.data.success && res.data.data) {
-        let data = res.data.data;
-        if (roleFilter !== 'all') {
-          data = data.filter((u: any) => u.role_name === roleFilter);
-        }
-        setUsers(data);
+        setUsers(res.data.data);
         if (res.data.pagination) applyServerPagination(res.data.pagination, { preservePage: opts?.silent });
       }
     } catch {
@@ -91,7 +108,7 @@ export default function AllUsersPage() {
         setIsLoading(false);
       }
     }
-  }, [urlReady, pagination.page, pagination.limit, searchQuery, statusFilter, roleFilter, applyServerPagination]);
+  }, [urlReady, buildFilterParams, applyServerPagination]);
 
   useEffect(() => {
     fetchUsers();
@@ -106,21 +123,15 @@ export default function AllUsersPage() {
       ]);
       const res = await api.get('/users', {
         params: {
-          page: pagination.page,
-          limit: pagination.limit,
-          search: searchQuery || undefined,
-          isActive: statusFilter === 'all' ? undefined : statusFilter === 'active',
+          ...buildFilterParams(),
           syncIvr: 'true',
         },
       });
       if (res.data?.success && res.data?.data) {
-        let data = res.data.data;
-        if (roleFilter !== 'all') {
-          data = data.filter((u: any) => u.role_name === roleFilter);
-        }
-        setUsers(data);
+        setUsers(res.data.data);
         if (res.data.pagination) setPagination(res.data.pagination);
       }
+      fetchFilterOptions();
       toast.success('Synced IVR agents, extensions, DIDs & settings');
     } catch {
       toast.error('Failed to sync from IVR');
@@ -544,16 +555,32 @@ export default function AllUsersPage() {
                 setPagination((prev) => ({ ...prev, page: 1 }));
               }}
             >
-              <SelectTrigger className="w-[130px] h-9 text-xs">
-                <SelectValue />
+              <SelectTrigger className="w-[190px] h-9 text-xs">
+                <SelectValue placeholder="All Teams" />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent className="max-h-72">
                 <SelectItem value="all">All Teams</SelectItem>
-                {roleOptions.map((r) => (
-                  <SelectItem key={r.id} value={r.name}>
-                    {r.name}
-                  </SelectItem>
-                ))}
+                {teamOptions.length > 0 && (
+                  <SelectGroup>
+                    <SelectLabel>Teams</SelectLabel>
+                    {teamOptions.map((t) => (
+                      <SelectItem key={`team-${t.id}`} value={`team:${t.id}`}>
+                        {t.name}
+                        {Number(t.member_count) > 0 ? ` (${t.member_count})` : ''}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                )}
+                {roleOptions.length > 0 && (
+                  <SelectGroup>
+                    <SelectLabel>Base Roles</SelectLabel>
+                    {roleOptions.map((r) => (
+                      <SelectItem key={`role-${r.id}`} value={`role:${r.id}`}>
+                        {r.name}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                )}
               </SelectContent>
             </Select>
 

@@ -93,10 +93,20 @@ export function LeadAssignmentTab() {
     return leads.filter((l) => selectedIds.includes(String(l.id)));
   }, [leads, selectedIds]);
 
+  // Dynamic team/role options derived from live assignable users
+  const teamFilterOptions = useMemo(() => {
+    const set = new Set<string>();
+    users.forEach((u) => {
+      const label = u.team_name || u.role_name;
+      if (label) set.add(label);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [users]);
+
   // Filtered users for assignment
   const filteredAssignableUsers = useMemo(() => {
     if (roleFilter === 'all') return users;
-    return users.filter((u) => u.role_name === roleFilter);
+    return users.filter((u) => (u.team_name || u.role_name) === roleFilter);
   }, [users, roleFilter]);
 
   const handleBulkAssign = async () => {
@@ -308,16 +318,18 @@ export function LeadAssignmentTab() {
             </div>
 
             <div className="space-y-1.5">
-              <Label className="text-xs font-semibold">Filter by Role</Label>
+              <Label className="text-xs font-semibold">Filter by Team</Label>
               <Select value={roleFilter} onValueChange={setRoleFilter}>
                 <SelectTrigger className="h-9 text-xs">
-                  <SelectValue placeholder="All Roles" />
+                  <SelectValue placeholder="All Teams" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all" className="text-xs">All Roles</SelectItem>
-                  <SelectItem value="Sales" className="text-xs">Sales</SelectItem>
-                  <SelectItem value="Support" className="text-xs">Support</SelectItem>
-                  <SelectItem value="Admin" className="text-xs">Admin</SelectItem>
+                  <SelectItem value="all" className="text-xs">All Teams</SelectItem>
+                  {teamFilterOptions.map((team) => (
+                    <SelectItem key={team} value={team} className="text-xs">
+                      {team}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>
@@ -331,7 +343,7 @@ export function LeadAssignmentTab() {
                 <SelectContent>
                   {filteredAssignableUsers.map((u) => (
                     <SelectItem key={u.id} value={u.id} className="text-xs">
-                      {u.first_name} {u.last_name} ({u.role_name || 'Agent'})
+                      {u.first_name} {u.last_name} ({u.team_name || u.role_name || 'Agent'})
                     </SelectItem>
                   ))}
                 </SelectContent>

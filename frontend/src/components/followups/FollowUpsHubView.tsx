@@ -1182,7 +1182,7 @@ export function FollowUpsHubView({
                   <SelectContent>
                     {users.map((u) => (
                       <SelectItem key={u.id} value={u.id}>
-                        {u.first_name} {u.last_name} ({u.role_name || 'Agent'})
+                        {u.first_name} {u.last_name} ({u.team_name || u.role_name || 'Agent'})
                       </SelectItem>
                     ))}
                   </SelectContent>

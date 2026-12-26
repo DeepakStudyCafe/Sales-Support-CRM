@@ -1,19 +1,27 @@
 "use client";
 
-import { useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import React, { Suspense } from 'react';
+import { TicketsListView } from '@/components/tickets/TicketsListView';
 import { LoadingSpinner } from '@/components/shared/LoadingSpinner';
 
-export default function TicketEscalationsRedirect() {
-  const router = useRouter();
-
-  useEffect(() => {
-    router.replace('/tickets?tab=escalations');
-  }, [router]);
-
+export default function EscalationsTicketsPage() {
   return (
-    <div className="py-24 text-center">
-      <LoadingSpinner size="lg" text="Redirecting to Escalations in Support Hub..." />
-    </div>
+    <Suspense
+      fallback={
+        <div className="py-24 text-center">
+          <LoadingSpinner size="lg" text="Loading Escalations & Overdue..." />
+        </div>
+      }
+    >
+      <TicketsListView
+        mode="escalations"
+        title="Escalations & Overdue"
+        subtitle="Urgent, critical, and SLA-breached tickets requiring immediate attention"
+        breadcrumbs={[
+          { label: 'Support Management', href: '/tickets' },
+          { label: 'Escalations & Overdue' },
+        ]}
+      />
+    </Suspense>
   );
 }

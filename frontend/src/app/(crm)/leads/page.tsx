@@ -2083,7 +2083,7 @@ export default function LeadsPage() {
                 <SelectContent>
                   {usersList.map((u) => (
                     <SelectItem key={u.id} value={u.id}>
-                      {u.first_name} {u.last_name} ({u.role_name || u.email})
+                      {u.first_name} {u.last_name} ({u.team_name || u.role_name || u.email})
                     </SelectItem>
                   ))}
                 </SelectContent>

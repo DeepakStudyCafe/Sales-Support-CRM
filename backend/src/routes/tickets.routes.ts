@@ -83,9 +83,16 @@ router.get('/', requirePermission('tickets', 'all', 'view'), async (req: Request
   const isUuidVal = (v?: unknown): v is string =>
     typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 
-  if (req.query.status && req.query.status !== 'all') {
+  if (req.query.resolvedOnly === 'true' && (!req.query.status || req.query.status === 'all')) {
+    where.push("t.status IN ('Resolved', 'Closed')");
+  } else if (req.query.status && req.query.status !== 'all') {
     where.push('t.status = @status');
     request.input('status', sql.NVarChar, req.query.status as string);
+  }
+  if (req.query.escalatedOnly === 'true') {
+    where.push(
+      "t.status NOT IN ('Resolved', 'Closed') AND (t.priority IN ('Urgent', 'Critical') OR (t.resolution_due_at IS NOT NULL AND t.resolution_due_at < GETUTCDATE()))"
+    );
   }
   if (req.query.priority && req.query.priority !== 'all') {
     where.push('t.priority = @priority');
@@ -95,9 +102,13 @@ router.get('/', requirePermission('tickets', 'all', 'view'), async (req: Request
     where.push('t.category_id = @category_id');
     request.input('category_id', sql.UniqueIdentifier, req.query.categoryId);
   }
-  if (isAdmin && req.query.assignedTo && isUuidVal(req.query.assignedTo)) {
+  if (isAdmin && req.query.assignedTo === 'unassigned') {
+    where.push('t.assigned_to IS NULL');
+  } else if (isAdmin && req.query.assignedTo && isUuidVal(req.query.assignedTo)) {
     where.push('t.assigned_to = @assigned_to');
     request.input('assigned_to', sql.UniqueIdentifier, req.query.assignedTo);
+  } else if (!isAdmin && req.query.assignedOnlyToMe === 'true') {
+    where.push('t.assigned_to = @user_id');
   }
   if (req.query.search) {
     where.push(`(
@@ -121,10 +132,14 @@ router.get('/', requirePermission('tickets', 'all', 'view'), async (req: Request
   // Count (separate request to avoid parameter conflicts)
   const countReq = pool.request();
   if (!isAdmin) countReq.input('user_id', sql.UniqueIdentifier, req.user.userId);
-  if (req.query.status && req.query.status !== 'all') countReq.input('status', sql.NVarChar, req.query.status as string);
+  if (!(req.query.resolvedOnly === 'true' && (!req.query.status || req.query.status === 'all')) && req.query.status && req.query.status !== 'all') {
+    countReq.input('status', sql.NVarChar, req.query.status as string);
+  }
   if (req.query.priority && req.query.priority !== 'all') countReq.input('priority', sql.NVarChar, req.query.priority as string);
   if (req.query.categoryId && isUuidVal(req.query.categoryId)) countReq.input('category_id', sql.UniqueIdentifier, req.query.categoryId);
-  if (isAdmin && req.query.assignedTo && isUuidVal(req.query.assignedTo)) countReq.input('assigned_to', sql.UniqueIdentifier, req.query.assignedTo);
+  if (isAdmin && req.query.assignedTo && req.query.assignedTo !== 'unassigned' && isUuidVal(req.query.assignedTo)) {
+    countReq.input('assigned_to', sql.UniqueIdentifier, req.query.assignedTo);
+  }
   if (req.query.search) countReq.input('search', sql.NVarChar, `%${req.query.search}%`);
   if (req.query.dateFrom && req.query.allTime !== 'true') countReq.input('date_from', sql.DateTime2, parseDateFrom(req.query.dateFrom));
   if (req.query.dateTo && req.query.allTime !== 'true') countReq.input('date_to', sql.DateTime2, parseDateTo(req.query.dateTo));
@@ -196,8 +211,17 @@ router.get('/:id', requirePermission('tickets', 'all', 'view'), async (req: Requ
     const result = await pool.request().input('id', sql.UniqueIdentifier, id).query(`
       SELECT t.*,
         tc.name as category_name,
+        tc.description as category_description,
         CONCAT(au.first_name, ' ', au.last_name) as assigned_to_name,
+        au.email as assigned_to_email,
+        au.phone as assigned_to_phone,
+        COALESCE(au_tm.name, au_r.name) as assigned_to_team_name,
         CONCAT(cb.first_name, ' ', cb.last_name) as created_by_name,
+        cb.email as created_by_email,
+        tm.name as team_name,
+        sc.first_response_hours as sla_first_response_hours,
+        sc.resolution_hours as sla_resolution_hours,
+        sc.working_hours_only as sla_working_hours_only,
         CASE
           WHEN cu.id IS NOT NULL THEN LTRIM(RTRIM(CONCAT(cu.first_name, ' ', cu.last_name)))
           WHEN l.id IS NOT NULL THEN LTRIM(RTRIM(CONCAT(l.first_name, ' ', l.last_name)))
@@ -218,7 +242,11 @@ router.get('/:id', requirePermission('tickets', 'all', 'view'), async (req: Requ
       FROM tickets t
       LEFT JOIN ticket_categories tc ON t.category_id = tc.id
       LEFT JOIN users au ON t.assigned_to = au.id
+      LEFT JOIN teams au_tm ON au.team_id = au_tm.id
+      LEFT JOIN roles au_r ON au.role_id = au_r.id
       LEFT JOIN users cb ON t.created_by = cb.id
+      LEFT JOIN teams tm ON t.team_id = tm.id
+      LEFT JOIN sla_configurations sc ON t.sla_id = sc.id
       LEFT JOIN customers cu ON t.customer_id = cu.id
       LEFT JOIN leads l ON t.lead_id = l.id
       WHERE t.id = @id
@@ -238,9 +266,15 @@ router.get('/:id', requirePermission('tickets', 'all', 'view'), async (req: Requ
 
     // Get messages
     const messages = await pool.request().input('id', sql.UniqueIdentifier, id).query(`
-      SELECT tm.*, CONCAT(u.first_name, ' ', u.last_name) as sent_by_name, u.role_id
+      SELECT tm.*,
+        CONCAT(u.first_name, ' ', u.last_name) as sent_by_name,
+        u.email as sent_by_email,
+        COALESCE(ut.name, ur.name) as sent_by_role,
+        u.role_id
       FROM ticket_messages tm
       LEFT JOIN users u ON tm.sent_by = u.id
+      LEFT JOIN teams ut ON u.team_id = ut.id
+      LEFT JOIN roles ur ON u.role_id = ur.id
       WHERE tm.ticket_id = @id ORDER BY tm.created_at ASC
     `);
 
@@ -481,8 +515,12 @@ router.patch('/:id/status', requirePermission('tickets', 'all', 'edit'), async (
 // Assign ticket
 router.patch('/:id/assign', requirePermission('tickets', 'all', 'assign'), async (req: Request, res: Response) => {
   if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
-  const { assignedTo } = req.body;
-  if (!assignedTo) { sendError(res, 'assignedTo is required', 400); return; }
+  const rawAssignedTo = typeof req.body?.assignedTo === 'string' ? req.body.assignedTo.trim() : '';
+  const assignedTo = rawAssignedTo === '' || rawAssignedTo === 'unassigned' ? null : rawAssignedTo;
+  if (assignedTo && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(assignedTo)) {
+    sendError(res, 'Invalid assignedTo user ID', 400);
+    return;
+  }
 
   const pool = getPool();
   await pool.request()
@@ -490,15 +528,129 @@ router.patch('/:id/assign', requirePermission('tickets', 'all', 'assign'), async
     .input('assigned_to', sql.UniqueIdentifier, assignedTo)
     .query('UPDATE tickets SET assigned_to = @assigned_to, updated_at = GETUTCDATE() WHERE id = @id');
 
-  await notificationService.create({
-    userId: assignedTo,
-    type: 'ticket_assigned',
-    title: 'Ticket Assigned to You',
-    body: `A support ticket has been assigned to you`,
-    data: { entityType: 'ticket', entityId: req.params.id, url: `/tickets/${req.params.id}` },
-  });
+  let assigneeLabel = 'Unassigned Queue';
+  if (assignedTo) {
+    const uRes = await pool.request()
+      .input('uid', sql.UniqueIdentifier, assignedTo)
+      .query("SELECT LTRIM(RTRIM(CONCAT(first_name, ' ', ISNULL(last_name, '')))) as full_name FROM users WHERE id = @uid");
+    assigneeLabel = uRes.recordset[0]?.full_name || 'Agent';
+  }
 
-  sendSuccess(res, null, 'Ticket assigned successfully');
+  await pool.request()
+    .input('ticket_id', sql.UniqueIdentifier, req.params.id)
+    .input('activity_type', sql.NVarChar, 'ASSIGNED')
+    .input('description', sql.NVarChar, `Assigned to ${assigneeLabel}`)
+    .input('performed_by', sql.UniqueIdentifier, req.user.userId)
+    .query('INSERT INTO ticket_activities (ticket_id, activity_type, description, performed_by) VALUES (@ticket_id, @activity_type, @description, @performed_by)');
+
+  if (assignedTo) {
+    await notificationService.create({
+      userId: assignedTo,
+      type: 'ticket_assigned',
+      title: 'Ticket Assigned to You',
+      body: `A support ticket has been assigned to you`,
+      data: { entityType: 'ticket', entityId: req.params.id, url: `/tickets/${req.params.id}` },
+    });
+  }
+
+  sendSuccess(res, null, assignedTo ? 'Ticket assigned successfully' : 'Ticket moved to unassigned queue');
+});
+
+// Update ticket priority (also keeps SLA targets synced)
+const updatePrioritySchema = z.object({
+  priority: z.enum(['Low', 'Medium', 'High', 'Urgent', 'Critical']),
+});
+
+router.patch('/:id/priority', requirePermission('tickets', 'all', 'edit'), async (req: Request, res: Response) => {
+  if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
+  const parsed = updatePrioritySchema.safeParse(req.body);
+  if (!parsed.success) {
+    sendError(res, 'Validation failed', 400, parsed.error.flatten().fieldErrors as Record<string, string[]>);
+    return;
+  }
+
+  const pool = getPool();
+  const slaRes = await pool.request()
+    .input('priority', sql.NVarChar, parsed.data.priority)
+    .query<{ id: string; first_response_hours: number; resolution_hours: number }>(
+      'SELECT TOP 1 id, first_response_hours, resolution_hours FROM sla_configurations WHERE priority = @priority AND is_active = 1'
+    );
+  const sla = slaRes.recordset[0];
+
+  const tRes = await pool.request()
+    .input('id', sql.UniqueIdentifier, req.params.id)
+    .query<{ created_at: Date }>('SELECT created_at FROM tickets WHERE id = @id');
+  if (!tRes.recordset[0]) {
+    sendError(res, 'Ticket not found', 404);
+    return;
+  }
+
+  const baseTime = new Date(tRes.recordset[0].created_at || Date.now()).getTime();
+  const firstDue = sla ? new Date(baseTime + Number(sla.first_response_hours) * 3600 * 1000) : null;
+  const resDue = sla ? new Date(baseTime + Number(sla.resolution_hours) * 3600 * 1000) : null;
+
+  await pool.request()
+    .input('id', sql.UniqueIdentifier, req.params.id)
+    .input('priority', sql.NVarChar, parsed.data.priority)
+    .input('sla_id', sql.UniqueIdentifier, sla?.id ?? null)
+    .input('first_response_due_at', sql.DateTime2, firstDue)
+    .input('resolution_due_at', sql.DateTime2, resDue)
+    .query(`
+      UPDATE tickets
+      SET priority = @priority,
+          sla_id = COALESCE(@sla_id, sla_id),
+          first_response_due_at = COALESCE(@first_response_due_at, first_response_due_at),
+          resolution_due_at = COALESCE(@resolution_due_at, resolution_due_at),
+          updated_at = GETUTCDATE()
+      WHERE id = @id
+    `);
+
+  await pool.request()
+    .input('ticket_id', sql.UniqueIdentifier, req.params.id)
+    .input('activity_type', sql.NVarChar, 'PRIORITY_CHANGED')
+    .input('description', sql.NVarChar, `Priority updated to ${parsed.data.priority}`)
+    .input('performed_by', sql.UniqueIdentifier, req.user.userId)
+    .query('INSERT INTO ticket_activities (ticket_id, activity_type, description, performed_by) VALUES (@ticket_id, @activity_type, @description, @performed_by)');
+
+  sendSuccess(res, null, 'Ticket priority updated');
+});
+
+// Update ticket category
+const updateCategorySchema = z.object({
+  categoryId: z.string().uuid().nullable().optional().or(z.literal('')),
+});
+
+router.patch('/:id/category', requirePermission('tickets', 'all', 'edit'), async (req: Request, res: Response) => {
+  if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
+  const parsed = updateCategorySchema.safeParse(req.body);
+  if (!parsed.success) {
+    sendError(res, 'Invalid category ID', 400);
+    return;
+  }
+
+  const categoryId = parsed.data.categoryId ? parsed.data.categoryId : null;
+  const pool = getPool();
+  await pool.request()
+    .input('id', sql.UniqueIdentifier, req.params.id)
+    .input('category_id', sql.UniqueIdentifier, categoryId)
+    .query('UPDATE tickets SET category_id = @category_id, updated_at = GETUTCDATE() WHERE id = @id');
+
+  let catName = 'General Support';
+  if (categoryId) {
+    const cRes = await pool.request()
+      .input('cid', sql.UniqueIdentifier, categoryId)
+      .query('SELECT name FROM ticket_categories WHERE id = @cid');
+    catName = cRes.recordset[0]?.name || catName;
+  }
+
+  await pool.request()
+    .input('ticket_id', sql.UniqueIdentifier, req.params.id)
+    .input('activity_type', sql.NVarChar, 'CATEGORY_CHANGED')
+    .input('description', sql.NVarChar, `Category changed to ${catName}`)
+    .input('performed_by', sql.UniqueIdentifier, req.user.userId)
+    .query('INSERT INTO ticket_activities (ticket_id, activity_type, description, performed_by) VALUES (@ticket_id, @activity_type, @description, @performed_by)');
+
+  sendSuccess(res, null, 'Ticket category updated');
 });
 
 // Get ticket categories
