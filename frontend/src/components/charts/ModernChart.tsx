@@ -239,7 +239,7 @@ export function ModernBarChart({
         strokeDashArray: 0,
         xaxis: { lines: { show: horizontal } },
         yaxis: { lines: { show: !horizontal } },
-        padding: { top: showDataLabels ? 14 : 4, right: 8, left: 4, bottom: 0 },
+        padding: { top: showDataLabels ? 14 : 4, right: 16, left: 6, bottom: 0 },
       },
       xaxis: {
         categories,
@@ -278,7 +278,7 @@ export function ModernBarChart({
       },
       legend: { show: false },
       states: {
-        hover: { filter: { type: 'darken', value: 0.9 } as any },
+        hover: { filter: { type: 'darken', value: 0.08 } as any },
       },
       tooltip: {
         shared: !useDistributed,
@@ -290,7 +290,7 @@ export function ModernBarChart({
           const titleClr = isDark ? '#f8fafc' : '#0f172a';
           const mutedClr = isDark ? '#94a3b8' : '#64748b';
 
-          const rows = series
+          const items = series
             .map((s, idx) => {
               const val = Number(sVals?.[idx]?.[dataPointIndex] ?? 0);
               if (stacked && val === 0) return '';
@@ -300,20 +300,24 @@ export function ModernBarChart({
               const formatted = tooltipValueFormatter
                 ? escapeHtml(tooltipValueFormatter(val, s.name))
                 : val.toLocaleString('en-IN');
-              return `<div style="display:flex;align-items:center;justify-content:space-between;gap:14px;padding:2px 0;">
-                <span style="display:flex;align-items:center;gap:6px;color:${mutedClr};font-size:11px;">
-                  <span style="width:8px;height:8px;border-radius:99px;background:${color};display:inline-block;"></span>
+              return `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:2px 0;">
+                <span style="display:flex;align-items:center;gap:5px;color:${mutedClr};font-size:11px;white-space:nowrap;">
+                  <span style="width:7px;height:7px;border-radius:99px;background:${color};display:inline-block;flex-shrink:0;"></span>
                   ${escapeHtml(s.name)}
                 </span>
-                <span style="font-weight:600;color:${titleClr};font-size:11.5px;font-variant-numeric:tabular-nums;">${formatted}</span>
+                <span style="font-weight:600;color:${titleClr};font-size:11px;font-variant-numeric:tabular-nums;">${formatted}</span>
               </div>`;
             })
-            .filter(Boolean)
-            .join('');
+            .filter(Boolean);
 
-          return `<div style="background:${bg};border:1px solid ${border};border-radius:10px;padding:8px 11px;box-shadow:0 8px 24px -4px rgba(15,23,42,0.16);min-width:140px;">
+          const gridStyle =
+            items.length > 4
+              ? 'display:grid;grid-template-columns:repeat(2,minmax(115px,1fr));column-gap:14px;row-gap:2px;'
+              : 'display:flex;flex-direction:column;gap:2px;';
+
+          return `<div style="background:${bg};border:1px solid ${border};border-radius:10px;padding:8px 11px;box-shadow:0 10px 28px -4px rgba(15,23,42,0.18);min-width:150px;z-index:9999;">
             <div style="font-weight:700;font-size:11.5px;color:${titleClr};margin-bottom:5px;padding-bottom:4px;border-bottom:1px solid ${border};">${cat}</div>
-            ${rows || `<div style="font-size:11px;color:${mutedClr};">No records</div>`}
+            <div style="${gridStyle}">${items.join('') || `<div style="font-size:11px;color:${mutedClr};">No records</div>`}</div>
           </div>`;
         },
       },
@@ -345,7 +349,7 @@ export function ModernBarChart({
   );
 
   return (
-    <div className="w-full" style={{ height: numericHeight ? `${numericHeight}px` : height }}>
+    <div className="relative z-30 w-full" style={{ height: numericHeight ? `${numericHeight}px` : height }}>
       {showCustomLegend && (
         <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1 px-1 pb-1">
           {series.map((s, idx) => (
@@ -518,7 +522,7 @@ export function ModernAreaChart({
         strokeDashArray: 0,
         xaxis: { lines: { show: true } },
         yaxis: { lines: { show: true } },
-        padding: { top: 4, right: 10, left: 6, bottom: 0 },
+        padding: { top: 4, right: 20, left: 8, bottom: 0 },
       },
       xaxis: {
         categories,
@@ -598,7 +602,7 @@ export function ModernAreaChart({
   );
 
   return (
-    <div className="w-full" style={{ height: numericHeight ? `${numericHeight}px` : height }}>
+    <div className="relative z-30 w-full" style={{ height: numericHeight ? `${numericHeight}px` : height }}>
       {showCustomLegend && (
         <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1 px-1 pb-1">
           {series.map((s, idx) => (
@@ -675,7 +679,7 @@ export function ModernComboChart({
         strokeDashArray: 0,
         xaxis: { lines: { show: false } },
         yaxis: { lines: { show: true } },
-        padding: { top: 4, right: 8, left: 6, bottom: 0 },
+        padding: { top: 4, right: 20, left: 8, bottom: 0 },
       },
       xaxis: {
         categories,
@@ -755,7 +759,7 @@ export function ModernComboChart({
   );
 
   return (
-    <div className="w-full" style={{ height: numericHeight ? `${numericHeight}px` : height }}>
+    <div className="relative z-30 w-full" style={{ height: numericHeight ? `${numericHeight}px` : height }}>
       {showCustomLegend && (
         <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1 px-1 pb-1">
           {series.map((s, idx) => (

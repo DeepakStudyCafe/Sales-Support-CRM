@@ -152,7 +152,7 @@ export default function LeadsAnalyticsPage() {
   const [dateTo, setDateTo] = useState<string>('');
   const [assignedTo, setAssignedTo] = useState<string>('all');
   const [dateChartMode, setDateChartMode] = useState<'volume' | 'pipeline' | 'conversion'>('volume');
-  const [agentChartMode, setAgentChartMode] = useState<'total' | 'worked' | 'status'>('total');
+  const [agentChartMode, setAgentChartMode] = useState<'total' | 'worked' | 'status'>('worked');
 
   const [data, setData] = useState<{
     summary: LeadsSummaryData;
@@ -488,16 +488,42 @@ export default function LeadsAnalyticsPage() {
     }
     if (agentChartMode === 'worked') {
       return [
+        { name: 'Total Leads', data: visibleAgentsForChart.map((a) => a.total), color: '#5d66f7' },
         { name: 'Leads Worked', data: visibleAgentsForChart.map((a) => a.worked), color: '#0ea5e9' },
         { name: 'Converted', data: visibleAgentsForChart.map((a) => a.converted), color: '#10b981' },
       ];
     }
-    return byStatus.map((st) => ({
-      name: st.status,
-      data: visibleAgentsForChart.map((a) => Number(a.statusCounts?.[st.status] || 0)),
-      color: st.color,
-    }));
-  }, [agentChartMode, visibleAgentsForChart, byStatus]);
+    // Group statuses into 5 clean, immediately readable buckets
+    return [
+      {
+        name: 'New / Untouched',
+        data: visibleAgentsForChart.map((a) => a.unworked),
+        color: '#0ea5e9',
+      },
+      {
+        name: 'Contacted / Other',
+        data: visibleAgentsForChart.map((a) =>
+          Math.max(0, a.worked - a.interested - a.converted - a.lost)
+        ),
+        color: '#f59e0b',
+      },
+      {
+        name: 'Warm / Follow-up',
+        data: visibleAgentsForChart.map((a) => a.interested),
+        color: '#8b5cf6',
+      },
+      {
+        name: 'Converted',
+        data: visibleAgentsForChart.map((a) => a.converted),
+        color: '#10b981',
+      },
+      {
+        name: 'Lost / Invalid',
+        data: visibleAgentsForChart.map((a) => a.lost),
+        color: '#f43f5e',
+      },
+    ];
+  }, [agentChartMode, visibleAgentsForChart]);
 
   return (
     <div className="space-y-4 pb-6">
@@ -859,25 +885,16 @@ export default function LeadsAnalyticsPage() {
 
               <div className="overflow-x-auto max-h-[225px] overflow-y-auto rounded-lg border border-border/60">
                 <table className="w-full text-xs text-left border-collapse">
-                  <thead className="sticky top-0 bg-muted/95 border-b border-border/80 text-[11px] uppercase tracking-wider text-muted-foreground z-20 whitespace-nowrap">
+                  <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800 border-b border-border/80 text-[11px] uppercase tracking-wider text-muted-foreground z-10 whitespace-nowrap">
                     <tr>
-                      <th className="py-2 px-2.5 font-semibold sticky left-0 bg-muted/95 z-30 whitespace-nowrap">Assigned Agent</th>
-                      <th className="py-2 px-2 text-right font-semibold whitespace-nowrap">Leads</th>
-                      <th className="py-2 px-2 text-right font-semibold whitespace-nowrap">Share %</th>
-                      <th className="py-2 px-2 text-right font-semibold whitespace-nowrap">Worked</th>
-                      {statusNames.map((stName, idx) => (
-                        <th key={stName} className="py-2 px-2 text-right font-semibold whitespace-nowrap">
-                          <span className="inline-flex items-center gap-1">
-                            <span
-                              className="h-2 w-2 rounded-full shrink-0"
-                              style={{ backgroundColor: statusHex(stName, idx) }}
-                            />
-                            {stName}
-                          </span>
-                        </th>
-                      ))}
-                      <th className="py-2 px-2 text-right font-semibold whitespace-nowrap">Remarks</th>
-                      <th className="py-2 px-2.5 text-center font-semibold whitespace-nowrap">Conv %</th>
+                      <th className="py-2 px-2.5 font-semibold">Assigned Agent</th>
+                      <th className="py-2 px-2 text-right font-semibold">Leads</th>
+                      <th className="py-2 px-2 text-right font-semibold">Share %</th>
+                      <th className="py-2 px-2 text-right font-semibold">Worked</th>
+                      <th className="py-2 px-2 text-right font-semibold">Warm</th>
+                      <th className="py-2 px-2 text-right font-semibold">Conv.</th>
+                      <th className="py-2 px-2 text-right font-semibold">Remarks</th>
+                      <th className="py-2 px-2.5 text-center font-semibold">Conv %</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/50 bg-card">
@@ -888,12 +905,12 @@ export default function LeadsAnalyticsPage() {
                           key={`${row.id}-${row.name}`}
                           className={cn(
                             'hover:bg-muted/30 transition-colors cursor-pointer',
-                            activeAgent && 'bg-indigo-50/60 dark:bg-indigo-950/30'
+                            activeAgent && 'bg-indigo-50/70 dark:bg-indigo-950/40'
                           )}
                           onClick={() => setAssignedTo(activeAgent ? 'all' : row.id)}
                           title={activeAgent ? 'Click to show all agents' : `Filter dashboard by ${row.name}`}
                         >
-                          <td className="py-1.5 px-2.5 sticky left-0 bg-card/95 backdrop-blur-xs">
+                          <td className="py-1.5 px-2.5">
                             <div className="flex items-center gap-1.5">
                               <span
                                 className={cn(
@@ -920,20 +937,12 @@ export default function LeadsAnalyticsPage() {
                             </span>
                             <span className="ml-1 text-[10.5px] text-muted-foreground">({row.workedPct}%)</span>
                           </td>
-                          {statusNames.map((stName) => {
-                            const cnt = Number(row.statusCounts?.[stName] || 0);
-                            return (
-                              <td
-                                key={stName}
-                                className={cn(
-                                  'py-1.5 px-2 text-right font-mono tabular-nums',
-                                  cnt > 0 ? 'font-semibold text-foreground' : 'text-muted-foreground/40'
-                                )}
-                              >
-                                {cnt > 0 ? cnt.toLocaleString('en-IN') : '—'}
-                              </td>
-                            );
-                          })}
+                          <td className="py-1.5 px-2 text-right font-mono text-teal-600 dark:text-teal-400 tabular-nums">
+                            {row.interested.toLocaleString('en-IN')}
+                          </td>
+                          <td className="py-1.5 px-2 text-right font-mono font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                            {row.converted.toLocaleString('en-IN')}
+                          </td>
                           <td className="py-1.5 px-2 text-right font-mono text-muted-foreground tabular-nums">
                             {row.totalRemarksLogged.toLocaleString('en-IN')}
                           </td>
@@ -944,9 +953,9 @@ export default function LeadsAnalyticsPage() {
                       );
                     })}
                   </tbody>
-                  <tfoot className="sticky bottom-0 bg-muted/95 border-t-2 border-border font-bold text-foreground z-20 whitespace-nowrap">
+                  <tfoot className="sticky bottom-0 bg-slate-100 dark:bg-slate-800 border-t-2 border-border font-bold text-foreground z-10 whitespace-nowrap">
                     <tr>
-                      <td className="py-2 px-2.5 sticky left-0 bg-muted/95 z-30">Total ({byAgent.length})</td>
+                      <td className="py-2 px-2.5">Total ({byAgent.length})</td>
                       <td className="py-2 px-2 text-right font-mono tabular-nums">
                         {agentMatrixTotals.grandTotal.toLocaleString('en-IN')}
                       </td>
@@ -956,11 +965,12 @@ export default function LeadsAnalyticsPage() {
                       <td className="py-2 px-2 text-right font-mono tabular-nums text-indigo-600 dark:text-indigo-400 whitespace-nowrap">
                         {agentMatrixTotals.totalWorked.toLocaleString('en-IN')} ({agentMatrixTotals.workedPct}%)
                       </td>
-                      {statusNames.map((stName) => (
-                        <td key={stName} className="py-2 px-2 text-right font-mono tabular-nums">
-                          {Number(agentMatrixTotals.statusTotals[stName] || 0).toLocaleString('en-IN')}
-                        </td>
-                      ))}
+                      <td className="py-2 px-2 text-right font-mono text-teal-600 dark:text-teal-400 tabular-nums">
+                        {agentMatrixTotals.totalInterested.toLocaleString('en-IN')}
+                      </td>
+                      <td className="py-2 px-2 text-right font-mono text-emerald-600 dark:text-emerald-400 tabular-nums">
+                        {agentMatrixTotals.totalConverted.toLocaleString('en-IN')}
+                      </td>
                       <td className="py-2 px-2 text-right font-mono tabular-nums">
                         {agentMatrixTotals.totalRemarksLogged.toLocaleString('en-IN')}
                       </td>
@@ -1026,7 +1036,7 @@ export default function LeadsAnalyticsPage() {
                   <ModernAreaChart
                     categories={byDate.map((d) => d.label)}
                     series={[
-                      { name: 'Contacted', data: byDate.map((d) => d.contacted), color: '#5d66f7' },
+                      { name: 'Contacted', data: byDate.map((d) => d.contacted), color: '#f59e0b' },
                       { name: 'Interested', data: byDate.map((d) => d.interested), color: '#0ea5e9' },
                       { name: 'Converted', data: byDate.map((d) => d.converted), color: '#10b981' },
                     ]}
@@ -1047,7 +1057,7 @@ export default function LeadsAnalyticsPage() {
 
               <div className="overflow-x-auto max-h-[225px] overflow-y-auto rounded-lg border border-border/60">
                 <table className="w-full text-xs text-left border-collapse">
-                  <thead className="sticky top-0 bg-muted/95 border-b border-border/80 text-[11px] uppercase tracking-wider text-muted-foreground z-10 whitespace-nowrap">
+                  <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800 border-b border-border/80 text-[11px] uppercase tracking-wider text-muted-foreground z-10 whitespace-nowrap">
                     <tr>
                       <th className="py-2 px-2.5 font-semibold">Date (IST)</th>
                       <th className="py-2 px-2 text-right font-semibold">Leads</th>
@@ -1079,7 +1089,7 @@ export default function LeadsAnalyticsPage() {
                       </tr>
                     ))}
                   </tbody>
-                  <tfoot className="sticky bottom-0 bg-muted/95 border-t-2 border-border font-bold text-foreground">
+                  <tfoot className="sticky bottom-0 bg-slate-100 dark:bg-slate-800 border-t-2 border-border font-bold text-foreground">
                     <tr>
                       <td className="py-2 px-2.5">Total ({byDate.length}d)</td>
                       <td className="py-2 px-2 text-right font-mono tabular-nums">
@@ -1134,7 +1144,7 @@ export default function LeadsAnalyticsPage() {
 
                 <div className="md:col-span-7 overflow-x-auto max-h-[245px] overflow-y-auto rounded-lg border border-border/60">
                   <table className="w-full text-xs text-left border-collapse">
-                    <thead className="sticky top-0 bg-muted/95 border-b border-border/80 text-[11px] uppercase tracking-wider text-muted-foreground z-10 whitespace-nowrap">
+                    <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800 border-b border-border/80 text-[11px] uppercase tracking-wider text-muted-foreground z-10 whitespace-nowrap">
                       <tr>
                         <th className="py-2 px-2.5 font-semibold">Lead Status</th>
                         <th className="py-2 px-2 text-right font-semibold">Leads</th>
@@ -1173,7 +1183,7 @@ export default function LeadsAnalyticsPage() {
                         </tr>
                       ))}
                     </tbody>
-                    <tfoot className="sticky bottom-0 bg-muted/95 border-t-2 border-border font-bold text-foreground">
+                    <tfoot className="sticky bottom-0 bg-slate-100 dark:bg-slate-800 border-t-2 border-border font-bold text-foreground">
                       <tr>
                         <td className="py-2 px-2.5">Total ({byStatus.length} statuses)</td>
                         <td className="py-2 px-2 text-right font-mono tabular-nums">
@@ -1248,7 +1258,7 @@ export default function LeadsAnalyticsPage() {
               {byPriority.length > 0 && (
                 <div className="overflow-x-auto rounded-lg border border-border/60">
                   <table className="w-full text-xs text-left border-collapse">
-                    <thead className="bg-muted/95 border-b border-border/80 text-[11px] uppercase tracking-wider text-muted-foreground whitespace-nowrap">
+                    <thead className="bg-slate-100 dark:bg-slate-800 border-b border-border/80 text-[11px] uppercase tracking-wider text-muted-foreground whitespace-nowrap">
                       <tr>
                         <th className="py-1.5 px-2.5 font-semibold">Priority</th>
                         <th className="py-1.5 px-2 text-right font-semibold">Leads</th>
@@ -1276,7 +1286,7 @@ export default function LeadsAnalyticsPage() {
                         </tr>
                       ))}
                     </tbody>
-                    <tfoot className="bg-muted/95 border-t-2 border-border font-bold text-foreground">
+                    <tfoot className="bg-slate-100 dark:bg-slate-800 border-t-2 border-border font-bold text-foreground">
                       <tr>
                         <td className="py-1.5 px-2.5">Total</td>
                         <td className="py-1.5 px-2 text-right font-mono tabular-nums">
@@ -1331,7 +1341,7 @@ export default function LeadsAnalyticsPage() {
 
               <div className="overflow-x-auto max-h-[215px] overflow-y-auto rounded-lg border border-border/60">
                 <table className="w-full text-xs text-left border-collapse">
-                  <thead className="sticky top-0 bg-muted/95 border-b border-border/80 text-[11px] uppercase tracking-wider text-muted-foreground z-10 whitespace-nowrap">
+                  <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800 border-b border-border/80 text-[11px] uppercase tracking-wider text-muted-foreground z-10 whitespace-nowrap">
                     <tr>
                       <th className="py-2 px-2.5 font-semibold">Batch / Campaign</th>
                       <th className="py-2 px-2 text-right font-semibold">Leads</th>
@@ -1374,7 +1384,7 @@ export default function LeadsAnalyticsPage() {
                       </tr>
                     ))}
                   </tbody>
-                  <tfoot className="sticky bottom-0 bg-muted/95 border-t-2 border-border font-bold text-foreground">
+                  <tfoot className="sticky bottom-0 bg-slate-100 dark:bg-slate-800 border-t-2 border-border font-bold text-foreground">
                     <tr>
                       <td className="py-2 px-2.5">Total ({byBatch.length} batches)</td>
                       <td className="py-2 px-2 text-right font-mono tabular-nums">
@@ -1428,7 +1438,7 @@ export default function LeadsAnalyticsPage() {
 
               <div className="overflow-x-auto max-h-[215px] overflow-y-auto rounded-lg border border-border/60">
                 <table className="w-full text-xs text-left border-collapse">
-                  <thead className="sticky top-0 bg-muted/95 border-b border-border/80 text-[11px] uppercase tracking-wider text-muted-foreground z-10 whitespace-nowrap">
+                  <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800 border-b border-border/80 text-[11px] uppercase tracking-wider text-muted-foreground z-10 whitespace-nowrap">
                     <tr>
                       <th className="py-2 px-2.5 font-semibold">Hour Window (IST)</th>
                       <th className="py-2 px-2 text-right font-semibold">Leads</th>
@@ -1465,7 +1475,7 @@ export default function LeadsAnalyticsPage() {
                       </tr>
                     ))}
                   </tbody>
-                  <tfoot className="sticky bottom-0 bg-muted/95 border-t-2 border-border font-bold text-foreground">
+                  <tfoot className="sticky bottom-0 bg-slate-100 dark:bg-slate-800 border-t-2 border-border font-bold text-foreground">
                     <tr>
                       <td className="py-2 px-2.5">Total ({byHour.length} slots)</td>
                       <td className="py-2 px-2 text-right font-mono tabular-nums">
@@ -1519,7 +1529,7 @@ export default function LeadsAnalyticsPage() {
 
               <div className="overflow-x-auto max-h-[215px] overflow-y-auto rounded-lg border border-border/60">
                 <table className="w-full text-xs text-left border-collapse">
-                  <thead className="sticky top-0 bg-muted/95 border-b border-border/80 text-[11px] uppercase tracking-wider text-muted-foreground z-10 whitespace-nowrap">
+                  <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800 border-b border-border/80 text-[11px] uppercase tracking-wider text-muted-foreground z-10 whitespace-nowrap">
                     <tr>
                       <th className="py-2 px-2.5 font-semibold">Source</th>
                       <th className="py-2 px-2 text-right font-semibold">Leads</th>
@@ -1567,7 +1577,7 @@ export default function LeadsAnalyticsPage() {
                       </tr>
                     ))}
                   </tbody>
-                  <tfoot className="sticky bottom-0 bg-muted/95 border-t-2 border-border font-bold text-foreground">
+                  <tfoot className="sticky bottom-0 bg-slate-100 dark:bg-slate-800 border-t-2 border-border font-bold text-foreground">
                     <tr>
                       <td className="py-2 px-2.5">Total ({bySource.length} sources)</td>
                       <td className="py-2 px-2 text-right font-mono tabular-nums">
@@ -1618,7 +1628,7 @@ export default function LeadsAnalyticsPage() {
 
               <div className="overflow-x-auto max-h-[215px] overflow-y-auto rounded-lg border border-border/60">
                 <table className="w-full text-xs text-left border-collapse">
-                  <thead className="sticky top-0 bg-muted/95 border-b border-border/80 text-[11px] uppercase tracking-wider text-muted-foreground z-10 whitespace-nowrap">
+                  <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800 border-b border-border/80 text-[11px] uppercase tracking-wider text-muted-foreground z-10 whitespace-nowrap">
                     <tr>
                       <th className="py-2 px-2.5 font-semibold">Follow-Up State</th>
                       <th className="py-2 px-2 text-right font-semibold">Leads</th>
@@ -1666,7 +1676,7 @@ export default function LeadsAnalyticsPage() {
                       </tr>
                     ))}
                   </tbody>
-                  <tfoot className="sticky bottom-0 bg-muted/95 border-t-2 border-border font-bold text-foreground">
+                  <tfoot className="sticky bottom-0 bg-slate-100 dark:bg-slate-800 border-t-2 border-border font-bold text-foreground">
                     <tr>
                       <td className="py-2 px-2.5">Total</td>
                       <td className="py-2 px-2 text-right font-mono tabular-nums">
@@ -1720,7 +1730,7 @@ export default function LeadsAnalyticsPage() {
 
               <div className="overflow-x-auto max-h-[200px] overflow-y-auto rounded-lg border border-border/60">
                 <table className="w-full text-xs text-left border-collapse">
-                  <thead className="sticky top-0 bg-muted/95 border-b border-border/80 text-[11px] uppercase tracking-wider text-muted-foreground z-10 whitespace-nowrap">
+                  <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800 border-b border-border/80 text-[11px] uppercase tracking-wider text-muted-foreground z-10 whitespace-nowrap">
                     <tr>
                       <th className="py-2 px-2.5 font-semibold">Pipeline Stage</th>
                       <th className="py-2 px-2 text-right font-semibold">Leads</th>
@@ -1757,7 +1767,7 @@ export default function LeadsAnalyticsPage() {
                       </tr>
                     ))}
                   </tbody>
-                  <tfoot className="sticky bottom-0 bg-muted/95 border-t-2 border-border font-bold text-foreground">
+                  <tfoot className="sticky bottom-0 bg-slate-100 dark:bg-slate-800 border-t-2 border-border font-bold text-foreground">
                     <tr>
                       <td className="py-2 px-2.5">Total ({byPipelineStage.length} stages)</td>
                       <td className="py-2 px-2 text-right font-mono tabular-nums">
@@ -1808,7 +1818,7 @@ export default function LeadsAnalyticsPage() {
 
               <div className="overflow-x-auto max-h-[200px] overflow-y-auto rounded-lg border border-border/60">
                 <table className="w-full text-xs text-left border-collapse">
-                  <thead className="sticky top-0 bg-muted/95 border-b border-border/80 text-[11px] uppercase tracking-wider text-muted-foreground z-10 whitespace-nowrap">
+                  <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800 border-b border-border/80 text-[11px] uppercase tracking-wider text-muted-foreground z-10 whitespace-nowrap">
                     <tr>
                       <th className="py-2 px-2.5 font-semibold">Lead Age Bucket</th>
                       <th className="py-2 px-2 text-right font-semibold">Leads</th>
@@ -1845,7 +1855,7 @@ export default function LeadsAnalyticsPage() {
                       </tr>
                     ))}
                   </tbody>
-                  <tfoot className="sticky bottom-0 bg-muted/95 border-t-2 border-border font-bold text-foreground">
+                  <tfoot className="sticky bottom-0 bg-slate-100 dark:bg-slate-800 border-t-2 border-border font-bold text-foreground">
                     <tr>
                       <td className="py-2 px-2.5">Total</td>
                       <td className="py-2 px-2 text-right font-mono tabular-nums">
@@ -1898,7 +1908,7 @@ export default function LeadsAnalyticsPage() {
 
             <div className="xl:col-span-5 overflow-x-auto max-h-[215px] overflow-y-auto rounded-lg border border-border/60">
               <table className="w-full text-xs text-left border-collapse">
-                <thead className="sticky top-0 bg-muted/95 border-b border-border/80 text-[11px] uppercase tracking-wider text-muted-foreground z-10">
+                <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800 border-b border-border/80 text-[11px] uppercase tracking-wider text-muted-foreground z-10">
                   <tr>
                     <th className="py-2 px-2.5 font-semibold">Weekday</th>
                     <th className="py-2 px-2 text-right font-semibold">Leads</th>
@@ -1930,7 +1940,7 @@ export default function LeadsAnalyticsPage() {
                     </tr>
                   ))}
                 </tbody>
-                <tfoot className="sticky bottom-0 bg-muted/95 border-t-2 border-border font-bold text-foreground">
+                <tfoot className="sticky bottom-0 bg-slate-100 dark:bg-slate-800 border-t-2 border-border font-bold text-foreground">
                   <tr>
                     <td className="py-2 px-2.5">Total ({byWeekday.length}d)</td>
                     <td className="py-2 px-2 text-right font-mono tabular-nums">
