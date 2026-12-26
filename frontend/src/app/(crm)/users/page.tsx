@@ -17,8 +17,8 @@ import {
   UserX,
   Copy,
   Check,
+  Mail,
   Phone,
-  PhoneCall,
   FolderTree,
   History,
   Trash2,
@@ -47,12 +47,10 @@ export default function AllUsersPage() {
   const [roleFilter, setRoleFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [isAllFilteredSelected, setIsAllFilteredSelected] = useState(false);
 
   const [isSyncingIvr, setIsSyncingIvr] = useState(false);
-  const [hiddenPwdRows, setHiddenPwdRows] = useState<Record<string, boolean>>({});
-  const [copiedPwdRowId, setCopiedPwdRowId] = useState<string | null>(null);
+  const [revealedPwdRows, setRevealedPwdRows] = useState<Record<string, boolean>>({});
+  const [copiedField, setCopiedField] = useState<{ id: string; type: 'email' | 'password' } | null>(null);
   const [roleOptions, setRoleOptions] = useState<Array<{ id: string; name: string }>>([]);
 
   useEffect(() => {
@@ -133,39 +131,12 @@ export default function AllUsersPage() {
 
   const handleToggleStatus = async (user: any) => {
     try {
-      await api.patch(`/users/${user.id}/status`, { isActive: !user.is_active });
+      const action = user.is_active ? 'deactivate' : 'activate';
+      await api.patch(`/users/${user.id}/${action}`);
       toast.success(`User ${user.is_active ? 'deactivated' : 'activated'} successfully`);
       fetchUsers({ silent: true });
     } catch {
       toast.error('Failed to update user status');
-    }
-  };
-
-  // Bulk Actions
-  const handleBulkStatusChange = async (activate: boolean) => {
-    try {
-      const res = await api.post('/bulk/action', {
-        module: 'users',
-        action: 'status',
-        ids: selectedIds,
-        payload: { isActive: activate },
-      });
-      toast.success(res.data?.message || `Updated status for ${selectedIds.length} users.`);
-      setSelectedIds([]);
-      fetchUsers({ silent: true });
-    } catch (err: any) {
-      toast.error(err.response?.data?.message || 'Failed to update users');
-    }
-  };
-
-  const handleSelectAllFiltered = () => {
-    if (isAllFilteredSelected) {
-      setSelectedIds([]);
-      setIsAllFilteredSelected(false);
-    } else {
-      setSelectedIds(users.map((u) => u.id));
-      setIsAllFilteredSelected(true);
-      toast.info(`Selected all ${pagination.total} users.`);
     }
   };
 
@@ -189,7 +160,27 @@ export default function AllUsersPage() {
     const digits = String(phone).replace(/\D/g, '');
     if (!digits) return null;
     const tenDigits = digits.length >= 10 ? digits.slice(-10) : digits;
-    return `+91 ${tenDigits}`;
+    return `+91${tenDigits}`;
+  };
+
+  const AVATAR_BG_PALETTE = [
+    'bg-purple-500',
+    'bg-amber-500',
+    'bg-teal-500',
+    'bg-fuchsia-500',
+    'bg-indigo-500',
+    'bg-sky-500',
+    'bg-emerald-500',
+    'bg-rose-500',
+  ];
+
+  const getAvatarBgClass = (row: any): string => {
+    const seed = `${row.first_name || ''}${row.last_name || ''}${row.email || ''}`;
+    let hash = 0;
+    for (let i = 0; i < seed.length; i++) {
+      hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+    }
+    return AVATAR_BG_PALETTE[hash % AVATAR_BG_PALETTE.length];
   };
 
   const getTeamBadgeClass = (teamLabel?: string | null, roleName?: string | null): string => {
@@ -245,19 +236,32 @@ export default function AllUsersPage() {
       sortable: true,
       cell: (row) => {
         const formattedPhone = formatPhoneIndian10(row.phone);
+        const initial = String(row.first_name || row.email || 'A')
+          .trim()
+          .charAt(0)
+          .toUpperCase();
         return (
-          <div className="flex flex-col gap-0.5">
-            <span className="font-semibold text-foreground text-xs whitespace-nowrap">
-              {row.first_name} {row.last_name}
-            </span>
-            {formattedPhone ? (
-              <span className="inline-flex items-center gap-1 font-mono text-[11px] text-muted-foreground whitespace-nowrap">
-                <Phone className="h-3 w-3 text-emerald-600 shrink-0" />
-                {formattedPhone}
+          <div className="flex items-center gap-3">
+            <div
+              className={`h-9 w-9 rounded-xl flex items-center justify-center text-white font-bold text-sm shrink-0 shadow-xs ${getAvatarBgClass(
+                row
+              )}`}
+            >
+              {initial}
+            </div>
+            <div className="flex flex-col gap-0.5 min-w-0">
+              <span className="font-semibold text-foreground text-xs whitespace-nowrap">
+                {row.first_name} {row.last_name}
               </span>
-            ) : (
-              <span className="text-[11px] text-muted-foreground">—</span>
-            )}
+              {formattedPhone ? (
+                <span className="inline-flex items-center gap-1 text-[11px] font-normal text-muted-foreground whitespace-nowrap">
+                  <Phone className="h-2.5 w-2.5 text-emerald-600 shrink-0" />
+                  {formattedPhone}
+                </span>
+              ) : (
+                <span className="text-xs text-muted-foreground">—</span>
+              )}
+            </div>
           </div>
         );
       },
@@ -266,53 +270,82 @@ export default function AllUsersPage() {
       key: 'email',
       header: 'Email & Password',
       cell: (row) => {
-        const isPwdHidden = Boolean(hiddenPwdRows[row.id]);
+        const isPwdRevealed = Boolean(revealedPwdRows[row.id]);
         const pwd = row.visible_password as string | null | undefined;
+        const emailCopied = copiedField?.id === row.id && copiedField?.type === 'email';
+        const pwdCopied = copiedField?.id === row.id && copiedField?.type === 'password';
         return (
-          <div className="flex flex-col gap-0.5">
-            <span className="text-xs font-medium text-foreground">{row.email}</span>
+          <div className="flex flex-col gap-1">
+            <div className="group/email flex items-center gap-1.5">
+              <Mail className="h-3.5 w-3.5 text-sky-600 shrink-0" />
+              <span className="text-xs font-medium text-foreground whitespace-nowrap">
+                {row.email}
+              </span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  navigator.clipboard.writeText(row.email);
+                  setCopiedField({ id: row.id, type: 'email' });
+                  toast.success('Email copied');
+                  setTimeout(() => setCopiedField(null), 1500);
+                }}
+                className={`p-0.5 text-muted-foreground hover:text-foreground rounded shrink-0 transition-opacity ${
+                  emailCopied ? 'opacity-100' : 'opacity-0 group-hover/email:opacity-100'
+                }`}
+                title="Copy email"
+              >
+                {emailCopied ? (
+                  <Check className="h-3.5 w-3.5 text-emerald-600" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </div>
             {pwd ? (
-              <div className="flex items-center gap-1">
-                <KeyRound className="h-3 w-3 text-amber-600 shrink-0" />
-                <span className="font-mono text-[11px] text-muted-foreground select-all">
-                  {isPwdHidden ? '••••••••' : pwd}
+              <div className="group/pwd flex items-center gap-1.5">
+                <KeyRound className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+                <span className="text-xs font-medium text-foreground whitespace-nowrap select-all">
+                  {isPwdRevealed ? pwd : '••••••••'}
                 </span>
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    setHiddenPwdRows((prev) => ({ ...prev, [row.id]: !prev[row.id] }));
+                    setRevealedPwdRows((prev) => ({ ...prev, [row.id]: !prev[row.id] }));
                   }}
-                  className="p-0.5 text-muted-foreground hover:text-foreground rounded"
-                  title={isPwdHidden ? 'Show password' : 'Hide password'}
+                  className="p-0.5 text-muted-foreground hover:text-foreground rounded shrink-0"
+                  title={isPwdRevealed ? 'Hide password' : 'Show password'}
                 >
-                  {isPwdHidden ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+                  {isPwdRevealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                 </button>
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     navigator.clipboard.writeText(pwd);
-                    setCopiedPwdRowId(row.id);
+                    setCopiedField({ id: row.id, type: 'password' });
                     toast.success('Password copied');
-                    setTimeout(() => setCopiedPwdRowId(null), 1500);
+                    setTimeout(() => setCopiedField(null), 1500);
                   }}
-                  className="p-0.5 text-muted-foreground hover:text-foreground rounded"
+                  className={`p-0.5 text-muted-foreground hover:text-foreground rounded shrink-0 transition-opacity ${
+                    pwdCopied ? 'opacity-100' : 'opacity-0 group-hover/pwd:opacity-100'
+                  }`}
                   title="Copy password"
                 >
-                  {copiedPwdRowId === row.id ? (
-                    <Check className="h-3 w-3 text-emerald-600" />
+                  {pwdCopied ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-600" />
                   ) : (
-                    <Copy className="h-3 w-3" />
+                    <Copy className="h-3.5 w-3.5" />
                   )}
                 </button>
               </div>
             ) : row.role_name !== 'Super Admin' ? (
               <Link
                 href={`/users/create?edit=${row.id}`}
-                className="inline-flex items-center gap-1 text-[10.5px] text-primary hover:underline font-medium"
+                className="inline-flex items-center gap-1.5 text-xs text-primary hover:underline font-medium"
               >
-                <KeyRound className="h-3 w-3" /> Set / View Password
+                <KeyRound className="h-3.5 w-3.5" /> Set / View Password
               </Link>
             ) : null}
           </div>
@@ -352,30 +385,6 @@ export default function AllUsersPage() {
           </span>
         );
       },
-    },
-    {
-      key: 'ivr_extension',
-      header: 'IVR Extension',
-      cell: (row) => {
-        const ext = Array.isArray(row.ivr_extension) ? row.ivr_extension[0] : row.ivr_extension;
-        return ext ? (
-          <span className="inline-flex items-center gap-1 font-mono text-xs bg-muted px-2 py-0.5 rounded text-foreground">
-            <PhoneCall className="h-3 w-3 text-primary" /> {ext}
-          </span>
-        ) : (
-          <span className="text-muted-foreground text-xs">—</span>
-        );
-      },
-    },
-    {
-      key: 'did_number',
-      header: 'DID Number',
-      cell: (row) =>
-        row.did_number ? (
-          <span className="font-mono text-xs text-foreground whitespace-nowrap">{row.did_number}</span>
-        ) : (
-          <span className="text-muted-foreground text-xs">—</span>
-        ),
     },
     {
       key: 'is_active',
@@ -471,7 +480,7 @@ export default function AllUsersPage() {
               <RefreshCw className={`h-3.5 w-3.5 ${isSyncingIvr ? 'animate-spin' : ''}`} />
               {isSyncingIvr ? 'Syncing IVR...' : 'Sync from IVR'}
             </Button>
-            <ExcelExportButton module="users" selectedIds={selectedIds} label="Export Agents" />
+            <ExcelExportButton module="users" label="Export Agents" />
             <Link href="/users/create">
               <Button size="sm" className="h-9 gap-1.5 text-xs font-semibold bg-primary hover:bg-primary/90 text-primary-foreground">
                 <UserPlus className="h-3.5 w-3.5" /> Create Agent
@@ -513,7 +522,7 @@ export default function AllUsersPage() {
         </Link>
       </div>
 
-      {/* Users Table with Bulk Operations */}
+      {/* Agents Table */}
       <DataTable
         columns={columns}
         data={users}
@@ -525,24 +534,7 @@ export default function AllUsersPage() {
           setSearchQuery(q);
           setPagination((prev) => ({ ...prev, page: 1 }));
         }}
-        searchPlaceholder="Search by name, email, or extension..."
-        selectedIds={selectedIds}
-        onSelectChange={setSelectedIds}
-        onSelectAllFiltered={handleSelectAllFiltered}
-        isAllFilteredSelected={isAllFilteredSelected}
-        bulkActions={[
-          {
-            label: 'Activate Selected',
-            icon: <UserCheck className="h-3.5 w-3.5 text-emerald-400" />,
-            onClick: () => handleBulkStatusChange(true),
-          },
-          {
-            label: 'Deactivate Selected',
-            icon: <UserX className="h-3.5 w-3.5 text-rose-400" />,
-            variant: 'destructive',
-            onClick: () => handleBulkStatusChange(false),
-          },
-        ]}
+        searchPlaceholder="Search by name, email, or phone..."
         filterSlot={
           <div className="flex gap-2">
             <Select

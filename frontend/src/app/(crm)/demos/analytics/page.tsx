@@ -24,20 +24,7 @@ import {
   RefreshCw,
   X,
 } from 'lucide-react';
-import {
-  ResponsiveContainer,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-  CartesianGrid,
-  PieChart,
-  Pie,
-  Cell,
-  LabelList,
-  Legend,
-} from 'recharts';
+import { ModernAreaChart, ModernBarChart, ModernDonutChart } from '@/components/charts/ModernChart';
 
 const STATUS_COLORS: Record<string, string> = {
   'payment done': '#10b981',
@@ -488,42 +475,34 @@ export default function DemoAnalyticsPage() {
               </div>
             ) : (
               <div className="h-[240px] w-full">
-                <ResponsiveContainer width="100%" height={240} minWidth={0}>
-                  {dateChartMode === 'count' ? (
-                    <BarChart data={byDate} margin={{ top: 8, right: 10, left: -16, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" vertical={false} />
-                      <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-                      <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                      <Tooltip content={<CleanTooltip totalDemos={totalDemos} />} />
-                      <Legend wrapperStyle={{ fontSize: '11px' }} />
-                      <Bar dataKey="total" name="Total Demos" fill="#4f46e5" radius={[4, 4, 0, 0]} />
-                      <Bar dataKey="paymentDone" name="Payment Done" fill="#10b981" radius={[4, 4, 0, 0]} />
-                    </BarChart>
-                  ) : dateChartMode === 'conversion' ? (
-                    <BarChart data={byDate} margin={{ top: 18, right: 10, left: -12, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" vertical={false} />
-                      <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-                      <YAxis domain={[0, 100]} unit="%" tick={{ fontSize: 11 }} />
-                      <Tooltip content={<CleanTooltip totalDemos={totalDemos} />} />
-                      <Bar dataKey="convPct" name="Conversion %" fill="#10b981" radius={[4, 4, 0, 0]}>
-                        <LabelList
-                          dataKey="convPct"
-                          position="top"
-                          formatter={(v: any) => (Number(v) > 0 ? `${v}%` : '')}
-                          style={{ fontSize: 10, fill: '#059669', fontWeight: 600 }}
-                        />
-                      </Bar>
-                    </BarChart>
-                  ) : (
-                    <BarChart data={byDate} margin={{ top: 8, right: 10, left: 4, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" vertical={false} />
-                      <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-                      <YAxis tick={{ fontSize: 10 }} tickFormatter={(v) => `₹${Math.round(v / 1000)}k`} />
-                      <Tooltip content={<CleanTooltip totalDemos={totalDemos} />} />
-                      <Bar dataKey="paymentAmount" name="Revenue ₹" fill="#0ea5e9" radius={[4, 4, 0, 0]} />
-                    </BarChart>
-                  )}
-                </ResponsiveContainer>
+                {dateChartMode === 'count' ? (
+                  <ModernBarChart
+                    categories={byDate.map((d) => d.label)}
+                    series={[
+                      { name: 'Total Demos', data: byDate.map((d) => d.total), color: '#4f46e5' },
+                      { name: 'Payment Done', data: byDate.map((d) => d.paymentDone), color: '#10b981' },
+                    ]}
+                    height={240}
+                  />
+                ) : dateChartMode === 'conversion' ? (
+                  <ModernAreaChart
+                    categories={byDate.map((d) => d.label)}
+                    series={[{ name: 'Conversion %', data: byDate.map((d) => d.convPct), color: '#10b981' }]}
+                    showLegend={false}
+                    yTickFormatter={(v) => `${v}%`}
+                    tooltipValueFormatter={(v) => `${v}%`}
+                    height={240}
+                  />
+                ) : (
+                  <ModernBarChart
+                    categories={byDate.map((d) => d.label)}
+                    series={[{ name: 'Revenue ₹', data: byDate.map((d) => d.paymentAmount), color: '#0ea5e9' }]}
+                    showLegend={false}
+                    yTickFormatter={(v) => `₹${Math.round(v / 1000)}k`}
+                    tooltipValueFormatter={(v) => formatInr(Number(v))}
+                    height={240}
+                  />
+                )}
               </div>
             )}
           </ChartCard>
@@ -542,30 +521,16 @@ export default function DemoAnalyticsPage() {
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center min-h-[240px]">
-                <div className="sm:col-span-5 h-[190px] relative">
-                  <ResponsiveContainer width="100%" height={190} minWidth={0}>
-                    <PieChart>
-                      <Pie
-                        data={byStatus}
-                        dataKey="total"
-                        nameKey="status"
-                        cx="50%"
-                        cy="50%"
-                        innerRadius={48}
-                        outerRadius={74}
-                        paddingAngle={3}
-                      >
-                        {byStatus.map((entry) => (
-                          <Cell key={entry.status} fill={entry.color} />
-                        ))}
-                      </Pie>
-                      <Tooltip content={<CleanTooltip totalDemos={totalDemos} />} />
-                    </PieChart>
-                  </ResponsiveContainer>
-                  <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
-                    <span className="text-xl font-bold text-foreground tabular-nums">{totalDemos}</span>
-                    <span className="text-[10px] font-medium text-muted-foreground uppercase">Demos</span>
-                  </div>
+                <div className="sm:col-span-5 h-[190px]">
+                  <ModernDonutChart
+                    labels={byStatus.map((entry) => entry.status)}
+                    series={byStatus.map((entry) => entry.total)}
+                    colors={byStatus.map((entry) => entry.color)}
+                    centerValue={totalDemos}
+                    centerLabel="DEMOS"
+                    height={190}
+                    tooltipFormatter={(val, label) => `${val} demos (${pctNum(val, totalDemos)}% · ${label})`}
+                  />
                 </div>
 
                 <div className="sm:col-span-7 divide-y divide-border/50">
@@ -605,17 +570,14 @@ export default function DemoAnalyticsPage() {
           ) : (
             <div className="space-y-3">
               <div className="h-[210px] w-full">
-                <ResponsiveContainer width="100%" height={210} minWidth={0}>
-                  <BarChart data={byTechnicalPerson} margin={{ top: 8, right: 10, left: -16, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" vertical={false} />
-                    <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                    <Tooltip content={<CleanTooltip totalDemos={totalDemos} />} />
-                    <Legend verticalAlign="top" wrapperStyle={{ fontSize: '11px', paddingBottom: '6px' }} />
-                    <Bar dataKey="total" name="Total Demos" fill="#4f46e5" radius={[4, 4, 0, 0]} />
-                    <Bar dataKey="paymentDone" name="Payment Done" fill="#10b981" radius={[4, 4, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
+                <ModernBarChart
+                  categories={byTechnicalPerson.map((r) => r.name)}
+                  series={[
+                    { name: 'Total Demos', data: byTechnicalPerson.map((r) => r.total), color: '#4f46e5' },
+                    { name: 'Payment Done', data: byTechnicalPerson.map((r) => r.paymentDone), color: '#10b981' },
+                  ]}
+                  height={210}
+                />
               </div>
 
               <div className="overflow-x-auto border-t border-border/60 pt-2">
@@ -678,17 +640,14 @@ export default function DemoAnalyticsPage() {
           ) : (
             <div className="space-y-3">
               <div className="h-[210px] w-full">
-                <ResponsiveContainer width="100%" height={210} minWidth={0}>
-                  <BarChart data={byAgent} margin={{ top: 8, right: 10, left: -16, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" vertical={false} />
-                    <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                    <Tooltip content={<CleanTooltip totalDemos={totalDemos} />} />
-                    <Legend verticalAlign="top" wrapperStyle={{ fontSize: '11px', paddingBottom: '6px' }} />
-                    <Bar dataKey="total" name="Total Demos" fill="#8b5cf6" radius={[4, 4, 0, 0]} />
-                    <Bar dataKey="paymentDone" name="Payment Done" fill="#10b981" radius={[4, 4, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
+                <ModernBarChart
+                  categories={byAgent.map((r) => r.name)}
+                  series={[
+                    { name: 'Total Demos', data: byAgent.map((r) => r.total), color: '#8b5cf6' },
+                    { name: 'Payment Done', data: byAgent.map((r) => r.paymentDone), color: '#10b981' },
+                  ]}
+                  height={210}
+                />
               </div>
 
               <div className="overflow-x-auto border-t border-border/60 pt-2">
@@ -750,52 +709,21 @@ export default function DemoAnalyticsPage() {
           >
             <div className="space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
-                <div className="sm:col-span-5 h-[145px] relative">
+                <div className="sm:col-span-5 h-[145px]">
                   {paidVsUnpaidData.length === 0 ? (
                     <div className="h-full flex items-center justify-center text-xs text-muted-foreground">
                       No payment data
                     </div>
                   ) : (
-                    <>
-                      <ResponsiveContainer width="100%" height={145} minWidth={0}>
-                        <PieChart>
-                          <Pie
-                            data={paidVsUnpaidData}
-                            dataKey="value"
-                            nameKey="name"
-                            cx="50%"
-                            cy="50%"
-                            innerRadius={38}
-                            outerRadius={58}
-                            paddingAngle={3}
-                          >
-                            {paidVsUnpaidData.map((entry) => (
-                              <Cell key={entry.name} fill={entry.color} />
-                            ))}
-                          </Pie>
-                          <Tooltip
-                            content={({ active, payload }) => {
-                              if (!active || !payload?.length) return null;
-                              const d = payload[0].payload;
-                              return (
-                                <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-popover px-3 py-2 text-xs shadow-lg">
-                                  <span className="font-semibold text-foreground">{d.name}: </span>
-                                  <span className="font-mono font-semibold">
-                                    {d.value} demos ({d.pct}%)
-                                  </span>
-                                </div>
-                              );
-                            }}
-                          />
-                        </PieChart>
-                      </ResponsiveContainer>
-                      <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
-                        <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
-                          {pctNum(paidCount, totalDemos)}%
-                        </span>
-                        <span className="text-[10px] font-medium text-muted-foreground uppercase">Paid</span>
-                      </div>
-                    </>
+                    <ModernDonutChart
+                      labels={paidVsUnpaidData.map((entry) => entry.name)}
+                      series={paidVsUnpaidData.map((entry) => entry.value)}
+                      colors={paidVsUnpaidData.map((entry) => entry.color)}
+                      centerValue={`${pctNum(paidCount, totalDemos)}%`}
+                      centerLabel="PAID"
+                      height={145}
+                      tooltipFormatter={(val, label) => `${val} demos (${pctNum(val, totalDemos)}% · ${label})`}
+                    />
                   )}
                 </div>
 
@@ -881,30 +809,16 @@ export default function DemoAnalyticsPage() {
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
-                <div className="sm:col-span-4 h-[210px] relative">
-                  <ResponsiveContainer width="100%" height={210} minWidth={0}>
-                    <PieChart>
-                      <Pie
-                        data={bySource}
-                        dataKey="total"
-                        nameKey="name"
-                        cx="50%"
-                        cy="50%"
-                        innerRadius={46}
-                        outerRadius={74}
-                        paddingAngle={2}
-                      >
-                        {bySource.map((entry) => (
-                          <Cell key={entry.name} fill={entry.color} />
-                        ))}
-                      </Pie>
-                      <Tooltip content={<CleanTooltip totalDemos={totalDemos} />} />
-                    </PieChart>
-                  </ResponsiveContainer>
-                  <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
-                    <span className="text-lg font-bold text-foreground tabular-nums">{bySource.length}</span>
-                    <span className="text-[10px] font-medium text-muted-foreground uppercase">Sources</span>
-                  </div>
+                <div className="sm:col-span-4 h-[210px]">
+                  <ModernDonutChart
+                    labels={bySource.map((entry) => entry.name)}
+                    series={bySource.map((entry) => entry.total)}
+                    colors={bySource.map((entry) => entry.color)}
+                    centerValue={bySource.length}
+                    centerLabel="SOURCES"
+                    height={210}
+                    tooltipFormatter={(val, label) => `${val} demos (${pctNum(val, totalDemos)}% · ${label})`}
+                  />
                 </div>
 
                 <div className="sm:col-span-8 overflow-x-auto max-h-[265px] overflow-y-auto">
@@ -961,24 +875,14 @@ export default function DemoAnalyticsPage() {
         ) : (
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
             <div className="xl:col-span-6 h-[250px] w-full">
-              <ResponsiveContainer width="100%" height={250} minWidth={0}>
-                <BarChart data={byTimeSlot} margin={{ top: 8, right: 10, left: -16, bottom: 26 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" vertical={false} />
-                  <XAxis
-                    dataKey="timeSlot"
-                    tick={{ fontSize: 10 }}
-                    interval={0}
-                    angle={-22}
-                    textAnchor="end"
-                    height={52}
-                  />
-                  <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                  <Tooltip content={<CleanTooltip totalDemos={totalDemos} />} />
-                  <Legend verticalAlign="top" wrapperStyle={{ fontSize: '11px', paddingBottom: '6px' }} />
-                  <Bar dataKey="total" name="Total Demos" fill="#6366f1" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="paymentDone" name="Payment Done" fill="#10b981" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
+              <ModernBarChart
+                categories={byTimeSlot.map((s) => s.timeSlot)}
+                series={[
+                  { name: 'Total Demos', data: byTimeSlot.map((s) => s.total), color: '#6366f1' },
+                  { name: 'Payment Done', data: byTimeSlot.map((s) => s.paymentDone), color: '#10b981' },
+                ]}
+                height={250}
+              />
             </div>
 
             <div className="xl:col-span-6 overflow-x-auto max-h-[250px] overflow-y-auto">

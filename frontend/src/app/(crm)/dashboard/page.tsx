@@ -24,19 +24,7 @@ import {
   AlertTriangle,
   Plus,
 } from 'lucide-react';
-import {
-  ResponsiveContainer,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-  CartesianGrid,
-  PieChart,
-  Pie,
-  Cell,
-  Legend,
-} from 'recharts';
+import { ModernBarChart, ModernDonutChart } from '@/components/charts/ModernChart';
 import { ExcelExportButton } from '@/components/shared/ExcelExportButton';
 import { AgentLeadTrackingHub } from '@/components/dashboard/AgentLeadTrackingHub';
 
@@ -57,6 +45,7 @@ const FALLBACK_COLORS = ['#4f46e5', '#10b981', '#f59e0b', '#0ea5e9', '#ef4444', 
 export default function OverviewDashboardPage() {
   const { user, hasPermission } = useAuth();
   const isAdmin = ['Super Admin', 'Admin'].includes(user?.roleName || '');
+  const canViewOverview = isAdmin || hasPermission('dashboard', 'overview', 'view');
   const canViewCalling = isAdmin || hasPermission('calling', 'history', 'view') || hasPermission('calling', 'calling', 'view');
   const canViewTickets = isAdmin || hasPermission('tickets', 'all', 'view') || hasPermission('tickets', 'support', 'view');
 
@@ -115,6 +104,10 @@ export default function OverviewDashboardPage() {
   }, [isAdmin]);
 
   const fetchDashboardData = useCallback(async () => {
+    if (!canViewOverview) {
+      setIsLoading(false);
+      return;
+    }
     setIsLoading(true);
     setLoadError(null);
     try {
@@ -205,6 +198,17 @@ export default function OverviewDashboardPage() {
             FALLBACK_COLORS[idx % FALLBACK_COLORS.length],
         }))
       : [];
+
+  if (!canViewOverview) {
+    return (
+      <div className="space-y-5 pb-10">
+        <PageHeader
+          title={`Welcome back, ${user?.firstName || 'Agent'}`}
+          subtitle="Select an authorized module from the left navigation sidebar to get started."
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5 pb-10">
@@ -589,22 +593,18 @@ export default function OverviewDashboardPage() {
             <div className="h-72 w-full">
               {trendMode === 'leads' ? (
                 stats?.leadTrend?.length ? (
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={stats.leadTrend} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} className="stroke-muted" />
-                      <XAxis dataKey="date" className="text-xs text-muted-foreground" tickLine={false} axisLine={false} />
-                      <YAxis allowDecimals={false} className="text-xs text-muted-foreground" tickLine={false} axisLine={false} />
-                      <Tooltip
-                        contentStyle={{
-                          backgroundColor: 'hsl(var(--card))',
-                          borderColor: 'hsl(var(--border))',
-                          borderRadius: '0.5rem',
-                          fontSize: '12px',
-                        }}
-                      />
-                      <Bar dataKey="count" name="Leads" fill="#4f46e5" radius={[6, 6, 0, 0]} maxBarSize={44} />
-                    </BarChart>
-                  </ResponsiveContainer>
+                  <ModernBarChart
+                    categories={stats.leadTrend.map((d: any) => d.date)}
+                    series={[
+                      {
+                        name: 'Leads',
+                        data: stats.leadTrend.map((d: any) => Number(d.count || 0)),
+                        color: '#4f46e5',
+                      },
+                    ]}
+                    showLegend={false}
+                    height={280}
+                  />
                 ) : (
                   <div className="h-full flex items-center justify-center text-xs text-muted-foreground">
                     No lead activity in selected filter window
@@ -612,50 +612,43 @@ export default function OverviewDashboardPage() {
                 )
               ) : trendMode === 'calls' ? (
                 stats?.callTrend?.length ? (
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={stats.callTrend} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} className="stroke-muted" />
-                      <XAxis dataKey="date" className="text-xs text-muted-foreground" tickLine={false} axisLine={false} />
-                      <YAxis allowDecimals={false} className="text-xs text-muted-foreground" tickLine={false} axisLine={false} />
-                      <Tooltip
-                        contentStyle={{
-                          backgroundColor: 'hsl(var(--card))',
-                          borderColor: 'hsl(var(--border))',
-                          borderRadius: '0.5rem',
-                          fontSize: '12px',
-                        }}
-                      />
-                      <Legend wrapperStyle={{ fontSize: '11px' }} />
-                      <Bar dataKey="answered" name="Answered" stackId="a" fill="#10b981" radius={[0, 0, 0, 0]} maxBarSize={32} />
-                      <Bar dataKey="missed" name="Missed" stackId="a" fill="#f43f5e" radius={[4, 4, 0, 0]} maxBarSize={32} />
-                    </BarChart>
-                  </ResponsiveContainer>
+                  <ModernBarChart
+                    categories={stats.callTrend.map((d: any) => d.date)}
+                    series={[
+                      {
+                        name: 'Answered',
+                        data: stats.callTrend.map((d: any) => Number(d.answered || 0)),
+                        color: '#10b981',
+                      },
+                      {
+                        name: 'Missed',
+                        data: stats.callTrend.map((d: any) => Number(d.missed || 0)),
+                        color: '#f43f5e',
+                      },
+                    ]}
+                    stacked
+                    showLegend
+                    height={280}
+                  />
                 ) : (
                   <div className="h-full flex items-center justify-center text-xs text-muted-foreground">
                     No call logs in selected filter window
                   </div>
                 )
               ) : stats?.leadSourceBreakdown?.length ? (
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart
-                    data={stats.leadSourceBreakdown}
-                    layout="vertical"
-                    margin={{ top: 8, right: 20, left: 20, bottom: 0 }}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" horizontal={false} className="stroke-muted" />
-                    <XAxis type="number" allowDecimals={false} className="text-xs text-muted-foreground" tickLine={false} axisLine={false} />
-                    <YAxis type="category" dataKey="source" width={110} className="text-xs text-muted-foreground" tickLine={false} axisLine={false} />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: 'hsl(var(--card))',
-                        borderColor: 'hsl(var(--border))',
-                        borderRadius: '0.5rem',
-                        fontSize: '12px',
-                      }}
-                    />
-                    <Bar dataKey="count" name="Leads" fill="#0ea5e9" radius={[0, 6, 6, 0]} maxBarSize={28} />
-                  </BarChart>
-                </ResponsiveContainer>
+                <ModernBarChart
+                  horizontal
+                  categories={stats.leadSourceBreakdown.map((d: any) => d.source)}
+                  series={[
+                    {
+                      name: 'Leads',
+                      data: stats.leadSourceBreakdown.map((d: any) => Number(d.count || 0)),
+                      color: '#0ea5e9',
+                    },
+                  ]}
+                  showLegend={false}
+                  height={280}
+                />
               ) : (
                 <div className="h-full flex items-center justify-center text-xs text-muted-foreground">
                   No source attribution recorded for current filter
@@ -675,31 +668,17 @@ export default function OverviewDashboardPage() {
           <div className="h-72 w-full flex flex-col justify-between">
             {leadDistribution.length > 0 ? (
               <>
-                <ResponsiveContainer width="100%" height={175}>
-                  <PieChart>
-                    <Pie
-                      data={leadDistribution}
-                      cx="50%"
-                      cy="50%"
-                      innerRadius={48}
-                      outerRadius={72}
-                      paddingAngle={3}
-                      dataKey="value"
-                    >
-                      {leadDistribution.map((entry, index) => (
-                        <Cell key={`cell-${entry.name}-${index}`} fill={entry.color} />
-                      ))}
-                    </Pie>
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: 'hsl(var(--card))',
-                        borderColor: 'hsl(var(--border))',
-                        borderRadius: '0.5rem',
-                        fontSize: '12px',
-                      }}
-                    />
-                  </PieChart>
-                </ResponsiveContainer>
+                <div className="h-[175px] w-full">
+                  <ModernDonutChart
+                    labels={leadDistribution.map((e) => e.name)}
+                    series={leadDistribution.map((e) => e.value)}
+                    colors={leadDistribution.map((e) => e.color)}
+                    centerValue={totalLeads}
+                    centerLabel="LEADS"
+                    height={175}
+                    tooltipFormatter={(val, label) => `${label}: ${val} leads`}
+                  />
+                </div>
                 <div className="space-y-1.5 pt-2 border-t border-border/60 overflow-y-auto max-h-24 pr-1">
                   {leadDistribution.map((entry) => {
                     const pct = totalLeads > 0 ? Math.round((entry.value / totalLeads) * 100) : 0;

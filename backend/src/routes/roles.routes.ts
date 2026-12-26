@@ -3,6 +3,7 @@ import { roleRepository } from '../repositories/role.repository';
 import { authService } from '../services/auth.service';
 import { ensureAllPaymentsPermissions } from '../config/allPaymentsPermissions';
 import { ensureExternalCrmPermissions } from '../config/externalCrmPermissions';
+import { ensureCoreCrmPermissions } from '../config/corePermissions';
 import { ensureDemoSchema } from '../config/demoSchema';
 import { ensureFutureUpdatesSchema } from '../config/futureUpdatesSchema';
 import { getPool, sql } from '../config/database';
@@ -38,6 +39,7 @@ router.get('/', (req: Request, res: Response) => {
 router.get('/permissions', requirePermissionCatalogAccess, async (_req: Request, res: Response) => {
   try {
     await Promise.all([
+      ensureCoreCrmPermissions(),
       ensureAllPaymentsPermissions(),
       ensureExternalCrmPermissions(),
       ensureDemoSchema(),
@@ -54,6 +56,7 @@ router.get('/permissions', requirePermissionCatalogAccess, async (_req: Request,
 router.get('/matrix', requirePermissionCatalogAccess, async (_req: Request, res: Response) => {
   try {
     await Promise.all([
+      ensureCoreCrmPermissions(),
       ensureAllPaymentsPermissions(),
       ensureExternalCrmPermissions(),
       ensureDemoSchema(),
@@ -69,6 +72,13 @@ router.get('/matrix', requirePermissionCatalogAccess, async (_req: Request, res:
 // Get role permissions
 router.get('/:roleId/permissions', requirePermissionCatalogAccess, async (req: Request, res: Response) => {
   try {
+    await Promise.all([
+      ensureCoreCrmPermissions(),
+      ensureAllPaymentsPermissions(),
+      ensureExternalCrmPermissions(),
+      ensureDemoSchema(),
+      ensureFutureUpdatesSchema(),
+    ]);
     const perms = await roleRepository.getRolePermissions(req.params.roleId);
     sendSuccess(res, perms);
   } catch (err) {

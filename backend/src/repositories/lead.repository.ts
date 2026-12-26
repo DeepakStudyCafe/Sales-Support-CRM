@@ -104,17 +104,15 @@ export class LeadRepository extends BaseRepository {
       request.input('source_id', sql.UniqueIdentifier, options.sourceId);
       countRequest.input('source_id', sql.UniqueIdentifier, options.sourceId);
     }
-    if (options.assignedTo && isUuid(options.assignedTo)) {
+    if (options.assignedTo === 'unassigned') {
+      where.push('l.assigned_to IS NULL');
+    } else if (options.assignedTo && isUuid(options.assignedTo)) {
       where.push('l.assigned_to = @assigned_to');
       request.input('assigned_to', sql.UniqueIdentifier, options.assignedTo);
       countRequest.input('assigned_to', sql.UniqueIdentifier, options.assignedTo);
     }
     if (options.batchName) {
-      if (options.batchName === 'General Direct Leads') {
-        where.push('(l.batch_name IS NULL OR l.batch_name = \'\' OR l.batch_name = @batch_name)');
-      } else {
-        where.push('l.batch_name = @batch_name');
-      }
+      where.push("COALESCE(NULLIF(LTRIM(RTRIM(l.batch_name)), ''), 'General Direct Leads') = @batch_name");
       request.input('batch_name', sql.NVarChar, options.batchName);
       countRequest.input('batch_name', sql.NVarChar, options.batchName);
     }
@@ -530,55 +528,110 @@ export class LeadRepository extends BaseRepository {
   }): Promise<any[]> {
     const pool = getPool();
     const request = pool.request();
+    const breakdownRequest = pool.request();
     const where: string[] = ['l.deleted_at IS NULL'];
+
+    const addInput = (name: string, type: any, value: any) => {
+      request.input(name, type, value);
+      breakdownRequest.input(name, type, value);
+    };
 
     if (!options.isAdmin && options.userId) {
       where.push('l.assigned_to = @user_id');
-      request.input('user_id', sql.UniqueIdentifier, options.userId);
+      addInput('user_id', sql.UniqueIdentifier, options.userId);
+    } else if (options.assignedTo === 'unassigned') {
+      where.push('l.assigned_to IS NULL');
     } else if (options.assignedTo && options.assignedTo !== 'all' && isUuid(options.assignedTo)) {
       where.push('l.assigned_to = @assigned_to');
-      request.input('assigned_to', sql.UniqueIdentifier, options.assignedTo);
+      addInput('assigned_to', sql.UniqueIdentifier, options.assignedTo);
     }
     if (options.sourceId && options.sourceId !== 'all' && isUuid(options.sourceId)) {
       where.push('l.source_id = @source_id');
-      request.input('source_id', sql.UniqueIdentifier, options.sourceId);
+      addInput('source_id', sql.UniqueIdentifier, options.sourceId);
     }
     if (options.status && options.status !== 'all') {
       where.push('l.status = @status');
-      request.input('status', sql.NVarChar, options.status);
+      addInput('status', sql.NVarChar, options.status);
     }
     if (options.dateFrom) {
       where.push('l.created_at >= @date_from');
-      request.input('date_from', sql.DateTime2, parseDateFrom(options.dateFrom));
+      addInput('date_from', sql.DateTime2, parseDateFrom(options.dateFrom));
     }
     if (options.dateTo) {
       where.push('l.created_at <= @date_to');
-      request.input('date_to', sql.DateTime2, parseDateTo(options.dateTo));
+      addInput('date_to', sql.DateTime2, parseDateTo(options.dateTo));
     }
 
     const whereClause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+    const batchExpr = "COALESCE(NULLIF(LTRIM(RTRIM(l.batch_name)), ''), 'General Direct Leads')";
 
-    const result = await request.query(`
-      SELECT 
-        ISNULL(l.batch_name, 'General Direct Leads') as batch_name,
-        l.assigned_to,
-        ISNULL(CONCAT(u.first_name, ' ', u.last_name), 'Unassigned') as assigned_to_name,
-        COUNT(l.id) as total_leads,
-        SUM(CASE WHEN l.status = 'New' THEN 1 ELSE 0 END) as new_count,
-        SUM(CASE WHEN l.status IN ('Contacted', 'Follow-up') THEN 1 ELSE 0 END) as contacted_count,
-        SUM(CASE WHEN l.status IN ('Interested', 'Qualified', 'Proposal') THEN 1 ELSE 0 END) as interested_count,
-        SUM(CASE WHEN l.status IN ('Converted', 'Won') THEN 1 ELSE 0 END) as converted_count,
-        SUM(CASE WHEN l.status IN ('Lost', 'Not interested') THEN 1 ELSE 0 END) as lost_count,
-        MIN(l.created_at) as first_created_at,
-        MAX(l.created_at) as last_created_at
-      FROM leads l
-      LEFT JOIN users u ON l.assigned_to = u.id
-      ${whereClause}
-      GROUP BY l.batch_name, l.assigned_to, u.first_name, u.last_name
-      ORDER BY MAX(l.created_at) DESC
-    `);
+    const [result, breakdownRes] = await Promise.all([
+      request.query(`
+        SELECT 
+          ${batchExpr} as batch_name,
+          l.assigned_to,
+          COALESCE(NULLIF(LTRIM(RTRIM(CONCAT(u.first_name, ' ', u.last_name))), ''), 'Unassigned') as assigned_to_name,
+          COUNT(l.id) as total_leads,
+          SUM(CASE
+            WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status, 'New')))) NOT IN ('new', 'assigned')
+              OR ISNULL(la_act.has_activity, 0) = 1
+            THEN 1 ELSE 0
+          END) as worked_count,
+          SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status, 'New')))) = 'new' THEN 1 ELSE 0 END) as new_count,
+          SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status, '')))) = 'assigned' THEN 1 ELSE 0 END) as assigned_count,
+          SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status, '')))) = 'contacted' THEN 1 ELSE 0 END) as contacted_count,
+          SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status, '')))) IN ('interested', 'qualified', 'proposal') THEN 1 ELSE 0 END) as interested_count,
+          SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status, '')))) IN ('follow-up', 'follow up') THEN 1 ELSE 0 END) as followup_count,
+          SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status, '')))) = 'not connected' THEN 1 ELSE 0 END) as not_connected_count,
+          SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status, '')))) = 'not interested' THEN 1 ELSE 0 END) as not_interested_count,
+          SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status, '')))) IN ('wrong/invalid number', 'wrong number', 'invalid number') THEN 1 ELSE 0 END) as wrong_number_count,
+          SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status, '')))) IN ('converted', 'won') THEN 1 ELSE 0 END) as converted_count,
+          SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status, '')))) = 'lost' THEN 1 ELSE 0 END) as lost_count,
+          MIN(l.created_at) as first_created_at,
+          MAX(l.created_at) as last_created_at
+        FROM leads l
+        LEFT JOIN users u ON l.assigned_to = u.id
+        OUTER APPLY (
+          SELECT TOP 1 1 AS has_activity
+          FROM lead_activities la
+          WHERE la.lead_id = l.id AND la.activity_type IN ('NOTE', 'CALL')
+        ) la_act
+        ${whereClause}
+        GROUP BY ${batchExpr}, l.assigned_to, u.first_name, u.last_name
+        ORDER BY MAX(l.created_at) DESC
+      `),
+      breakdownRequest.query<{
+        batch_name: string;
+        assigned_to: string | null;
+        status_name: string;
+        cnt: number;
+      }>(`
+        SELECT
+          ${batchExpr} as batch_name,
+          l.assigned_to,
+          ISNULL(NULLIF(LTRIM(RTRIM(l.status)), ''), 'New') as status_name,
+          COUNT(l.id) as cnt
+        FROM leads l
+        ${whereClause}
+        GROUP BY ${batchExpr}, l.assigned_to, ISNULL(NULLIF(LTRIM(RTRIM(l.status)), ''), 'New')
+      `),
+    ]);
 
-    return result.recordset;
+    const statusMapByKey = new Map<string, Record<string, number>>();
+    for (const row of breakdownRes.recordset || []) {
+      const key = `${row.batch_name}::${row.assigned_to || 'unassigned'}`;
+      const map = statusMapByKey.get(key) || {};
+      map[row.status_name] = Number(row.cnt) || 0;
+      statusMapByKey.set(key, map);
+    }
+
+    return (result.recordset || []).map((batch: any) => {
+      const key = `${batch.batch_name}::${batch.assigned_to || 'unassigned'}`;
+      return {
+        ...batch,
+        status_counts: statusMapByKey.get(key) || {},
+      };
+    });
   }
 
   async updateRemarks(leadId: string, notes: string, status?: string, userId?: string): Promise<any> {

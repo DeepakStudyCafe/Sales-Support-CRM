@@ -25,6 +25,7 @@ import {
   History,
   LayoutDashboard,
   RefreshCw,
+  Bell,
 } from 'lucide-react';
 
 export interface PermissionCatalogItem {
@@ -37,43 +38,53 @@ export interface PermissionCatalogItem {
 
 const MODULE_UI_META: Record<string, { name: string; description: string; icon: React.ElementType }> = {
   dashboard: {
-    name: 'Dashboard & Analytics',
-    description: 'Overview widgets, sales, calling & support dashboards',
+    name: 'Dashboard & Overview',
+    description: 'Overview dashboard, Client 360 Explorer, and role dashboards',
     icon: LayoutDashboard,
-  },
-  leads: {
-    name: 'Leads Hub & Sales',
-    description: 'Manage sales leads, pipelines, and follow-up sync',
-    icon: Briefcase,
   },
   demos: {
     name: 'Demo Status',
     description: 'Schedule demos, upload Excel, and view demo analytics',
     icon: MonitorPlay,
   },
-  followups: {
-    name: 'Follow-ups & Tasks',
-    description: 'Manage callbacks, reminders, and scheduled tasks',
-    icon: CalendarCheck,
-  },
-  customers: {
-    name: 'Customers & Client 360',
-    description: 'Browse converted clients and contact history',
+  'external-users': {
+    name: 'User Management (AC)',
+    description: 'AutomationCafe user directory, plans, and scan quotas',
     icon: Users,
   },
+  'all-payments-logs': {
+    name: 'All Payments Logs',
+    description: 'View live Razorpay payment logs and export records',
+    icon: CreditCard,
+  },
+  leads: {
+    name: 'Sales — Leads Hub',
+    description: 'Manage sales leads, pipelines, and Excel import/export',
+    icon: Briefcase,
+  },
   opportunities: {
-    name: 'Opportunities',
+    name: 'Sales — Opportunities',
     description: 'Track active sales deals and revenue forecasts',
     icon: TrendingUp,
   },
   quotations: {
-    name: 'Quotations',
+    name: 'Sales — Quotations',
     description: 'Create and track client price quotations',
     icon: FileText,
   },
+  customers: {
+    name: 'Customer Management',
+    description: 'All Customers and Client 360 View',
+    icon: Users,
+  },
+  followups: {
+    name: 'Follow-ups & Tasks',
+    description: 'My Tasks, Today/Upcoming/Overdue & Completed follow-ups',
+    icon: CalendarCheck,
+  },
   calling: {
     name: 'Calling & IVR',
-    description: 'Call logs, click-to-call, recordings, and IVR agents',
+    description: 'Live calls, incoming/outgoing history, recordings, and IVR',
     icon: PhoneCall,
   },
   tickets: {
@@ -86,15 +97,10 @@ const MODULE_UI_META: Record<string, { name: string; description: string; icon: 
     description: 'Track upcoming tools and website feature roadmap',
     icon: Rocket,
   },
-  'external-users': {
-    name: 'User Management (External)',
-    description: 'AutomationCafe user directory, plans, and scan quotas',
+  users: {
+    name: 'Agent Management',
+    description: 'All Agents, Create Agent, and Teams & Departments',
     icon: Users,
-  },
-  'all-payments-logs': {
-    name: 'All Payments Logs',
-    description: 'View live Razorpay payment logs and export records',
-    icon: CreditCard,
   },
   'external-devices': {
     name: 'Device Management',
@@ -111,29 +117,29 @@ const MODULE_UI_META: Record<string, { name: string; description: string; icon: 
     description: 'Manage partner program inquiries and outreach',
     icon: Handshake,
   },
-  users: {
-    name: 'Agent Management',
-    description: 'View agents, teams, departments, and permissions',
-    icon: Users,
+  notifications: {
+    name: 'Notifications',
+    description: 'All Notifications, Unread alerts, and Notification Settings',
+    icon: Bell,
   },
   automation: {
-    name: 'Automation Rules',
-    description: 'Auto-assignment rules, reminders, and escalations',
+    name: 'Automation',
+    description: 'Workflow rules, auto assignment, reminders, and escalations',
     icon: Cpu,
   },
   reports: {
     name: 'Reports & Analytics',
-    description: 'Sales, calling, support, and performance reports',
+    description: 'Lead, sales, calling, campaign, support & performance reports',
     icon: BarChart3,
   },
   audit: {
     name: 'Activity & Audit Logs',
-    description: 'Employee activity trail and system audit history',
+    description: 'Employee activities, login history, and system audit logs',
     icon: History,
   },
   settings: {
     name: 'Settings',
-    description: 'Company configuration, working hours, and integrations',
+    description: 'General, company, working hours, calling, email & theme settings',
     icon: Settings,
   },
 };

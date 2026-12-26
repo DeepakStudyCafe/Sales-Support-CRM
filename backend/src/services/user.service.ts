@@ -2,6 +2,11 @@ import { hashPassword, generateToken, encryptSecret, decryptSecret } from '../ut
 import { userRepository, CreateUserInput } from '../repositories/user.repository';
 import { roleRepository } from '../repositories/role.repository';
 import { ensureDefaultOrgStructure } from '../config/ivrSchema';
+import { ensureCoreCrmPermissions } from '../config/corePermissions';
+import { ensureAllPaymentsPermissions } from '../config/allPaymentsPermissions';
+import { ensureExternalCrmPermissions } from '../config/externalCrmPermissions';
+import { ensureDemoSchema } from '../config/demoSchema';
+import { ensureFutureUpdatesSchema } from '../config/futureUpdatesSchema';
 import { getPool, sql } from '../config/database';
 import { authService } from './auth.service';
 import { notificationService } from './notification.service';
@@ -43,6 +48,14 @@ export class UserService {
       .input('uid', sql.UniqueIdentifier, userId)
       .query('DELETE FROM user_permissions WHERE user_id = @uid');
 
+    await Promise.all([
+      ensureCoreCrmPermissions(),
+      ensureAllPaymentsPermissions(),
+      ensureExternalCrmPermissions(),
+      ensureDemoSchema(),
+      ensureFutureUpdatesSchema(),
+    ]).catch(() => {});
+
     const [allPerms, rolePerms] = await Promise.all([
       roleRepository.getAllPermissions(),
       roleRepository.getRolePermissions(roleId),
@@ -54,9 +67,7 @@ export class UserService {
       for (const p of allPerms) {
         if (p.action === 'delete') continue; // Delete is permanently Super Admin only
         const roleGranted = roleGrantedSet.has(p.id);
-        const wantsGranted = p.module === 'dashboard' && p.submodule === 'overview'
-          ? true
-          : selectedPermSet.has(p.id);
+        const wantsGranted = selectedPermSet.has(p.id);
         if (wantsGranted !== roleGranted) {
           await roleRepository.setUserPermissionOverride(
             userId,
@@ -68,7 +79,7 @@ export class UserService {
         }
       }
     } else if (Array.isArray(opts.modules)) {
-      const modulesSet = new Set(['dashboard', ...opts.modules]);
+      const modulesSet = new Set(opts.modules);
       for (const p of allPerms) {
         if (p.action === 'delete') continue; // Delete is permanently Super Admin only
         const roleGranted = roleGrantedSet.has(p.id);

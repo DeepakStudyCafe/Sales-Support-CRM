@@ -31,16 +31,7 @@ import {
   AlertTriangle,
   ArrowRight,
 } from 'lucide-react';
-import {
-  ResponsiveContainer,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-  CartesianGrid,
-  Legend,
-} from 'recharts';
+import { ModernBarChart } from '@/components/charts/ModernChart';
 
 export default function CallingDashboardPage() {
   const { user } = useAuth();
@@ -356,25 +347,29 @@ export default function CallingDashboardPage() {
           >
             <div className="h-72 w-full">
               {dailyTrend.length > 0 ? (
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={dailyTrend} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} className="stroke-muted" />
-                    <XAxis dataKey="date" className="text-xs text-muted-foreground" tickLine={false} axisLine={false} />
-                    <YAxis allowDecimals={false} className="text-xs text-muted-foreground" tickLine={false} axisLine={false} />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: 'hsl(var(--card))',
-                        borderColor: 'hsl(var(--border))',
-                        borderRadius: '0.5rem',
-                        fontSize: '12px',
-                      }}
-                    />
-                    <Legend wrapperStyle={{ fontSize: '11px' }} />
-                    <Bar dataKey="answered" name="Answered" stackId="calls" fill="#10b981" maxBarSize={28} />
-                    <Bar dataKey="missed" name="Missed" stackId="calls" fill="#f43f5e" maxBarSize={28} />
-                    <Bar dataKey="ivr" name="Managed by IVR" stackId="calls" fill="#f59e0b" radius={[4, 4, 0, 0]} maxBarSize={28} />
-                  </BarChart>
-                </ResponsiveContainer>
+                <ModernBarChart
+                  categories={dailyTrend.map((d: any) => d.date)}
+                  series={[
+                    {
+                      name: 'Answered',
+                      data: dailyTrend.map((d: any) => Number(d.answered || 0)),
+                      color: '#10b981',
+                    },
+                    {
+                      name: 'Missed',
+                      data: dailyTrend.map((d: any) => Number(d.missed || 0)),
+                      color: '#f43f5e',
+                    },
+                    {
+                      name: 'Managed by IVR',
+                      data: dailyTrend.map((d: any) => Number(d.ivr || 0)),
+                      color: '#f59e0b',
+                    },
+                  ]}
+                  stacked
+                  showLegend
+                  height={280}
+                />
               ) : (
                 <div className="h-full flex items-center justify-center text-xs text-muted-foreground">
                   No daily call data in selected filter range

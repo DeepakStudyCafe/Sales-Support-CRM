@@ -147,7 +147,7 @@ function CreateAgentForm() {
           });
           const defaults = await fetchRoleDefaults(loadedRole, u.role_id);
           if (!active) return;
-          if (Array.isArray(u.permissionIds) && u.permissionIds.length > 0) {
+          if (Array.isArray(u.permissionIds)) {
             setSelectedPermissionIds(u.permissionIds);
           } else {
             setSelectedPermissionIds(defaults);

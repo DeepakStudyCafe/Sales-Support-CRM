@@ -436,9 +436,12 @@ export class LeadsController {
       const dateFromRaw = req.query.dateFrom ? String(req.query.dateFrom).trim() : '';
       const dateToRaw = req.query.dateTo ? String(req.query.dateTo).trim() : '';
       const dateType = req.query.dateType === 'created_at' ? 'created_at' : 'last_remarks';
+      const assignedToRaw = req.query.assignedTo ? String(req.query.assignedTo).trim() : 'all';
+      const isUuid = (v: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 
-      const cacheKey = `analytics:${JSON.stringify({
+      const cacheKey = `analytics:v2:${JSON.stringify({
         scope: isAdmin ? 'admin' : userId,
+        assignedTo: isAdmin ? assignedToRaw : userId,
         dateFrom: dateFromRaw,
         dateTo: dateToRaw,
         dateType,
@@ -449,6 +452,11 @@ export class LeadsController {
 
         const lastRemarksIstDateExpr = `CAST(${dateType === 'created_at' ? 'l.created_at' : 'COALESCE(la_last.last_activity_at, l.created_at)'} AT TIME ZONE 'UTC' AT TIME ZONE 'India Standard Time' AS DATE)`;
         const lastRemarksIstHourExpr = `DATEPART(HOUR, ${dateType === 'created_at' ? 'l.created_at' : 'COALESCE(la_last.last_activity_at, l.created_at)'} AT TIME ZONE 'UTC' AT TIME ZONE 'India Standard Time')`;
+
+        const workedCaseExpr = `CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status, 'New')))) NOT IN ('new', 'assigned') OR ISNULL(note_stats.note_count, 0) > 0 OR NULLIF(LTRIM(RTRIM(ISNULL(l.notes,''))), '') IS NOT NULL THEN 1 ELSE 0 END`;
+        const interestedCaseExpr = `CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('interested','follow-up','qualified','proposal','negotiation') THEN 1 ELSE 0 END`;
+        const convertedCaseExpr = `CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('converted','won') THEN 1 ELSE 0 END`;
+        const lostCaseExpr = `CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('lost','not interested','wrong/invalid number') THEN 1 ELSE 0 END`;
 
         const baseJoins = `
           FROM leads l
@@ -465,14 +473,27 @@ export class LeadsController {
             FROM lead_activities la_n
             WHERE la_n.lead_id = l.id AND la_n.activity_type = 'NOTE'
           ) note_stats
+          OUTER APPLY (
+            SELECT TOP 1 f.status as fu_status, f.scheduled_at as fu_scheduled_at
+            FROM follow_ups f
+            WHERE f.lead_id = l.id
+            ORDER BY f.scheduled_at DESC
+          ) fu_last
         `;
 
-        const bind = () => {
+        const bind = (opts?: { skipAssignedFilter?: boolean }) => {
           const r = pool.request();
           const where: string[] = ['l.deleted_at IS NULL'];
           if (!isAdmin && userId) {
             where.push('l.assigned_to = @user_id');
             r.input('user_id', sql.UniqueIdentifier, userId);
+          } else if (!opts?.skipAssignedFilter) {
+            if (assignedToRaw === 'unassigned') {
+              where.push('l.assigned_to IS NULL');
+            } else if (assignedToRaw && assignedToRaw !== 'all' && isUuid(assignedToRaw)) {
+              where.push('l.assigned_to = @assigned_to');
+              r.input('assigned_to', sql.UniqueIdentifier, assignedToRaw);
+            }
           }
           if (dateFromRaw) {
             where.push(
@@ -497,26 +518,40 @@ export class LeadsController {
         const qDate = bind();
         const qStatus = bind();
         const qAgent = bind();
+        const qAgentStatus = bind();
+        const qAgentOptions = bind({ skipAssignedFilter: true });
         const qBatch = bind();
         const qSource = bind();
         const qPriority = bind();
         const qHour = bind();
+        const qPipeline = bind();
+        const qFollowUp = bind();
+        const qAgeing = bind();
+        const qWeekday = bind();
 
         const [
           summaryRes,
           dateRes,
           statusRes,
           agentRes,
+          agentStatusRes,
+          agentOptionsRes,
           batchRes,
           sourceRes,
           priorityRes,
           hourRes,
+          pipelineRes,
+          followUpRes,
+          ageingRes,
+          weekdayRes,
         ] = await Promise.all([
           qSummary.r.query<{
             total: number;
+            worked: number;
             converted: number;
             interested: number;
             lost: number;
+            unassigned: number;
             with_remarks: number;
             without_remarks: number;
             total_remarks_logged: number;
@@ -525,9 +560,11 @@ export class LeadsController {
           }>(`
             SELECT
               COUNT(1) as total,
-              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('converted','won') THEN 1 ELSE 0 END), 0) as converted,
-              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('interested','follow-up','qualified','proposal','negotiation') THEN 1 ELSE 0 END), 0) as interested,
-              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('lost','not interested','wrong/invalid number') THEN 1 ELSE 0 END), 0) as lost,
+              ISNULL(SUM(${workedCaseExpr}), 0) as worked,
+              ISNULL(SUM(${convertedCaseExpr}), 0) as converted,
+              ISNULL(SUM(${interestedCaseExpr}), 0) as interested,
+              ISNULL(SUM(${lostCaseExpr}), 0) as lost,
+              ISNULL(SUM(CASE WHEN l.assigned_to IS NULL THEN 1 ELSE 0 END), 0) as unassigned,
               ISNULL(SUM(CASE WHEN ISNULL(note_stats.note_count, 0) > 0 OR NULLIF(LTRIM(RTRIM(ISNULL(l.notes,''))), '') IS NOT NULL THEN 1 ELSE 0 END), 0) as with_remarks,
               ISNULL(SUM(CASE WHEN ISNULL(note_stats.note_count, 0) = 0 AND NULLIF(LTRIM(RTRIM(ISNULL(l.notes,''))), '') IS NULL THEN 1 ELSE 0 END), 0) as without_remarks,
               ISNULL(SUM(ISNULL(note_stats.note_count, 0)), 0) as total_remarks_logged,
@@ -539,6 +576,7 @@ export class LeadsController {
           qDate.r.query<{
             iso_date: Date;
             total: number;
+            worked: number;
             converted: number;
             interested: number;
             contacted: number;
@@ -547,10 +585,11 @@ export class LeadsController {
             SELECT
               ${lastRemarksIstDateExpr} as iso_date,
               COUNT(1) as total,
-              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('converted','won') THEN 1 ELSE 0 END), 0) as converted,
-              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('interested','follow-up','qualified','proposal','negotiation') THEN 1 ELSE 0 END), 0) as interested,
+              ISNULL(SUM(${workedCaseExpr}), 0) as worked,
+              ISNULL(SUM(${convertedCaseExpr}), 0) as converted,
+              ISNULL(SUM(${interestedCaseExpr}), 0) as interested,
               ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) = 'contacted' THEN 1 ELSE 0 END), 0) as contacted,
-              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('lost','not interested','wrong/invalid number') THEN 1 ELSE 0 END), 0) as lost
+              ISNULL(SUM(${lostCaseExpr}), 0) as lost
             ${baseJoins}
             ${qDate.whereSql}
             GROUP BY ${lastRemarksIstDateExpr}
@@ -571,28 +610,62 @@ export class LeadsController {
             ORDER BY total DESC
           `),
           qAgent.r.query<{
+            agent_id: string | null;
             name: string;
             total: number;
+            worked: number;
             interested: number;
             converted: number;
             lost: number;
             total_remarks_logged: number;
           }>(`
             SELECT
+              l.assigned_to as agent_id,
               COALESCE(NULLIF(LTRIM(RTRIM(CONCAT(au.first_name, ' ', ISNULL(au.last_name, '')))), ''), 'Unassigned') as name,
               COUNT(1) as total,
-              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('interested','follow-up','qualified','proposal','negotiation') THEN 1 ELSE 0 END), 0) as interested,
-              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('converted','won') THEN 1 ELSE 0 END), 0) as converted,
-              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('lost','not interested','wrong/invalid number') THEN 1 ELSE 0 END), 0) as lost,
+              ISNULL(SUM(${workedCaseExpr}), 0) as worked,
+              ISNULL(SUM(${interestedCaseExpr}), 0) as interested,
+              ISNULL(SUM(${convertedCaseExpr}), 0) as converted,
+              ISNULL(SUM(${lostCaseExpr}), 0) as lost,
               ISNULL(SUM(ISNULL(note_stats.note_count, 0)), 0) as total_remarks_logged
             ${baseJoins}
             ${qAgent.whereSql}
-            GROUP BY COALESCE(NULLIF(LTRIM(RTRIM(CONCAT(au.first_name, ' ', ISNULL(au.last_name, '')))), ''), 'Unassigned')
+            GROUP BY l.assigned_to, COALESCE(NULLIF(LTRIM(RTRIM(CONCAT(au.first_name, ' ', ISNULL(au.last_name, '')))), ''), 'Unassigned')
             ORDER BY total DESC, converted DESC
+          `),
+          qAgentStatus.r.query<{
+            agent_id: string | null;
+            agent_name: string;
+            status: string;
+            cnt: number;
+          }>(`
+            SELECT
+              l.assigned_to as agent_id,
+              COALESCE(NULLIF(LTRIM(RTRIM(CONCAT(au.first_name, ' ', ISNULL(au.last_name, '')))), ''), 'Unassigned') as agent_name,
+              COALESCE(NULLIF(LTRIM(RTRIM(l.status)), ''), 'Unspecified') as status,
+              COUNT(1) as cnt
+            ${baseJoins}
+            ${qAgentStatus.whereSql}
+            GROUP BY l.assigned_to, COALESCE(NULLIF(LTRIM(RTRIM(CONCAT(au.first_name, ' ', ISNULL(au.last_name, '')))), ''), 'Unassigned'), COALESCE(NULLIF(LTRIM(RTRIM(l.status)), ''), 'Unspecified')
+          `),
+          qAgentOptions.r.query<{
+            agent_id: string | null;
+            name: string;
+            total: number;
+          }>(`
+            SELECT
+              l.assigned_to as agent_id,
+              COALESCE(NULLIF(LTRIM(RTRIM(CONCAT(au.first_name, ' ', ISNULL(au.last_name, '')))), ''), 'Unassigned') as name,
+              COUNT(1) as total
+            ${baseJoins}
+            ${qAgentOptions.whereSql}
+            GROUP BY l.assigned_to, COALESCE(NULLIF(LTRIM(RTRIM(CONCAT(au.first_name, ' ', ISNULL(au.last_name, '')))), ''), 'Unassigned')
+            ORDER BY total DESC, name ASC
           `),
           qBatch.r.query<{
             name: string;
             total: number;
+            worked: number;
             interested: number;
             converted: number;
             lost: number;
@@ -600,9 +673,10 @@ export class LeadsController {
             SELECT
               COALESCE(NULLIF(LTRIM(RTRIM(l.batch_name)), ''), 'General Direct Leads') as name,
               COUNT(1) as total,
-              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('interested','follow-up','qualified','proposal','negotiation') THEN 1 ELSE 0 END), 0) as interested,
-              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('converted','won') THEN 1 ELSE 0 END), 0) as converted,
-              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('lost','not interested','wrong/invalid number') THEN 1 ELSE 0 END), 0) as lost
+              ISNULL(SUM(${workedCaseExpr}), 0) as worked,
+              ISNULL(SUM(${interestedCaseExpr}), 0) as interested,
+              ISNULL(SUM(${convertedCaseExpr}), 0) as converted,
+              ISNULL(SUM(${lostCaseExpr}), 0) as lost
             ${baseJoins}
             ${qBatch.whereSql}
             GROUP BY COALESCE(NULLIF(LTRIM(RTRIM(l.batch_name)), ''), 'General Direct Leads')
@@ -611,6 +685,7 @@ export class LeadsController {
           qSource.r.query<{
             name: string;
             total: number;
+            worked: number;
             interested: number;
             converted: number;
             lost: number;
@@ -618,9 +693,10 @@ export class LeadsController {
             SELECT
               COALESCE(NULLIF(LTRIM(RTRIM(ls.name)), ''), 'Direct / Blank') as name,
               COUNT(1) as total,
-              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('interested','follow-up','qualified','proposal','negotiation') THEN 1 ELSE 0 END), 0) as interested,
-              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('converted','won') THEN 1 ELSE 0 END), 0) as converted,
-              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('lost','not interested','wrong/invalid number') THEN 1 ELSE 0 END), 0) as lost
+              ISNULL(SUM(${workedCaseExpr}), 0) as worked,
+              ISNULL(SUM(${interestedCaseExpr}), 0) as interested,
+              ISNULL(SUM(${convertedCaseExpr}), 0) as converted,
+              ISNULL(SUM(${lostCaseExpr}), 0) as lost
             ${baseJoins}
             ${qSource.whereSql}
             GROUP BY COALESCE(NULLIF(LTRIM(RTRIM(ls.name)), ''), 'Direct / Blank')
@@ -629,14 +705,16 @@ export class LeadsController {
           qPriority.r.query<{
             priority: string;
             total: number;
+            worked: number;
             interested: number;
             converted: number;
           }>(`
             SELECT
               COALESCE(NULLIF(LTRIM(RTRIM(l.priority)), ''), 'Unspecified') as priority,
               COUNT(1) as total,
-              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('interested','follow-up','qualified','proposal','negotiation') THEN 1 ELSE 0 END), 0) as interested,
-              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('converted','won') THEN 1 ELSE 0 END), 0) as converted
+              ISNULL(SUM(${workedCaseExpr}), 0) as worked,
+              ISNULL(SUM(${interestedCaseExpr}), 0) as interested,
+              ISNULL(SUM(${convertedCaseExpr}), 0) as converted
             ${baseJoins}
             ${qPriority.whereSql}
             GROUP BY COALESCE(NULLIF(LTRIM(RTRIM(l.priority)), ''), 'Unspecified')
@@ -645,18 +723,138 @@ export class LeadsController {
           qHour.r.query<{
             ist_hour: number;
             total: number;
+            worked: number;
             interested: number;
             converted: number;
           }>(`
             SELECT
               ${lastRemarksIstHourExpr} as ist_hour,
               COUNT(1) as total,
-              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('interested','follow-up','qualified','proposal','negotiation') THEN 1 ELSE 0 END), 0) as interested,
-              ISNULL(SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(l.status,'')))) IN ('converted','won') THEN 1 ELSE 0 END), 0) as converted
+              ISNULL(SUM(${workedCaseExpr}), 0) as worked,
+              ISNULL(SUM(${interestedCaseExpr}), 0) as interested,
+              ISNULL(SUM(${convertedCaseExpr}), 0) as converted
             ${baseJoins}
             ${qHour.whereSql}
             GROUP BY ${lastRemarksIstHourExpr}
             ORDER BY ${lastRemarksIstHourExpr} ASC
+          `),
+          qPipeline.r.query<{
+            stage: string;
+            total: number;
+            worked: number;
+            interested: number;
+            converted: number;
+            lost: number;
+          }>(`
+            SELECT
+              COALESCE(NULLIF(LTRIM(RTRIM(l.pipeline_stage)), ''), 'Unspecified') as stage,
+              COUNT(1) as total,
+              ISNULL(SUM(${workedCaseExpr}), 0) as worked,
+              ISNULL(SUM(${interestedCaseExpr}), 0) as interested,
+              ISNULL(SUM(${convertedCaseExpr}), 0) as converted,
+              ISNULL(SUM(${lostCaseExpr}), 0) as lost
+            ${baseJoins}
+            ${qPipeline.whereSql}
+            GROUP BY COALESCE(NULLIF(LTRIM(RTRIM(l.pipeline_stage)), ''), 'Unspecified')
+            ORDER BY total DESC
+          `),
+          qFollowUp.r.query<{
+            name: string;
+            total: number;
+            worked: number;
+            interested: number;
+            converted: number;
+          }>(`
+            SELECT
+              CASE
+                WHEN fu_last.fu_status = 'Completed' THEN 'Completed'
+                WHEN fu_last.fu_status = 'Pending' AND fu_last.fu_scheduled_at < GETUTCDATE() THEN 'Overdue'
+                WHEN fu_last.fu_status = 'Pending' AND CAST(fu_last.fu_scheduled_at AT TIME ZONE 'UTC' AT TIME ZONE 'India Standard Time' AS DATE) = CAST(GETUTCDATE() AT TIME ZONE 'UTC' AT TIME ZONE 'India Standard Time' AS DATE) THEN 'Due Today'
+                WHEN fu_last.fu_status IS NOT NULL THEN 'Upcoming'
+                ELSE 'No Follow-up'
+              END as name,
+              COUNT(1) as total,
+              ISNULL(SUM(${workedCaseExpr}), 0) as worked,
+              ISNULL(SUM(${interestedCaseExpr}), 0) as interested,
+              ISNULL(SUM(${convertedCaseExpr}), 0) as converted
+            ${baseJoins}
+            ${qFollowUp.whereSql}
+            GROUP BY CASE
+              WHEN fu_last.fu_status = 'Completed' THEN 'Completed'
+              WHEN fu_last.fu_status = 'Pending' AND fu_last.fu_scheduled_at < GETUTCDATE() THEN 'Overdue'
+              WHEN fu_last.fu_status = 'Pending' AND CAST(fu_last.fu_scheduled_at AT TIME ZONE 'UTC' AT TIME ZONE 'India Standard Time' AS DATE) = CAST(GETUTCDATE() AT TIME ZONE 'UTC' AT TIME ZONE 'India Standard Time' AS DATE) THEN 'Due Today'
+              WHEN fu_last.fu_status IS NOT NULL THEN 'Upcoming'
+              ELSE 'No Follow-up'
+            END
+            ORDER BY total DESC
+          `),
+          qAgeing.r.query<{
+            name: string;
+            sort_ord: number;
+            total: number;
+            worked: number;
+            interested: number;
+            converted: number;
+          }>(`
+            SELECT
+              CASE
+                WHEN DATEDIFF(DAY, l.created_at, GETUTCDATE()) <= 0 THEN 'Today (0d)'
+                WHEN DATEDIFF(DAY, l.created_at, GETUTCDATE()) <= 3 THEN '1-3 Days'
+                WHEN DATEDIFF(DAY, l.created_at, GETUTCDATE()) <= 7 THEN '4-7 Days'
+                WHEN DATEDIFF(DAY, l.created_at, GETUTCDATE()) <= 15 THEN '8-15 Days'
+                WHEN DATEDIFF(DAY, l.created_at, GETUTCDATE()) <= 30 THEN '16-30 Days'
+                ELSE '30+ Days'
+              END as name,
+              CASE
+                WHEN DATEDIFF(DAY, l.created_at, GETUTCDATE()) <= 0 THEN 1
+                WHEN DATEDIFF(DAY, l.created_at, GETUTCDATE()) <= 3 THEN 2
+                WHEN DATEDIFF(DAY, l.created_at, GETUTCDATE()) <= 7 THEN 3
+                WHEN DATEDIFF(DAY, l.created_at, GETUTCDATE()) <= 15 THEN 4
+                WHEN DATEDIFF(DAY, l.created_at, GETUTCDATE()) <= 30 THEN 5
+                ELSE 6
+              END as sort_ord,
+              COUNT(1) as total,
+              ISNULL(SUM(${workedCaseExpr}), 0) as worked,
+              ISNULL(SUM(${interestedCaseExpr}), 0) as interested,
+              ISNULL(SUM(${convertedCaseExpr}), 0) as converted
+            ${baseJoins}
+            ${qAgeing.whereSql}
+            GROUP BY
+              CASE
+                WHEN DATEDIFF(DAY, l.created_at, GETUTCDATE()) <= 0 THEN 'Today (0d)'
+                WHEN DATEDIFF(DAY, l.created_at, GETUTCDATE()) <= 3 THEN '1-3 Days'
+                WHEN DATEDIFF(DAY, l.created_at, GETUTCDATE()) <= 7 THEN '4-7 Days'
+                WHEN DATEDIFF(DAY, l.created_at, GETUTCDATE()) <= 15 THEN '8-15 Days'
+                WHEN DATEDIFF(DAY, l.created_at, GETUTCDATE()) <= 30 THEN '16-30 Days'
+                ELSE '30+ Days'
+              END,
+              CASE
+                WHEN DATEDIFF(DAY, l.created_at, GETUTCDATE()) <= 0 THEN 1
+                WHEN DATEDIFF(DAY, l.created_at, GETUTCDATE()) <= 3 THEN 2
+                WHEN DATEDIFF(DAY, l.created_at, GETUTCDATE()) <= 7 THEN 3
+                WHEN DATEDIFF(DAY, l.created_at, GETUTCDATE()) <= 15 THEN 4
+                WHEN DATEDIFF(DAY, l.created_at, GETUTCDATE()) <= 30 THEN 5
+                ELSE 6
+              END
+            ORDER BY sort_ord ASC
+          `),
+          qWeekday.r.query<{
+            day_name: string;
+            day_idx: number;
+            total: number;
+            worked: number;
+            converted: number;
+          }>(`
+            SELECT
+              LEFT(DATENAME(WEEKDAY, ${lastRemarksIstDateExpr}), 3) as day_name,
+              DATEPART(WEEKDAY, ${lastRemarksIstDateExpr}) as day_idx,
+              COUNT(1) as total,
+              ISNULL(SUM(${workedCaseExpr}), 0) as worked,
+              ISNULL(SUM(${convertedCaseExpr}), 0) as converted
+            ${baseJoins}
+            ${qWeekday.whereSql}
+            GROUP BY LEFT(DATENAME(WEEKDAY, ${lastRemarksIstDateExpr}), 3), DATEPART(WEEKDAY, ${lastRemarksIstDateExpr})
+            ORDER BY DATEPART(WEEKDAY, ${lastRemarksIstDateExpr}) ASC
           `),
         ]);
 
@@ -680,9 +878,11 @@ export class LeadsController {
 
         const s = summaryRes.recordset[0] ?? {
           total: 0,
+          worked: 0,
           converted: 0,
           interested: 0,
           lost: 0,
+          unassigned: 0,
           with_remarks: 0,
           without_remarks: 0,
           total_remarks_logged: 0,
@@ -690,22 +890,41 @@ export class LeadsController {
           max_date: null,
         };
 
+        // Map per-agent status breakdown accurately
+        const statusByAgentKey = new Map<string, Record<string, number>>();
+        for (const r of agentStatusRes.recordset || []) {
+          const k = `${r.agent_id || 'unassigned'}::${r.agent_name}`;
+          const m = statusByAgentKey.get(k) || {};
+          m[r.status] = Number(r.cnt || 0);
+          statusByAgentKey.set(k, m);
+        }
+
         return {
           summary: {
             total: Number(s.total || 0),
+            worked: Number(s.worked || 0),
             converted: Number(s.converted || 0),
             interested: Number(s.interested || 0),
             lost: Number(s.lost || 0),
+            unassigned: Number(s.unassigned || 0),
             with_remarks: Number(s.with_remarks || 0),
             without_remarks: Number(s.without_remarks || 0),
             total_remarks_logged: Number(s.total_remarks_logged || 0),
             min_date: s.min_date,
             max_date: s.max_date,
           },
+          filterOptions: {
+            agents: (agentOptionsRes.recordset || []).map((a) => ({
+              id: a.agent_id || 'unassigned',
+              name: a.name,
+              total: Number(a.total || 0),
+            })),
+          },
           byDate: dateRes.recordset.map((r) => ({
             isoDate: new Date(r.iso_date).toISOString().slice(0, 10),
             label: formatDateLabel(r.iso_date),
             total: Number(r.total || 0),
+            worked: Number(r.worked || 0),
             converted: Number(r.converted || 0),
             interested: Number(r.interested || 0),
             contacted: Number(r.contacted || 0),
@@ -716,17 +935,24 @@ export class LeadsController {
             total: Number(r.total || 0),
             withRemarks: Number(r.with_remarks || 0),
           })),
-          byAgent: agentRes.recordset.map((r) => ({
-            name: r.name,
-            total: Number(r.total || 0),
-            interested: Number(r.interested || 0),
-            converted: Number(r.converted || 0),
-            lost: Number(r.lost || 0),
-            totalRemarksLogged: Number(r.total_remarks_logged || 0),
-          })),
+          byAgent: agentRes.recordset.map((r) => {
+            const k = `${r.agent_id || 'unassigned'}::${r.name}`;
+            return {
+              id: r.agent_id || 'unassigned',
+              name: r.name,
+              total: Number(r.total || 0),
+              worked: Number(r.worked || 0),
+              interested: Number(r.interested || 0),
+              converted: Number(r.converted || 0),
+              lost: Number(r.lost || 0),
+              totalRemarksLogged: Number(r.total_remarks_logged || 0),
+              statusCounts: statusByAgentKey.get(k) || {},
+            };
+          }),
           byBatch: batchRes.recordset.map((r) => ({
             name: r.name,
             total: Number(r.total || 0),
+            worked: Number(r.worked || 0),
             interested: Number(r.interested || 0),
             converted: Number(r.converted || 0),
             lost: Number(r.lost || 0),
@@ -734,6 +960,7 @@ export class LeadsController {
           bySource: sourceRes.recordset.map((r) => ({
             name: r.name,
             total: Number(r.total || 0),
+            worked: Number(r.worked || 0),
             interested: Number(r.interested || 0),
             converted: Number(r.converted || 0),
             lost: Number(r.lost || 0),
@@ -741,6 +968,7 @@ export class LeadsController {
           byPriority: priorityRes.recordset.map((r) => ({
             priority: r.priority,
             total: Number(r.total || 0),
+            worked: Number(r.worked || 0),
             interested: Number(r.interested || 0),
             converted: Number(r.converted || 0),
           })),
@@ -748,7 +976,36 @@ export class LeadsController {
             hour: Number(r.ist_hour || 0),
             hourSlot: formatHourLabel(Number(r.ist_hour || 0)),
             total: Number(r.total || 0),
+            worked: Number(r.worked || 0),
             interested: Number(r.interested || 0),
+            converted: Number(r.converted || 0),
+          })),
+          byPipelineStage: (pipelineRes?.recordset || []).map((r) => ({
+            name: r.stage,
+            total: Number(r.total || 0),
+            worked: Number(r.worked || 0),
+            interested: Number(r.interested || 0),
+            converted: Number(r.converted || 0),
+            lost: Number(r.lost || 0),
+          })),
+          byFollowUpStatus: (followUpRes?.recordset || []).map((r) => ({
+            name: r.name,
+            total: Number(r.total || 0),
+            worked: Number(r.worked || 0),
+            interested: Number(r.interested || 0),
+            converted: Number(r.converted || 0),
+          })),
+          byAgeing: (ageingRes?.recordset || []).map((r) => ({
+            name: r.name,
+            total: Number(r.total || 0),
+            worked: Number(r.worked || 0),
+            interested: Number(r.interested || 0),
+            converted: Number(r.converted || 0),
+          })),
+          byWeekday: (weekdayRes?.recordset || []).map((r) => ({
+            name: r.day_name,
+            total: Number(r.total || 0),
+            worked: Number(r.worked || 0),
             converted: Number(r.converted || 0),
           })),
         };

@@ -254,9 +254,9 @@ export const menuItems: MenuItem[] = [
     icon: History,
     module: 'audit',
     children: [
-      { title: 'Employee Activities', href: '/activity-logs/employees', icon: Activity, module: 'audit', submodule: 'all' },
-      { title: 'Login History', href: '/activity-logs/login-history', icon: Clock, module: 'users', submodule: 'activity' },
-      { title: 'System Audit Logs', href: '/activity-logs/audit', icon: ShieldCheck, module: 'audit', submodule: 'all' },
+      { title: 'Employee Activities', href: '/activity-logs/employees', icon: Activity, module: 'audit', submodule: 'all', action: 'view' },
+      { title: 'Login History', href: '/activity-logs/login-history', icon: Clock, module: 'audit', submodule: 'all', action: 'view' },
+      { title: 'System Audit Logs', href: '/activity-logs/audit', icon: ShieldCheck, module: 'audit', submodule: 'all', action: 'view' },
     ],
   },
   {
@@ -322,7 +322,7 @@ export function Sidebar({
     setExpandedModule((prev) => (prev === title ? null : title));
   };
 
-  // Filter modules and submodules strictly based on resolved permissions
+  // Filter modules and submodules strictly based on resolved permissions (zero hard-coded bypasses)
   const filteredMenuItems = menuItems
     .map((item) => {
       if (!user) return null;
@@ -331,8 +331,13 @@ export function Sidebar({
       if (item.children && item.children.length > 0) {
         const permittedChildren = item.children.filter((child) => {
           if (!child.module) return true;
-          if (child.href === '/dashboard' || child.module === 'notifications') return true;
-          return hasPermission(child.module, child.submodule, child.action || 'view');
+          const baseOk = hasPermission(child.module, child.submodule, child.action || 'view');
+          if (!baseOk) return false;
+          // Specialized sub-dashboards also require access to their underlying functional module
+          if (child.href === '/dashboard/sales') return hasPermission('leads', 'all', 'view');
+          if (child.href === '/dashboard/calling') return hasPermission('calling', 'history', 'view');
+          if (child.href === '/dashboard/support') return hasPermission('tickets', 'all', 'view');
+          return true;
         });
 
         if (permittedChildren.length === 0) {
@@ -345,7 +350,6 @@ export function Sidebar({
         };
       }
 
-      if (item.module === 'dashboard' || item.module === 'notifications') return item;
       if (hasPermission(item.module, item.submodule, item.action || 'view')) {
         return item;
       }

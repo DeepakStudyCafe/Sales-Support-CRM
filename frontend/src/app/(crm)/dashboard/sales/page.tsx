@@ -37,15 +37,7 @@ import {
   Copy,
   Check,
 } from 'lucide-react';
-import {
-  ResponsiveContainer,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-  CartesianGrid,
-} from 'recharts';
+import { ModernBarChart } from '@/components/charts/ModernChart';
 
 const STATUS_BAR_COLORS: Record<string, string> = {
   new: 'bg-sky-500',
@@ -601,22 +593,19 @@ export default function SalesDashboardPage() {
             )
           ) : bySource.length > 0 ? (
             <div className="h-56 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={bySource} layout="vertical" margin={{ top: 4, right: 16, left: 16, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" horizontal={false} className="stroke-muted" />
-                  <XAxis type="number" allowDecimals={false} className="text-xs text-muted-foreground" tickLine={false} axisLine={false} />
-                  <YAxis type="category" dataKey="source" width={110} className="text-xs text-muted-foreground" tickLine={false} axisLine={false} />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: 'hsl(var(--card))',
-                      borderColor: 'hsl(var(--border))',
-                      borderRadius: '0.5rem',
-                      fontSize: '12px',
-                    }}
-                  />
-                  <Bar dataKey="count" name="Leads" fill="#4f46e5" radius={[0, 6, 6, 0]} maxBarSize={24} />
-                </BarChart>
-              </ResponsiveContainer>
+              <ModernBarChart
+                horizontal
+                categories={bySource.map((s: any) => s.source)}
+                series={[
+                  {
+                    name: 'Leads',
+                    data: bySource.map((s: any) => Number(s.count || 0)),
+                    color: '#4f46e5',
+                  },
+                ]}
+                showLegend={false}
+                height={224}
+              />
             </div>
           ) : (
             <p className="text-xs text-muted-foreground py-8 text-center">No lead sources found.</p>

@@ -204,16 +204,70 @@ export default function LeadsPage() {
   // Batch Management States
   const [batches, setBatches] = useState<any[]>([]);
   const [selectedBatch, setSelectedBatch] = useState<any | null>(null);
-  const [batchLeads, setBatchLeads] = useState<any[]>([]);
+  const [batchLeads, setBatchLeads] = useState<Lead[]>([]);
+  const [batchPagination, setBatchPagination] = useState<PaginationMeta>({
+    page: 1,
+    limit: 10,
+    total: 0,
+    totalPages: 1,
+  });
   const [isLoadingBatches, setIsLoadingBatches] = useState(false);
   const [isLoadingBatchLeads, setIsLoadingBatchLeads] = useState(false);
   const [batchEmployeeFilter, setBatchEmployeeFilter] = useState('all');
   const [batchSearch, setBatchSearch] = useState('');
+  const [batchLeadSearchInput, setBatchLeadSearchInput] = useState('');
   const [batchLeadSearch, setBatchLeadSearch] = useState('');
+  const batchSearchDebounceRef = React.useRef<NodeJS.Timeout | null>(null);
   const [batchLeadStatusFilter, setBatchLeadStatusFilter] = useState('all');
-  const [editingBatchLeadId, setEditingBatchLeadId] = useState<string | null>(null);
-  const [editingBatchLeadNotes, setEditingBatchLeadNotes] = useState<string>('');
-  const [isSavingBatchNotes, setIsSavingBatchNotes] = useState(false);
+  const [batchDateType, setBatchDateType] = useState<'last_remarks' | 'created_at'>('last_remarks');
+  const [batchDatePreset, setBatchDatePreset] = useState<string>('all');
+  const [batchDateFrom, setBatchDateFrom] = useState<string>('');
+  const [batchDateTo, setBatchDateTo] = useState<string>('');
+  const [batchSelectedIds, setBatchSelectedIds] = useState<string[]>([]);
+  const [batchIsAllFilteredSelected, setBatchIsAllFilteredSelected] = useState(false);
+  const batchTableWrapperRef = React.useRef<HTMLDivElement | null>(null);
+
+  const handleBatchLeadSearchChange = (val: string) => {
+    setBatchLeadSearchInput(val);
+    if (batchSearchDebounceRef.current) clearTimeout(batchSearchDebounceRef.current);
+    batchSearchDebounceRef.current = setTimeout(() => {
+      setBatchLeadSearch(val);
+      setBatchPagination((prev) => ({ ...prev, page: 1 }));
+    }, 400);
+  };
+
+  const handleBatchDatePresetChange = (preset: string) => {
+    setBatchDatePreset(preset);
+    const nowIst = new Date(Date.now() + 330 * 60000);
+    const fmt = (d: Date) => d.toISOString().slice(0, 10);
+    if (preset === 'today') {
+      const t = fmt(nowIst);
+      setBatchDateFrom(t);
+      setBatchDateTo(t);
+    } else if (preset === 'yesterday') {
+      const y = new Date(nowIst.getTime() - 86400000);
+      const ys = fmt(y);
+      setBatchDateFrom(ys);
+      setBatchDateTo(ys);
+    } else if (preset === 'this_week') {
+      const day = nowIst.getUTCDay();
+      const diffToMon = day === 0 ? 6 : day - 1;
+      const mon = new Date(nowIst.getTime() - diffToMon * 86400000);
+      setBatchDateFrom(fmt(mon));
+      setBatchDateTo(fmt(nowIst));
+    } else if (preset === 'last_month') {
+      const y = nowIst.getUTCFullYear();
+      const m = nowIst.getUTCMonth();
+      const prevEnd = new Date(Date.UTC(y, m, 0));
+      const prevStart = new Date(Date.UTC(prevEnd.getUTCFullYear(), prevEnd.getUTCMonth(), 1));
+      setBatchDateFrom(fmt(prevStart));
+      setBatchDateTo(fmt(prevEnd));
+    } else {
+      setBatchDateFrom('');
+      setBatchDateTo('');
+    }
+    setBatchPagination((prev) => ({ ...prev, page: 1 }));
+  };
 
   // Quick Follow-up Modal State
   const [quickFollowUpLead, setQuickFollowUpLead] = useState<any | null>(null);
@@ -442,24 +496,54 @@ export default function LeadsPage() {
     }
   }, [batchEmployeeFilter]);
 
-  // Fetch Leads for a specific batch
-  const fetchBatchLeads = useCallback(async (batchName: string) => {
-    setIsLoadingBatchLeads(true);
-    try {
-      const params: any = { limit: 100, batchName };
-      if (batchEmployeeFilter !== 'all') {
-        params.assignedTo = batchEmployeeFilter;
+  // Fetch Leads for a specific batch using full Lead Hub pagination & filters
+  const fetchBatchLeads = useCallback(
+    async (batch: any, opts?: { silent?: boolean }) => {
+      if (!batch) return;
+      if (!opts?.silent) {
+        setIsLoadingBatchLeads(true);
       }
-      const res = await api.get('/leads', { params });
-      if (res.data?.success && Array.isArray(res.data?.data)) {
-        setBatchLeads(res.data.data);
+      try {
+        const res = await leadService.getLeads({
+          page: batchPagination.page,
+          limit: batchPagination.limit,
+          batchName: batch.batch_name,
+          assignedTo: batch.assigned_to ? batch.assigned_to : 'unassigned',
+          search: batchLeadSearch || undefined,
+          status: batchLeadStatusFilter !== 'all' ? batchLeadStatusFilter : undefined,
+          dateFrom: batchDateFrom || undefined,
+          dateTo: batchDateTo || undefined,
+          dateType: batchDateFrom || batchDateTo ? batchDateType : undefined,
+        });
+        if (res.data?.success && Array.isArray(res.data?.data)) {
+          setBatchLeads(res.data.data);
+          if (res.data.pagination) {
+            setBatchPagination((prev) => {
+              const next = res.data.pagination!;
+              const safeTotalPages = Math.max(1, next.totalPages || 1);
+              const targetPage = opts?.silent ? Math.max(1, Math.min(prev.page, safeTotalPages)) : next.page;
+              return { ...next, page: targetPage };
+            });
+          }
+        }
+      } catch {
+        toast.error('Failed to load batch leads');
+      } finally {
+        if (!opts?.silent) {
+          setIsLoadingBatchLeads(false);
+        }
       }
-    } catch {
-      toast.error('Failed to load batch leads');
-    } finally {
-      setIsLoadingBatchLeads(false);
-    }
-  }, [batchEmployeeFilter]);
+    },
+    [
+      batchPagination.page,
+      batchPagination.limit,
+      batchLeadSearch,
+      batchLeadStatusFilter,
+      batchDateFrom,
+      batchDateTo,
+      batchDateType,
+    ]
+  );
 
   useEffect(() => {
     fetchBatches();
@@ -467,39 +551,35 @@ export default function LeadsPage() {
 
   useEffect(() => {
     if (selectedBatch) {
-      fetchBatchLeads(selectedBatch.batch_name);
+      fetchBatchLeads(selectedBatch);
     }
-  }, [selectedBatch, fetchBatchLeads]);
+  }, [selectedBatch?.batch_name, selectedBatch?.assigned_to, fetchBatchLeads]);
 
-  const handleUpdateBatchLeadStatus = async (leadId: string, newStatus: string) => {
-    try {
-      const res = await api.put(`/leads/${leadId}`, { status: newStatus });
-      if (res.data?.success) {
-        toast.success(`Lead status updated to ${newStatus}`);
-        setBatchLeads((prev) => prev.map((l) => (l.id === leadId ? { ...l, status: newStatus } : l)));
-        fetchBatches();
-        fetchLeads({ silent: true });
-      }
-    } catch (err: any) {
-      toast.error(err?.response?.data?.message || 'Failed to update status');
-    }
-  };
+  // Keep selectedBatch live-synced when batches summary refreshes
+  useEffect(() => {
+    setSelectedBatch((prev: any) => {
+      if (!prev) return null;
+      const fresh = batches.find(
+        (b) =>
+          b.batch_name === prev.batch_name &&
+          (b.assigned_to || null) === (prev.assigned_to || null)
+      );
+      return fresh || prev;
+    });
+  }, [batches]);
 
-  const handleSaveBatchLeadRemarks = async (leadId: string) => {
-    setIsSavingBatchNotes(true);
-    try {
-      const res = await api.patch(`/leads/${leadId}/remarks`, { notes: editingBatchLeadNotes });
-      if (res.data?.success) {
-        toast.success('Remarks saved');
-        setBatchLeads((prev) => prev.map((l) => (l.id === leadId ? { ...l, notes: editingBatchLeadNotes } : l)));
-        setEditingBatchLeadId(null);
-        fetchLeads({ silent: true });
-      }
-    } catch {
-      toast.error('Failed to save remarks');
-    } finally {
-      setIsSavingBatchNotes(false);
-    }
+  const openBatchDrillDown = (batch: any) => {
+    setBatchLeadSearchInput('');
+    setBatchLeadSearch('');
+    setBatchLeadStatusFilter('all');
+    setBatchDateType('last_remarks');
+    setBatchDatePreset('all');
+    setBatchDateFrom('');
+    setBatchDateTo('');
+    setBatchSelectedIds([]);
+    setBatchIsAllFilteredSelected(false);
+    setBatchPagination({ page: 1, limit: 10, total: Number(batch.total_leads) || 0, totalPages: 1 });
+    setSelectedBatch(batch);
   };
 
   const openFollowUpModal = (lead: any) => {
@@ -547,6 +627,17 @@ export default function LeadsPage() {
     }
   };
 
+  const isBatchDrillDown = activeTab === 'batches' && Boolean(selectedBatch);
+  const activeBulkIds = isBatchDrillDown ? batchSelectedIds : selectedIds;
+
+  const refreshActiveLeadViews = useCallback(() => {
+    fetchLeads({ silent: true });
+    fetchBatches();
+    if (selectedBatch) {
+      fetchBatchLeads(selectedBatch, { silent: true });
+    }
+  }, [fetchLeads, fetchBatches, selectedBatch, fetchBatchLeads]);
+
   // Handle Bulk Operations
   const handleBulkAssign = async () => {
     if (!targetAgentId) {
@@ -557,13 +648,14 @@ export default function LeadsPage() {
       const res = await api.post('/bulk/action', {
         module: 'leads',
         action: 'assign',
-        ids: selectedIds,
+        ids: activeBulkIds,
         payload: { assignedTo: targetAgentId },
       });
-      toast.success(res.data?.message || `Successfully assigned ${selectedIds.length} leads.`);
+      toast.success(res.data?.message || `Successfully assigned ${activeBulkIds.length} leads.`);
       setIsBulkAssignOpen(false);
-      setSelectedIds([]);
-      fetchLeads({ silent: true });
+      if (isBatchDrillDown) setBatchSelectedIds([]);
+      else setSelectedIds([]);
+      refreshActiveLeadViews();
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Failed to bulk assign leads');
     }
@@ -574,13 +666,14 @@ export default function LeadsPage() {
       const res = await api.post('/bulk/action', {
         module: 'leads',
         action: 'status',
-        ids: selectedIds,
+        ids: activeBulkIds,
         payload: { status: targetStatus },
       });
-      toast.success(res.data?.message || `Status updated for ${selectedIds.length} leads.`);
+      toast.success(res.data?.message || `Status updated for ${activeBulkIds.length} leads.`);
       setIsBulkStatusOpen(false);
-      setSelectedIds([]);
-      fetchLeads({ silent: true });
+      if (isBatchDrillDown) setBatchSelectedIds([]);
+      else setSelectedIds([]);
+      refreshActiveLeadViews();
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Failed to update lead status');
     }
@@ -591,12 +684,13 @@ export default function LeadsPage() {
       const res = await api.post('/bulk/action', {
         module: 'leads',
         action: 'delete',
-        ids: selectedIds,
+        ids: activeBulkIds,
       });
-      toast.success(res.data?.message || `Successfully deleted ${selectedIds.length} leads.`);
+      toast.success(res.data?.message || `Successfully deleted ${activeBulkIds.length} leads.`);
       setIsBulkDeleteOpen(false);
-      setSelectedIds([]);
-      fetchLeads({ silent: true });
+      if (isBatchDrillDown) setBatchSelectedIds([]);
+      else setSelectedIds([]);
+      refreshActiveLeadViews();
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Failed to delete leads');
     }
@@ -613,13 +707,24 @@ export default function LeadsPage() {
     }
   };
 
+  const handleSelectAllBatchFiltered = () => {
+    if (batchIsAllFilteredSelected) {
+      setBatchSelectedIds([]);
+      setBatchIsAllFilteredSelected(false);
+    } else {
+      setBatchSelectedIds(batchLeads.map((l) => l.id));
+      setBatchIsAllFilteredSelected(true);
+      toast.info(`Selected ${batchLeads.length} records on this page.`);
+    }
+  };
+
   const handleDelete = async () => {
     if (!deleteId) return;
     try {
       await leadService.deleteLead(deleteId);
       toast.success('Lead deleted successfully');
       setDeleteId(null);
-      fetchLeads({ silent: true });
+      refreshActiveLeadViews();
     } catch {
       toast.error('Failed to delete lead');
     }
@@ -655,7 +760,7 @@ export default function LeadsPage() {
       if (res.data.success) {
         toast.success('Lead successfully converted to Customer 360');
         setConvertingLead(null);
-        fetchLeads({ silent: true });
+        refreshActiveLeadViews();
       }
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to convert lead');
@@ -1287,513 +1392,632 @@ export default function LeadsPage() {
       {activeTab === 'batches' && (
         <div className="space-y-4">
           {!selectedBatch ? (
-            <>
-              {/* Batches Overview KPIs */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="p-4 rounded-xl border bg-card shadow-xs">
-                  <span className="text-xs text-muted-foreground">Total Batches / Campaigns</span>
-                  <p className="text-2xl font-bold mt-1 text-foreground">{batches.length}</p>
-                </div>
-                <div className="p-4 rounded-xl border bg-card shadow-xs">
-                  <span className="text-xs text-muted-foreground">Total Leads in Batches</span>
-                  <p className="text-2xl font-bold mt-1 text-primary">
-                    {batches.reduce((sum, b) => sum + (Number(b.total_leads) || 0), 0)}
-                  </p>
-                </div>
-                <div className="p-4 rounded-xl border bg-card shadow-xs">
-                  <span className="text-xs text-muted-foreground">Contacted / In-Progress</span>
-                  <p className="text-2xl font-bold mt-1 text-amber-600">
-                    {batches.reduce((sum, b) => sum + (Number(b.contacted_count) || 0) + (Number(b.interested_count) || 0), 0)}
-                  </p>
-                </div>
-                <div className="p-4 rounded-xl border bg-card shadow-xs">
-                  <span className="text-xs text-muted-foreground">Converted to Customers</span>
-                  <p className="text-2xl font-bold mt-1 text-emerald-600">
-                    {batches.reduce((sum, b) => sum + (Number(b.converted_count) || 0), 0)}
-                  </p>
-                </div>
-              </div>
+            (() => {
+              const filteredBatches = batches.filter((b) => {
+                if (!batchSearch) return true;
+                const q = batchSearch.toLowerCase();
+                return (
+                  (b.batch_name || '').toLowerCase().includes(q) ||
+                  (b.assigned_to_name || '').toLowerCase().includes(q)
+                );
+              });
+              const totalBatchLeads = filteredBatches.reduce((sum, b) => sum + (Number(b.total_leads) || 0), 0);
+              const totalWorkedLeads = filteredBatches.reduce(
+                (sum, b) => sum + Math.min(Number(b.total_leads) || 0, Number(b.worked_count) || 0),
+                0
+              );
+              const totalConvertedLeads = filteredBatches.reduce(
+                (sum, b) => sum + (Number(b.converted_count) || 0),
+                0
+              );
+              const overallWorkedPct =
+                totalBatchLeads > 0 ? Math.round((totalWorkedLeads / totalBatchLeads) * 100) : 0;
 
-              {/* Filter and Action Bar */}
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 p-3 rounded-xl border bg-card shadow-xs">
-                <div className="flex items-center gap-2 flex-1 max-w-md">
-                  <div className="relative flex-1">
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-                    <Input
-                      placeholder="Search batch or campaign name..."
-                      value={batchSearch}
-                      onChange={(e) => setBatchSearch(e.target.value)}
-                      className="pl-9 h-9 text-xs"
-                    />
-                  </div>
+              const getBatchStatusDotClass = (status: string) => {
+                const low = status.toLowerCase();
+                if (low === 'new') return 'bg-sky-500';
+                if (low === 'assigned') return 'bg-blue-500';
+                if (low === 'contacted') return 'bg-amber-500';
+                if (low === 'interested' || low === 'qualified' || low === 'proposal') return 'bg-indigo-500';
+                if (low === 'follow-up' || low === 'follow up') return 'bg-purple-500';
+                if (low === 'not connected') return 'bg-slate-400';
+                if (low === 'not interested') return 'bg-orange-500';
+                if (low.includes('wrong') || low.includes('invalid')) return 'bg-rose-500';
+                if (low === 'converted' || low === 'won') return 'bg-emerald-500';
+                if (low === 'lost') return 'bg-red-500';
+                return 'bg-slate-400';
+              };
 
-                  {isSuperAdmin && (
-                    <Select value={batchEmployeeFilter} onValueChange={setBatchEmployeeFilter}>
-                      <SelectTrigger className="w-[180px] h-9 text-xs">
-                        <SelectValue placeholder="Filter by Agent" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="all">All Agents / Employees</SelectItem>
-                        {usersList.map((u) => (
-                          <SelectItem key={u.id} value={u.id}>
-                            {u.first_name} {u.last_name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  )}
-                </div>
+              const getBatchStatusChipClass = (status: string) => {
+                const low = status.toLowerCase();
+                if (low === 'new') return 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800/70';
+                if (low === 'assigned') return 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800/70';
+                if (low === 'contacted') return 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/70';
+                if (low === 'interested' || low === 'qualified' || low === 'proposal') return 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800/70';
+                if (low === 'follow-up' || low === 'follow up') return 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/50 dark:text-purple-300 dark:border-purple-800/70';
+                if (low === 'not connected') return 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800/80 dark:text-slate-300 dark:border-slate-700';
+                if (low === 'not interested') return 'bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-950/50 dark:text-orange-300 dark:border-orange-800/70';
+                if (low.includes('wrong') || low.includes('invalid')) return 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800/70';
+                if (low === 'converted' || low === 'won') return 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/70';
+                if (low === 'lost') return 'bg-red-50 text-red-700 border-red-200 dark:bg-red-950/50 dark:text-red-300 dark:border-red-800/70';
+                return 'bg-muted text-foreground border-border';
+              };
 
-                <Button
-                  size="sm"
-                  onClick={() => setIsImportModalOpen(true)}
-                  className="h-9 gap-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Upload New Lead Batch
-                </Button>
-              </div>
-
-              {/* Batches Table */}
-              {isLoadingBatches ? (
-                <div className="p-12 text-center text-muted-foreground flex flex-col items-center gap-2">
-                  <Loader2 className="h-6 w-6 animate-spin text-primary" />
-                  <span className="text-xs">Loading lead batches...</span>
-                </div>
-              ) : batches.filter((b) => {
-                  if (!batchSearch) return true;
-                  return (b.batch_name || '').toLowerCase().includes(batchSearch.toLowerCase()) ||
-                    (b.assigned_to_name || '').toLowerCase().includes(batchSearch.toLowerCase());
-                }).length === 0 ? (
-                <div className="p-12 text-center border rounded-xl bg-card">
-                  <p className="text-sm font-semibold text-foreground">No lead batches found</p>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    Click "Upload New Lead Batch" to import an Excel sheet assigned to an agent.
-                  </p>
-                </div>
-              ) : (
-                <div className="rounded-xl border bg-card overflow-hidden shadow-xs">
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs border-collapse">
-                      <thead>
-                        <tr className="border-b bg-muted/40 text-muted-foreground">
-                          <th className="p-3 font-semibold">Batch / Campaign Name</th>
-                          <th className="p-3 font-semibold">Assigned Employee</th>
-                          <th className="p-3 font-semibold text-center">Total Leads</th>
-                          <th className="p-3 font-semibold">Working Progress</th>
-                          <th className="p-3 font-semibold">Status Breakdown</th>
-                          <th className="p-3 font-semibold">Created Date</th>
-                          <th className="p-3 font-semibold text-right">Action</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y">
-                        {batches
-                          .filter((b) => {
-                            if (!batchSearch) return true;
-                            return (b.batch_name || '').toLowerCase().includes(batchSearch.toLowerCase()) ||
-                              (b.assigned_to_name || '').toLowerCase().includes(batchSearch.toLowerCase());
-                          })
-                          .map((b, idx) => {
-                            const total = Number(b.total_leads) || 0;
-                            const worked = (Number(b.contacted_count) || 0) + (Number(b.interested_count) || 0) + (Number(b.converted_count) || 0) + (Number(b.lost_count) || 0);
-                            const pct = total > 0 ? Math.round((worked / total) * 100) : 0;
-
-                            return (
-                              <tr key={idx} className="hover:bg-muted/30 transition-colors">
-                                <td className="p-3">
-                                  <div className="flex items-center gap-2 font-medium text-foreground">
-                                    <FolderOpen className="h-4 w-4 text-primary shrink-0" />
-                                    <span className="font-semibold">{b.batch_name}</span>
-                                  </div>
-                                </td>
-                                <td className="p-3">
-                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-muted text-foreground">
-                                    {b.assigned_to_name || 'Unassigned'}
-                                  </span>
-                                </td>
-                                <td className="p-3 text-center font-bold font-mono text-foreground">
-                                  {total}
-                                </td>
-                                <td className="p-3 min-w-[140px]">
-                                  <div className="flex items-center justify-between text-[11px] text-muted-foreground mb-1">
-                                    <span>{pct}% worked</span>
-                                    <span>{worked}/{total}</span>
-                                  </div>
-                                  <div className="h-1.5 w-full bg-muted rounded-full overflow-hidden">
-                                    <div
-                                      className="h-full bg-primary rounded-full transition-all"
-                                      style={{ width: `${pct}%` }}
-                                    />
-                                  </div>
-                                </td>
-                                <td className="p-3">
-                                  <div className="flex flex-wrap items-center gap-1 text-[10px]">
-                                    <span className="px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300 font-mono">
-                                      New: {b.new_count || 0}
-                                    </span>
-                                    <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 font-mono">
-                                      Contacted: {b.contacted_count || 0}
-                                    </span>
-                                    <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300 font-mono">
-                                      Interested: {b.interested_count || 0}
-                                    </span>
-                                    <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 font-mono">
-                                      Converted: {b.converted_count || 0}
-                                    </span>
-                                  </div>
-                                </td>
-                                <td className="p-3 text-muted-foreground font-mono">
-                                  {formatDate(b.last_created_at || b.first_created_at)}
-                                </td>
-                                <td className="p-3 text-right">
-                                  <Button
-                                    size="sm"
-                                    onClick={() => setSelectedBatch(b)}
-                                    className="h-8 gap-1.5 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-semibold"
-                                  >
-                                    <FolderOpen className="h-3.5 w-3.5" />
-                                    View Leads ({total})
-                                  </Button>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-            </>
-          ) : (
-            <>
-              {/* Selected Batch Drill-Down Header */}
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-4 rounded-xl border bg-card shadow-xs">
-                <div className="flex items-center gap-3">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setSelectedBatch(null)}
-                    className="h-8 gap-1.5 text-xs"
-                  >
-                    <ArrowLeft className="h-3.5 w-3.5" />
-                    Back to Batches
-                  </Button>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h3 className="font-bold text-base text-foreground flex items-center gap-1.5">
-                        <FolderOpen className="h-4 w-4 text-primary" />
-                        {selectedBatch.batch_name}
-                      </h3>
-                      <span className="text-xs font-mono px-2 py-0.5 rounded-full bg-primary/10 text-primary font-semibold">
-                        {batchLeads.length} Total Leads
-                      </span>
+              return (
+                <>
+                  {/* Batches Overview KPIs */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div className="relative overflow-hidden rounded-xl border bg-card p-4 shadow-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                          Total Batches
+                        </span>
+                        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                          <FolderOpen className="h-4 w-4" />
+                        </span>
+                      </div>
+                      <p className="text-2xl font-bold mt-2 text-foreground tabular-nums">{filteredBatches.length}</p>
+                      <p className="text-[11px] text-muted-foreground mt-0.5">Active lead campaigns</p>
                     </div>
-                    <p className="text-xs text-muted-foreground mt-0.5">
-                      Assigned Agent: <strong className="text-foreground">{selectedBatch.assigned_to_name || 'Unassigned'}</strong>
-                    </p>
+
+                    <div className="relative overflow-hidden rounded-xl border bg-card p-4 shadow-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                          Total Leads in Batches
+                        </span>
+                        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-400">
+                          <Users className="h-4 w-4" />
+                        </span>
+                      </div>
+                      <p className="text-2xl font-bold mt-2 text-indigo-600 dark:text-indigo-400 tabular-nums">{totalBatchLeads}</p>
+                      <p className="text-[11px] text-muted-foreground mt-0.5">Across filtered batches</p>
+                    </div>
+
+                    <div className="relative overflow-hidden rounded-xl border bg-card p-4 shadow-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                          Worked Progress
+                        </span>
+                        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400">
+                          <CheckCircle2 className="h-4 w-4" />
+                        </span>
+                      </div>
+                      <div className="flex items-baseline gap-2 mt-2">
+                        <p className="text-2xl font-bold text-amber-600 dark:text-amber-400 tabular-nums">{totalWorkedLeads}</p>
+                        <span className="text-xs font-semibold px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 tabular-nums">
+                          {overallWorkedPct}%
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground mt-0.5">Follow-ups, calls & status updates</p>
+                    </div>
+
+                    <div className="relative overflow-hidden rounded-xl border bg-card p-4 shadow-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                          Converted to Customers
+                        </span>
+                        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400">
+                          <UserCheck className="h-4 w-4" />
+                        </span>
+                      </div>
+                      <p className="text-2xl font-bold mt-2 text-emerald-600 dark:text-emerald-400 tabular-nums">{totalConvertedLeads}</p>
+                      <p className="text-[11px] text-muted-foreground mt-0.5">
+                        {totalBatchLeads > 0 ? Math.round((totalConvertedLeads / totalBatchLeads) * 100) : 0}% conversion rate
+                      </p>
+                    </div>
                   </div>
-                </div>
 
-                <div className="flex items-center gap-2">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setIsImportModalOpen(true)}
-                    className="h-8 gap-1.5 text-xs text-emerald-600 border-emerald-600/30 hover:bg-emerald-50 dark:hover:bg-emerald-950/20"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    Import More into Batch
-                  </Button>
-                </div>
-              </div>
+                  {/* Filter and Action Bar */}
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 p-3 rounded-xl border bg-card shadow-xs">
+                    <div className="flex flex-wrap items-center gap-2 flex-1">
+                      <div className="relative flex-1 min-w-[220px] max-w-sm">
+                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+                        <Input
+                          placeholder="Search batch or employee name..."
+                          value={batchSearch}
+                          onChange={(e) => setBatchSearch(e.target.value)}
+                          className="pl-9 h-9 text-xs"
+                        />
+                      </div>
 
-              {/* Batch Status Summary Cards */}
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                <div className="p-3 rounded-lg border bg-muted/30">
-                  <span className="text-[11px] text-muted-foreground">New / Unworked</span>
-                  <p className="text-lg font-bold text-sky-600 mt-0.5">
-                    {batchLeads.filter((l) => l.status === 'New').length}
-                  </p>
-                </div>
-                <div className="p-3 rounded-lg border bg-muted/30">
-                  <span className="text-[11px] text-muted-foreground">Contacted</span>
-                  <p className="text-lg font-bold text-amber-600 mt-0.5">
-                    {batchLeads.filter((l) => l.status === 'Contacted').length}
-                  </p>
-                </div>
-                <div className="p-3 rounded-lg border bg-muted/30">
-                  <span className="text-[11px] text-muted-foreground">Interested / Qualified</span>
-                  <p className="text-lg font-bold text-indigo-600 mt-0.5">
-                    {batchLeads.filter((l) => ['Interested', 'Qualified'].includes(l.status)).length}
-                  </p>
-                </div>
-                <div className="p-3 rounded-lg border bg-muted/30">
-                  <span className="text-[11px] text-muted-foreground">Converted</span>
-                  <p className="text-lg font-bold text-emerald-600 mt-0.5">
-                    {batchLeads.filter((l) => l.status === 'Converted').length}
-                  </p>
-                </div>
-                <div className="p-3 rounded-lg border bg-muted/30">
-                  <span className="text-[11px] text-muted-foreground">Lost</span>
-                  <p className="text-lg font-bold text-rose-600 mt-0.5">
-                    {batchLeads.filter((l) => l.status === 'Lost').length}
-                  </p>
-                </div>
-              </div>
+                      {isAdminOrSuperAdmin && (
+                        <Select value={batchEmployeeFilter} onValueChange={setBatchEmployeeFilter}>
+                          <SelectTrigger className="w-[190px] h-9 text-xs">
+                            <SelectValue placeholder="Filter by Agent" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="all">All Agents / Employees</SelectItem>
+                            {usersList.map((u) => (
+                              <SelectItem key={u.id} value={u.id}>
+                                {u.first_name} {u.last_name}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      )}
+                    </div>
 
-              {/* Search & Filter for batch leads */}
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-                <div className="relative flex-1 max-w-sm">
-                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-                  <Input
-                    placeholder="Search leads by name, phone, company..."
-                    value={batchLeadSearch}
-                    onChange={(e) => setBatchLeadSearch(e.target.value)}
-                    className="pl-9 h-9 text-xs"
-                  />
-                </div>
+                    <Button
+                      size="sm"
+                      onClick={() => setIsImportModalOpen(true)}
+                      className="h-9 gap-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Upload New Lead Batch
+                    </Button>
+                  </div>
 
-                <div className="flex items-center gap-2">
-                  <Select value={batchLeadStatusFilter} onValueChange={setBatchLeadStatusFilter}>
-                    <SelectTrigger className="w-[140px] h-9 text-xs">
-                      <SelectValue placeholder="Status Filter" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">All Stages ({batchLeads.length})</SelectItem>
-                      {leadStatusOptions.map((st) => (
-                        <SelectItem key={st} value={st}>
-                          {st}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
+                  {/* Batches Table */}
+                  {isLoadingBatches ? (
+                    <div className="p-12 text-center text-muted-foreground flex flex-col items-center gap-2 border rounded-xl bg-card">
+                      <Loader2 className="h-6 w-6 animate-spin text-primary" />
+                      <span className="text-xs">Loading lead batches...</span>
+                    </div>
+                  ) : filteredBatches.length === 0 ? (
+                    <div className="p-12 text-center border rounded-xl bg-card">
+                      <p className="text-sm font-semibold text-foreground">No lead batches found</p>
+                      <p className="text-xs text-muted-foreground mt-1">
+                        Click &quot;Upload New Lead Batch&quot; to import an Excel sheet assigned to an agent.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border bg-card overflow-hidden shadow-xs">
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs border-collapse">
+                          <thead>
+                            <tr className="border-b bg-slate-50/90 dark:bg-slate-900/70 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                              <th className="py-3 px-4">Batch / Campaign</th>
+                              <th className="py-3 px-3">Assigned Employee</th>
+                              <th className="py-3 px-3 text-center">Total Leads</th>
+                              <th className="py-3 px-4 min-w-[165px]">Working Progress</th>
+                              <th className="py-3 px-4 min-w-[260px]">Status Breakdown</th>
+                              <th className="py-3 px-3">Created Date</th>
+                              <th className="py-3 px-4 text-right">Action</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-border/70">
+                            {filteredBatches.map((b, idx) => {
+                              const total = Number(b.total_leads) || 0;
+                              const worked = Math.min(total, Number(b.worked_count) || 0);
+                              const pct = total > 0 ? Math.round((worked / total) * 100) : 0;
+                              const statusCounts: Record<string, number> = b.status_counts || {};
 
-              {/* Batch Leads Table */}
-              {isLoadingBatchLeads ? (
-                <div className="p-12 text-center text-muted-foreground flex flex-col items-center gap-2">
-                  <Loader2 className="h-6 w-6 animate-spin text-primary" />
-                  <span className="text-xs">Loading leads for {selectedBatch.batch_name}...</span>
-                </div>
-              ) : batchLeads.filter((l) => {
-                  const fullName = `${l.first_name || ''} ${l.last_name || ''}`.toLowerCase();
-                  const phone = (l.phone || '').toLowerCase();
-                  const company = (l.company || '').toLowerCase();
-                  const email = (l.email || '').toLowerCase();
-                  const q = batchLeadSearch.toLowerCase();
-                  const matchesSearch = !q || fullName.includes(q) || phone.includes(q) || company.includes(q) || email.includes(q);
-                  const matchesStatus = batchLeadStatusFilter === 'all' || l.status === batchLeadStatusFilter;
-                  return matchesSearch && matchesStatus;
-                }).length === 0 ? (
-                <div className="p-12 text-center border rounded-xl bg-card">
-                  <p className="text-sm font-semibold text-foreground">No leads found in this batch</p>
-                  <p className="text-xs text-muted-foreground mt-1">Try clearing your search query or status filter.</p>
-                </div>
-              ) : (
-                <div className="rounded-xl border bg-card overflow-hidden shadow-xs">
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs border-collapse">
-                      <thead>
-                        <tr className="border-b bg-muted/40 text-muted-foreground">
-                          <th className="p-3 font-semibold w-10">#</th>
-                          <th className="p-3 font-semibold">Lead Name & Company</th>
-                          <th className="p-3 font-semibold">Contact Info</th>
-                          <th className="p-3 font-semibold w-36">Live Status / Stage</th>
-                          <th className="p-3 font-semibold">Remarks & Calling Notes</th>
-                          <th className="p-3 font-semibold">Last Remarks</th>
-                          <th className="p-3 font-semibold text-right w-44">Quick Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y">
-                        {batchLeads
-                          .filter((l) => {
-                            const fullName = `${l.first_name || ''} ${l.last_name || ''}`.toLowerCase();
-                            const phone = (l.phone || '').toLowerCase();
-                            const company = (l.company || '').toLowerCase();
-                            const email = (l.email || '').toLowerCase();
-                            const q = batchLeadSearch.toLowerCase();
-                            const matchesSearch = !q || fullName.includes(q) || phone.includes(q) || company.includes(q) || email.includes(q);
-                            const matchesStatus = batchLeadStatusFilter === 'all' || l.status === batchLeadStatusFilter;
-                            return matchesSearch && matchesStatus;
-                          })
-                          .map((lead, index) => {
-                            const fullName = `${lead.first_name || ''} ${lead.last_name || ''}`.trim() || 'Unnamed Lead';
-                            const isEditing = editingBatchLeadId === lead.id;
+                              const orderedStatuses = Array.from(
+                                new Set([...leadStatusOptions, ...Object.keys(statusCounts)])
+                              );
+                              const activeBreakdown = orderedStatuses
+                                .map((st) => ({
+                                  status: st,
+                                  count:
+                                    statusCounts[st] ??
+                                    Object.entries(statusCounts).find(
+                                      ([k]) => k.toLowerCase() === st.toLowerCase()
+                                    )?.[1] ??
+                                    0,
+                                }))
+                                .filter((item) => item.count > 0);
 
-                            return (
-                              <tr key={lead.id} className="hover:bg-muted/30 transition-colors">
-                                <td className="p-3 text-muted-foreground font-mono">{index + 1}</td>
-                                <td className="p-3">
-                                  <Link
-                                    href={`/contact-360?id=${lead.id}`}
-                                    className="font-medium text-foreground hover:text-primary hover:underline block"
-                                  >
-                                    {fullName}
-                                  </Link>
-                                  <span className="text-[11px] text-muted-foreground">
-                                    {lead.company || 'Individual Prospect'}
-                                    {lead.city && ` • ${lead.city}`}
-                                  </span>
-                                </td>
-                                <td className="p-3 font-mono">
-                                  <div className="flex items-center gap-1.5 text-foreground font-semibold">
-                                    {lead.phone}
-                                    <Button
-                                      size="icon"
-                                      variant="ghost"
-                                      className="h-6 w-6 text-emerald-600 hover:bg-emerald-50 rounded"
-                                      onClick={() => setCallingLead(lead)}
-                                      title="Call immediately"
-                                    >
-                                      <Phone className="h-3.5 w-3.5" />
-                                    </Button>
-                                  </div>
-                                  <span className="text-[11px] text-muted-foreground font-sans block">{lead.email || '-'}</span>
-                                </td>
-                                <td className="p-3">
-                                  <Select
-                                    value={lead.status || 'New'}
-                                    onValueChange={(newVal) => handleUpdateBatchLeadStatus(lead.id, newVal)}
-                                  >
-                                    <SelectTrigger className="h-8 text-xs font-medium">
-                                      <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                      {leadStatusOptions.map((st) => (
-                                        <SelectItem key={st} value={st}>
-                                          {st}
-                                        </SelectItem>
-                                      ))}
-                                      {lead.status && !leadStatusOptions.includes(lead.status) && (
-                                        <SelectItem value={lead.status}>{lead.status}</SelectItem>
-                                      )}
-                                    </SelectContent>
-                                  </Select>
-                                </td>
-                                <td className="p-3 max-w-xs">
-                                  {isEditing ? (
-                                    <div className="flex items-center gap-1.5">
-                                      <Input
-                                        value={editingBatchLeadNotes}
-                                        onChange={(e) => setEditingBatchLeadNotes(e.target.value)}
-                                        placeholder="Add remarks..."
-                                        className="h-8 text-xs"
-                                        autoFocus
-                                        onKeyDown={(e) => {
-                                          if (e.key === 'Enter') handleSaveBatchLeadRemarks(lead.id);
-                                          if (e.key === 'Escape') setEditingBatchLeadId(null);
-                                        }}
-                                      />
-                                      <Button
-                                        size="icon"
-                                        variant="ghost"
-                                        className="h-7 w-7 text-emerald-600 hover:bg-emerald-50 shrink-0"
-                                        onClick={() => handleSaveBatchLeadRemarks(lead.id)}
-                                        disabled={isSavingBatchNotes}
-                                        title="Save Remarks"
-                                      >
-                                        <Check className="h-4 w-4" />
-                                      </Button>
-                                      <Button
-                                        size="icon"
-                                        variant="ghost"
-                                        className="h-7 w-7 text-muted-foreground hover:bg-muted shrink-0"
-                                        onClick={() => setEditingBatchLeadId(null)}
-                                        title="Cancel"
-                                      >
-                                        <X className="h-3.5 w-3.5" />
-                                      </Button>
-                                    </div>
-                                  ) : (
-                                    <div
-                                      className="group flex items-center justify-between gap-2 p-1.5 rounded hover:bg-muted/60 cursor-pointer"
-                                      onClick={() => {
-                                        setEditingBatchLeadId(lead.id);
-                                        setEditingBatchLeadNotes(lead.notes || '');
-                                      }}
-                                      title="Click to edit remarks"
-                                    >
-                                      <span className="text-xs text-foreground truncate block max-w-[200px]">
-                                        {lead.notes || <span className="text-muted-foreground italic">Add calling remarks...</span>}
+                              const agentName = b.assigned_to_name || 'Unassigned';
+                              const agentInitial = agentName.trim().charAt(0).toUpperCase() || 'U';
+                              const rawDate = b.last_created_at || b.first_created_at;
+                              const parsedDate = rawDate ? new Date(rawDate) : null;
+                              const hasValidDate = parsedDate && !isNaN(parsedDate.getTime());
+                              const dateStr = hasValidDate
+                                ? new Intl.DateTimeFormat('en-GB', {
+                                    timeZone: 'Asia/Kolkata',
+                                    day: '2-digit',
+                                    month: '2-digit',
+                                    year: '2-digit',
+                                  }).format(parsedDate!)
+                                : '-';
+                              const timeStr = hasValidDate
+                                ? new Intl.DateTimeFormat('en-IN', {
+                                    timeZone: 'Asia/Kolkata',
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                    hour12: true,
+                                  }).format(parsedDate!)
+                                : '';
+
+                              const progressFillClass =
+                                pct === 100
+                                  ? 'bg-emerald-500'
+                                  : pct >= 50
+                                  ? 'bg-indigo-600'
+                                  : pct > 0
+                                  ? 'bg-amber-500'
+                                  : 'bg-slate-300 dark:bg-slate-700';
+
+                              return (
+                                <tr key={`${b.batch_name}-${b.assigned_to || idx}`} className="hover:bg-muted/35 transition-colors">
+                                  <td className="py-3 px-4">
+                                    <div className="flex items-center gap-2.5">
+                                      <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 border border-indigo-200/70 dark:bg-indigo-950/60 dark:text-indigo-400 dark:border-indigo-800/60 shrink-0">
+                                        <FolderOpen className="h-4 w-4" />
                                       </span>
-                                      <span className="text-[10px] text-muted-foreground opacity-0 group-hover:opacity-100 font-mono">
-                                        Edit
-                                      </span>
-                                    </div>
-                                  )}
-                                </td>
-                                <td className="p-3 whitespace-nowrap">
-                                  {(() => {
-                                    const raw = (lead as any).last_activity_at || (lead as any).updated_at;
-                                    if (!raw) return <span className="text-xs text-muted-foreground/60">-</span>;
-                                    const d = new Date(raw);
-                                    if (isNaN(d.getTime())) return <span className="text-xs text-muted-foreground/60">-</span>;
-                                    const dateStr = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: '2-digit' }).format(d);
-                                    const timeStr = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true }).format(d);
-                                    return (
-                                      <div className="flex flex-col text-xs leading-tight">
-                                        <span className="text-rose-700 dark:text-rose-300 font-medium">{dateStr}</span>
-                                        <span className="text-[11px] text-teal-600 dark:text-teal-300 font-mono mt-0.5">{timeStr}</span>
+                                      <div className="flex flex-col min-w-0">
+                                        <span className="font-semibold text-foreground text-xs truncate max-w-[180px]" title={b.batch_name}>
+                                          {b.batch_name}
+                                        </span>
+                                        <span className="text-[10.5px] text-muted-foreground">
+                                          {worked === total && total > 0 ? 'Completed' : worked > 0 ? 'In Progress' : 'Pending Start'}
+                                        </span>
                                       </div>
-                                    );
-                                  })()}
-                                </td>
-                                <td className="p-3 text-right">
-                                  <div className="flex items-center justify-end gap-1">
-                                    <Button
-                                      size="icon"
-                                      variant="ghost"
-                                      className="h-8 w-8 text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700"
-                                      onClick={() => setCallingLead(lead)}
-                                      title="Click-to-Call Customer"
-                                    >
-                                      <Phone className="h-4 w-4" />
-                                    </Button>
-
-                                    <Button
-                                      size="icon"
-                                      variant="ghost"
-                                      className="h-8 w-8 text-amber-600 hover:bg-amber-50 hover:text-amber-700"
-                                      onClick={() => openFollowUpModal(lead)}
-                                      title="Schedule Follow-up Task"
-                                    >
-                                      <Calendar className="h-4 w-4" />
-                                    </Button>
-
-                                    <Link href={`/contact-360?id=${lead.id}`}>
-                                      <Button
-                                        size="icon"
-                                        variant="ghost"
-                                        className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                                        title="View Client 360° Details"
-                                      >
-                                        <Eye className="h-4 w-4" />
-                                      </Button>
-                                    </Link>
-
-                                    {lead.status !== 'Converted' && (
-                                      <Button
-                                        size="icon"
-                                        variant="ghost"
-                                        className="h-8 w-8 text-purple-600 hover:bg-purple-50 hover:text-purple-700"
-                                        onClick={() => setConvertingLead(lead)}
-                                        title="Convert to Customer"
-                                      >
-                                        <UserCheck className="h-4 w-4" />
-                                      </Button>
+                                    </div>
+                                  </td>
+                                  <td className="py-3 px-3">
+                                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-slate-100 text-slate-800 border border-slate-200/80 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700 whitespace-nowrap">
+                                      <span className="flex h-4 w-4 items-center justify-center rounded-full bg-indigo-600 text-white text-[9px] font-bold">
+                                        {agentInitial}
+                                      </span>
+                                      {agentName}
+                                    </span>
+                                  </td>
+                                  <td className="py-3 px-3 text-center">
+                                    <span className="inline-flex items-center justify-center min-w-[32px] px-2 py-0.5 rounded-md bg-primary/10 text-primary font-bold font-mono tabular-nums">
+                                      {total}
+                                    </span>
+                                  </td>
+                                  <td className="py-3 px-4 min-w-[165px]">
+                                    <div className="flex items-center justify-between text-[11px] mb-1.5">
+                                      <span className="font-semibold text-foreground tabular-nums">{pct}% worked</span>
+                                      <span className="font-mono text-muted-foreground tabular-nums">{worked}/{total}</span>
+                                    </div>
+                                    <div className="h-2 w-full bg-muted rounded-full overflow-hidden">
+                                      <div
+                                        className={`h-full rounded-full transition-all ${progressFillClass}`}
+                                        style={{ width: `${pct}%` }}
+                                      />
+                                    </div>
+                                  </td>
+                                  <td className="py-3 px-4">
+                                    {activeBreakdown.length === 0 ? (
+                                      <span className="text-muted-foreground text-[11px]">—</span>
+                                    ) : (
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        {activeBreakdown.map(({ status, count }) => (
+                                          <span
+                                            key={status}
+                                            className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[11px] font-medium whitespace-nowrap ${getBatchStatusChipClass(
+                                              status
+                                            )}`}
+                                          >
+                                            <span className={`h-1.5 w-1.5 rounded-full ${getBatchStatusDotClass(status)}`} />
+                                            <span>{status}:</span>
+                                            <strong className="font-mono tabular-nums">{count}</strong>
+                                          </span>
+                                        ))}
+                                      </div>
                                     )}
-                                  </div>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                      </tbody>
-                    </table>
+                                  </td>
+                                  <td className="py-3 px-3 whitespace-nowrap">
+                                    <div className="flex flex-col text-xs leading-tight">
+                                      <span className="text-sky-700 dark:text-sky-300 font-medium">{dateStr}</span>
+                                      {timeStr && (
+                                        <span className="text-[11px] text-teal-600 dark:text-teal-300 font-mono mt-0.5">
+                                          {timeStr}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </td>
+                                  <td className="py-3 px-4 text-right">
+                                    <Button
+                                      size="sm"
+                                      onClick={() => openBatchDrillDown(b)}
+                                      className="h-8 gap-1.5 text-xs bg-indigo-600 hover:bg-indigo-700 text-white font-semibold whitespace-nowrap shadow-xs"
+                                    >
+                                      <FolderOpen className="h-3.5 w-3.5" />
+                                      View Leads ({total})
+                                    </Button>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+                </>
+              );
+            })()
+          ) : (
+            (() => {
+              const statusCounts: Record<string, number> = selectedBatch.status_counts || {};
+              const totalInBatch = Number(selectedBatch.total_leads) || 0;
+              const workedInBatch = Math.min(totalInBatch, Number(selectedBatch.worked_count) || 0);
+              const workedPct = totalInBatch > 0 ? Math.round((workedInBatch / totalInBatch) * 100) : 0;
+              const allStatuses = Array.from(
+                new Set([...leadStatusOptions, ...Object.keys(statusCounts)])
+              );
+
+              const getStatusCardTheme = (status: string) => {
+                const low = status.toLowerCase();
+                if (low === 'new') return { dot: 'bg-sky-500', border: 'border-l-sky-500', text: 'text-sky-600 dark:text-sky-400', activeBg: 'bg-sky-50/80 dark:bg-sky-950/40 ring-sky-400/50 border-sky-300 dark:border-sky-800' };
+                if (low === 'assigned') return { dot: 'bg-blue-500', border: 'border-l-blue-500', text: 'text-blue-600 dark:text-blue-400', activeBg: 'bg-blue-50/80 dark:bg-blue-950/40 ring-blue-400/50 border-blue-300 dark:border-blue-800' };
+                if (low === 'contacted') return { dot: 'bg-amber-500', border: 'border-l-amber-500', text: 'text-amber-600 dark:text-amber-400', activeBg: 'bg-amber-50/80 dark:bg-amber-950/40 ring-amber-400/50 border-amber-300 dark:border-amber-800' };
+                if (low === 'interested' || low === 'qualified' || low === 'proposal') return { dot: 'bg-indigo-500', border: 'border-l-indigo-500', text: 'text-indigo-600 dark:text-indigo-400', activeBg: 'bg-indigo-50/80 dark:bg-indigo-950/40 ring-indigo-400/50 border-indigo-300 dark:border-indigo-800' };
+                if (low === 'follow-up' || low === 'follow up') return { dot: 'bg-purple-500', border: 'border-l-purple-500', text: 'text-purple-600 dark:text-purple-400', activeBg: 'bg-purple-50/80 dark:bg-purple-950/40 ring-purple-400/50 border-purple-300 dark:border-purple-800' };
+                if (low === 'not connected') return { dot: 'bg-slate-400', border: 'border-l-slate-400', text: 'text-slate-600 dark:text-slate-300', activeBg: 'bg-slate-100 dark:bg-slate-800/70 ring-slate-400/50 border-slate-300 dark:border-slate-700' };
+                if (low === 'not interested') return { dot: 'bg-orange-500', border: 'border-l-orange-500', text: 'text-orange-600 dark:text-orange-400', activeBg: 'bg-orange-50/80 dark:bg-orange-950/40 ring-orange-400/50 border-orange-300 dark:border-orange-800' };
+                if (low.includes('wrong') || low.includes('invalid')) return { dot: 'bg-rose-500', border: 'border-l-rose-500', text: 'text-rose-600 dark:text-rose-400', activeBg: 'bg-rose-50/80 dark:bg-rose-950/40 ring-rose-400/50 border-rose-300 dark:border-rose-800' };
+                if (low === 'converted' || low === 'won') return { dot: 'bg-emerald-500', border: 'border-l-emerald-500', text: 'text-emerald-600 dark:text-emerald-400', activeBg: 'bg-emerald-50/80 dark:bg-emerald-950/40 ring-emerald-400/50 border-emerald-300 dark:border-emerald-800' };
+                if (low === 'lost') return { dot: 'bg-red-500', border: 'border-l-red-500', text: 'text-red-600 dark:text-red-400', activeBg: 'bg-red-50/80 dark:bg-red-950/40 ring-red-400/50 border-red-300 dark:border-red-800' };
+                return { dot: 'bg-slate-400', border: 'border-l-slate-400', text: 'text-foreground', activeBg: 'bg-muted ring-border' };
+              };
+
+              return (
+                <>
+                  {/* Selected Batch Drill-Down Header */}
+                  <div className="rounded-xl border bg-card p-4 shadow-xs">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 border border-indigo-200/70 dark:bg-indigo-950/60 dark:text-indigo-400 dark:border-indigo-800/60 shrink-0">
+                          <FolderOpen className="h-4.5 w-4.5" />
+                        </span>
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="font-bold text-sm sm:text-base text-foreground">
+                              {selectedBatch.batch_name}
+                            </h3>
+                            <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200/80 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800/60 font-semibold">
+                              {totalInBatch} Total
+                            </span>
+                          </div>
+                          <p className="text-xs text-muted-foreground mt-0.5">
+                            Assigned Agent:{' '}
+                            <strong className="text-foreground">
+                              {selectedBatch.assigned_to_name || 'Unassigned'}
+                            </strong>
+                          </p>
+                        </div>
+                      </div>
+
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setIsImportModalOpen(true)}
+                        className="h-8 gap-1.5 text-xs text-emerald-600 border-emerald-600/30 hover:bg-emerald-50 dark:hover:bg-emerald-950/20 shrink-0"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Import More into Batch
+                      </Button>
+                    </div>
                   </div>
-                </div>
-              )}
-            </>
+
+                  {/* Minimal Enterprise Status Metrics Strip (Click to filter table) */}
+                  <div className="rounded-lg border border-border bg-card overflow-hidden">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBatchLeadStatusFilter('all');
+                          setBatchPagination((prev) => ({ ...prev, page: 1 }));
+                        }}
+                        className={`relative text-left px-4 py-3 border-r border-b border-border/70 transition-colors ${
+                          batchLeadStatusFilter === 'all'
+                            ? 'bg-muted/60'
+                            : 'hover:bg-muted/30'
+                        }`}
+                      >
+                        {batchLeadStatusFilter === 'all' && (
+                          <span className="absolute inset-x-0 bottom-0 h-0.5 bg-foreground" />
+                        )}
+                        <span className="text-[11px] font-medium text-muted-foreground block truncate">
+                          All Leads
+                        </span>
+                        <div className="flex items-baseline gap-1.5 mt-1">
+                          <span className="text-lg font-semibold text-foreground tabular-nums">
+                            {totalInBatch}
+                          </span>
+                          <span className="text-[11px] text-muted-foreground tabular-nums">
+                            100%
+                          </span>
+                        </div>
+                      </button>
+
+                      {allStatuses.map((st) => {
+                        const count =
+                          statusCounts[st] ??
+                          Object.entries(statusCounts).find(
+                            ([k]) => k.toLowerCase() === st.toLowerCase()
+                          )?.[1] ??
+                          0;
+                        const pct = totalInBatch > 0 ? Math.round((count / totalInBatch) * 100) : 0;
+                        const isActive = batchLeadStatusFilter === st;
+                        const theme = getStatusCardTheme(st);
+                        return (
+                          <button
+                            key={st}
+                            type="button"
+                            onClick={() => {
+                              setBatchLeadStatusFilter(isActive ? 'all' : st);
+                              setBatchPagination((prev) => ({ ...prev, page: 1 }));
+                            }}
+                            className={`relative text-left px-4 py-3 border-r border-b border-border/70 transition-colors ${
+                              isActive
+                                ? 'bg-muted/60'
+                                : 'hover:bg-muted/30'
+                            }`}
+                          >
+                            {isActive && (
+                              <span className="absolute inset-x-0 bottom-0 h-0.5 bg-foreground" />
+                            )}
+                            <span
+                              className="text-[11px] font-medium text-muted-foreground block truncate"
+                              title={st}
+                            >
+                              {st}
+                            </span>
+                            <div className="flex items-baseline gap-1.5 mt-1">
+                              <span
+                                className={`text-lg font-semibold tabular-nums ${
+                                  count > 0 ? theme.text : 'text-muted-foreground/50'
+                                }`}
+                              >
+                                {count}
+                              </span>
+                              <span className="text-[11px] text-muted-foreground/80 tabular-nums">
+                                {pct}%
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Identical Lead Hub DataTable for Batch Drill-Down */}
+                  <DataTable
+                    columns={columns}
+                    data={batchLeads}
+                    pagination={batchPagination}
+                    isLoading={isLoadingBatchLeads}
+                    onPageChange={(p) => setBatchPagination((prev) => ({ ...prev, page: p }))}
+                    onLimitChange={(l) => setBatchPagination((prev) => ({ ...prev, limit: l, page: 1 }))}
+                    search={{
+                      value: batchLeadSearchInput,
+                      onChange: handleBatchLeadSearchChange,
+                      placeholder: 'Search by name, phone, email or company...',
+                    }}
+                    tableWrapperRef={batchTableWrapperRef}
+                    tableWrapperClassName="min-h-[600px] max-h-[calc(100vh-160px)] overflow-auto"
+                    selectedIds={batchSelectedIds}
+                    onSelectChange={setBatchSelectedIds}
+                    onSelectAllFiltered={handleSelectAllBatchFiltered}
+                    isAllFilteredSelected={batchIsAllFilteredSelected}
+                    bulkActions={[
+                      {
+                        label: 'Assign Agent',
+                        icon: <UserPlus className="h-3.5 w-3.5" />,
+                        onClick: () => setIsBulkAssignOpen(true),
+                      },
+                      {
+                        label: 'Change Status',
+                        icon: <CheckCircle2 className="h-3.5 w-3.5" />,
+                        onClick: () => setIsBulkStatusOpen(true),
+                      },
+                      ...(isSuperAdmin
+                        ? [
+                            {
+                              label: 'Delete Selected',
+                              icon: <Trash2 className="h-3.5 w-3.5 text-rose-400" />,
+                              variant: 'destructive' as const,
+                              onClick: () => setIsBulkDeleteOpen(true),
+                            },
+                          ]
+                        : []),
+                    ]}
+                    filterSlot={
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Select
+                          value={batchDateType}
+                          onValueChange={(val: 'last_remarks' | 'created_at') => {
+                            setBatchDateType(val);
+                            setBatchPagination((prev) => ({ ...prev, page: 1 }));
+                          }}
+                        >
+                          <SelectTrigger className="w-[152px] h-9 text-xs">
+                            <SelectValue placeholder="Filter By" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="last_remarks">Filter By: Remarks</SelectItem>
+                            <SelectItem value="created_at">Filter By: Created Date</SelectItem>
+                          </SelectContent>
+                        </Select>
+
+                        <Select value={batchDatePreset} onValueChange={handleBatchDatePresetChange}>
+                          <SelectTrigger className="w-[125px] h-9 text-xs">
+                            <SelectValue placeholder="Quick Date" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="all">All Dates</SelectItem>
+                            <SelectItem value="today">Today</SelectItem>
+                            <SelectItem value="yesterday">Yesterday</SelectItem>
+                            <SelectItem value="this_week">This Week</SelectItem>
+                            <SelectItem value="last_month">Last Month</SelectItem>
+                          </SelectContent>
+                        </Select>
+
+                        <div className="flex items-center gap-1.5">
+                          <Input
+                            type="date"
+                            value={batchDateFrom}
+                            onChange={(e) => {
+                              setBatchDateFrom(e.target.value);
+                              setBatchDatePreset('all');
+                              setBatchPagination((prev) => ({ ...prev, page: 1 }));
+                            }}
+                            className="h-9 w-[132px] text-xs"
+                            aria-label="From date"
+                          />
+                          <span className="text-xs text-muted-foreground">-</span>
+                          <Input
+                            type="date"
+                            value={batchDateTo}
+                            onChange={(e) => {
+                              setBatchDateTo(e.target.value);
+                              setBatchDatePreset('all');
+                              setBatchPagination((prev) => ({ ...prev, page: 1 }));
+                            }}
+                            className="h-9 w-[132px] text-xs"
+                            aria-label="To date"
+                          />
+                        </div>
+
+                        <Select
+                          value={batchLeadStatusFilter}
+                          onValueChange={(val) => {
+                            setBatchLeadStatusFilter(val);
+                            setBatchPagination((prev) => ({ ...prev, page: 1 }));
+                          }}
+                        >
+                          <SelectTrigger className="w-[135px] h-9 text-xs">
+                            <SelectValue placeholder="Status" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="all">All Status</SelectItem>
+                            {leadStatusOptions.map((st) => (
+                              <SelectItem key={st} value={st}>
+                                {st}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+
+                        {(batchLeadStatusFilter !== 'all' ||
+                          batchDatePreset !== 'all' ||
+                          batchDateType !== 'last_remarks' ||
+                          batchDateFrom !== '' ||
+                          batchDateTo !== '' ||
+                          batchLeadSearchInput !== '') && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => {
+                              setBatchLeadSearchInput('');
+                              setBatchLeadSearch('');
+                              setBatchLeadStatusFilter('all');
+                              setBatchDatePreset('all');
+                              setBatchDateType('last_remarks');
+                              setBatchDateFrom('');
+                              setBatchDateTo('');
+                              setBatchPagination((prev) => ({ ...prev, page: 1 }));
+                            }}
+                            className="h-9 px-2.5 text-xs bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-100 hover:text-rose-700 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800/60 dark:hover:bg-rose-950/70 gap-1"
+                            title="Clear all active filters"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                            Clear
+                          </Button>
+                        )}
+                      </div>
+                    }
+                  />
+                </>
+              );
+            })()
           )}
         </div>
       )}
@@ -1835,11 +2059,7 @@ export default function LeadsPage() {
         onClose={() => setIsImportModalOpen(false)}
         module="leads"
         onSuccess={() => {
-          fetchLeads();
-          fetchBatches();
-          if (selectedBatch) {
-            fetchBatchLeads(selectedBatch.batch_name);
-          }
+          refreshActiveLeadViews();
           toast.success('Leads imported successfully! Table refreshed.');
         }}
       />
@@ -1850,7 +2070,7 @@ export default function LeadsPage() {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base font-bold">
               <UserPlus className="h-5 w-5 text-indigo-600" />
-              Bulk Assign {selectedIds.length} Selected Leads
+              Bulk Assign {activeBulkIds.length} Selected Leads
             </DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-3">
@@ -1887,7 +2107,7 @@ export default function LeadsPage() {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base font-bold">
               <CheckCircle2 className="h-5 w-5 text-indigo-600" />
-              Update Status for {selectedIds.length} Leads
+              Update Status for {activeBulkIds.length} Leads
             </DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-3">
@@ -1922,8 +2142,8 @@ export default function LeadsPage() {
       <ConfirmDialog
         open={isBulkDeleteOpen}
         onOpenChange={setIsBulkDeleteOpen}
-        title={`Delete ${selectedIds.length} Selected Leads`}
-        description={`Are you sure you want to permanently delete these ${selectedIds.length} leads? This action will remove associated records and activity history.`}
+        title={`Delete ${activeBulkIds.length} Selected Leads`}
+        description={`Are you sure you want to permanently delete these ${activeBulkIds.length} leads? This action will remove associated records and activity history.`}
         confirmLabel="Confirm Bulk Delete"
         variant="destructive"
         onConfirm={handleBulkDelete}
@@ -2148,7 +2368,7 @@ export default function LeadsPage() {
           entityType="lead"
           entity={quickManageLead}
           onSuccess={() => {
-            fetchLeads({ silent: true });
+            refreshActiveLeadViews();
           }}
         />
       )}

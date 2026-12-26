@@ -17,18 +17,7 @@ import {
   AlertTriangle,
   RefreshCw,
 } from 'lucide-react';
-import {
-  ResponsiveContainer,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-  CartesianGrid,
-  PieChart,
-  Pie,
-  Cell,
-} from 'recharts';
+import { ModernBarChart, ModernDonutChart } from '@/components/charts/ModernChart';
 import api from '@/services/api';
 import Link from 'next/link';
 import { toast } from 'sonner';
@@ -241,15 +230,22 @@ export default function ReportsHubPage() {
               {pipeline.length === 0 ? (
                 <p className="text-xs text-muted-foreground">No opportunities recorded in this date range.</p>
               ) : (
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={pipeline}>
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} opacity={0.3} />
-                    <XAxis dataKey="stage" tick={{ fontSize: 11 }} />
-                    <YAxis tick={{ fontSize: 11 }} tickFormatter={(val) => `₹${Math.round(val / 100000)}L`} />
-                    <Tooltip formatter={(val: any) => formatCurrency(Number(val))} />
-                    <Bar dataKey="total_value" fill="#6366f1" radius={[6, 6, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
+                <div className="h-full w-full">
+                  <ModernBarChart
+                    categories={pipeline.map((p: any) => p.stage)}
+                    series={[
+                      {
+                        name: 'Pipeline Value',
+                        data: pipeline.map((p: any) => Number(p.total_value || 0)),
+                        color: '#6366f1',
+                      },
+                    ]}
+                    showLegend={false}
+                    yTickFormatter={(val) => `₹${Math.round(val / 100000)}L`}
+                    tooltipValueFormatter={(val) => formatCurrency(Number(val))}
+                    height={250}
+                  />
+                </div>
               )}
             </div>
           </CardContent>
@@ -267,25 +263,17 @@ export default function ReportsHubPage() {
               {pipeline.length === 0 ? (
                 <p className="text-xs text-muted-foreground">No opportunity stage distribution available.</p>
               ) : (
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={pipeline}
-                      dataKey="count"
-                      nameKey="stage"
-                      cx="50%"
-                      cy="50%"
-                      innerRadius={50}
-                      outerRadius={80}
-                      paddingAngle={4}
-                    >
-                      {pipeline.map((_: any, index: number) => (
-                        <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                      ))}
-                    </Pie>
-                    <Tooltip />
-                  </PieChart>
-                </ResponsiveContainer>
+                <div className="h-full w-full">
+                  <ModernDonutChart
+                    labels={pipeline.map((p: any) => p.stage)}
+                    series={pipeline.map((p: any) => Number(p.count || 0))}
+                    colors={pipeline.map((_: any, index: number) => COLORS[index % COLORS.length])}
+                    showLegend
+                    donutSize="62%"
+                    tooltipFormatter={(val, label) => `${label}: ${val} deals`}
+                    height={250}
+                  />
+                </div>
               )}
             </div>
           </CardContent>

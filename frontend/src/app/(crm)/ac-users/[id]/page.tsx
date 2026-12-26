@@ -51,13 +51,7 @@ import {
   Star,
   ArrowUpRight,
 } from 'lucide-react';
-import {
-  ResponsiveContainer,
-  PieChart,
-  Pie,
-  Cell,
-  Tooltip,
-} from 'recharts';
+import { ModernDonutChart } from '@/components/charts/ModernChart';
 
 const CATEGORY_COLORS = ['#6366f1', '#0ea5e9', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#64748b'];
 const TOOL_BAR_COLORS = ['#6366f1', '#06b6d4', '#10b981', '#f43f5e', '#f59e0b', '#8b5cf6'];
@@ -712,36 +706,15 @@ export default function ExternalUserDetailPage() {
                   ) : (
                     <>
                       <div className="relative h-44 w-full">
-                        <ResponsiveContainer width="100%" height={176}>
-                          <PieChart>
-                            <Pie
-                              data={categoryChartData}
-                              dataKey="value"
-                              nameKey="name"
-                              cx="50%"
-                              cy="50%"
-                              innerRadius={52}
-                              outerRadius={76}
-                              paddingAngle={1}
-                              stroke="none"
-                            >
-                              {categoryChartData.map((entry: any) => (
-                                <Cell key={entry.name} fill={entry.color} />
-                              ))}
-                            </Pie>
-                            <Tooltip
-                              formatter={(val: any, name: any) => [`${val} runs`, name]}
-                            />
-                          </PieChart>
-                        </ResponsiveContainer>
-                        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
-                          <span className="text-xl font-bold text-foreground leading-none tabular-nums">
-                            {totalRuns}
-                          </span>
-                          <span className="text-[9.5px] font-bold uppercase tracking-wider text-muted-foreground mt-1">
-                            RUNS
-                          </span>
-                        </div>
+                        <ModernDonutChart
+                          labels={categoryChartData.map((entry: any) => entry.name)}
+                          series={categoryChartData.map((entry: any) => entry.value)}
+                          colors={categoryChartData.map((entry: any) => entry.color)}
+                          centerValue={totalRuns}
+                          centerLabel="RUNS"
+                          height={176}
+                          tooltipFormatter={(val, name) => `${val} runs (${name})`}
+                        />
                       </div>
 
                       <div className="space-y-1.5 pt-2">

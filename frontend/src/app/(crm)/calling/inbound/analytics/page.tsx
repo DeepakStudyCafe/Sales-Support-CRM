@@ -24,20 +24,7 @@ import {
   Tag,
   X,
 } from 'lucide-react';
-import {
-  ResponsiveContainer,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-  CartesianGrid,
-  PieChart,
-  Pie,
-  Cell,
-  LabelList,
-  Legend,
-} from 'recharts';
+import { ModernAreaChart, ModernBarChart, ModernDonutChart } from '@/components/charts/ModernChart';
 
 const STATUS_COLORS: Record<string, string> = {
   answered: '#10b981',
@@ -467,50 +454,35 @@ export default function InboundCallsAnalyticsPage() {
               </div>
             ) : (
               <div className="h-[240px] w-full">
-                <ResponsiveContainer width="100%" height={240} minWidth={0}>
-                  {dateChartMode === 'count' ? (
-                    <BarChart data={byDate.slice(-14)} margin={{ top: 8, right: 10, left: -16, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" vertical={false} />
-                      <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-                      <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                      <Tooltip content={<CleanTooltip totalCalls={totalCalls} />} />
-                      <Legend wrapperStyle={{ fontSize: '11px' }} />
-                      <Bar dataKey="total" name="Total Calls" fill="#4f46e5" radius={[4, 4, 0, 0]} />
-                      <Bar dataKey="answered" name="Answered" fill="#10b981" radius={[4, 4, 0, 0]} />
-                      <Bar dataKey="managedbyivr" name="Managed by IVR" fill="#f59e0b" radius={[4, 4, 0, 0]} />
-                    </BarChart>
-                  ) : dateChartMode === 'answered' ? (
-                    <BarChart data={byDate.slice(-14)} margin={{ top: 18, right: 10, left: -12, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" vertical={false} />
-                      <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-                      <YAxis domain={[0, 100]} unit="%" tick={{ fontSize: 11 }} />
-                      <Tooltip content={<CleanTooltip totalCalls={totalCalls} />} />
-                      <Bar dataKey="ansPct" name="Answered %" fill="#10b981" radius={[4, 4, 0, 0]}>
-                        <LabelList
-                          dataKey="ansPct"
-                          position="top"
-                          formatter={(v: any) => (Number(v) > 0 ? `${v}%` : '')}
-                          style={{ fontSize: 10, fill: '#059669', fontWeight: 600 }}
-                        />
-                      </Bar>
-                    </BarChart>
-                  ) : (
-                    <BarChart data={byDate.slice(-14)} margin={{ top: 18, right: 10, left: -12, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" vertical={false} />
-                      <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-                      <YAxis domain={[0, 100]} unit="%" tick={{ fontSize: 11 }} />
-                      <Tooltip content={<CleanTooltip totalCalls={totalCalls} />} />
-                      <Bar dataKey="missedPct" name="Unanswered / IVR %" fill="#f59e0b" radius={[4, 4, 0, 0]}>
-                        <LabelList
-                          dataKey="missedPct"
-                          position="top"
-                          formatter={(v: any) => (Number(v) > 0 ? `${v}%` : '')}
-                          style={{ fontSize: 10, fill: '#d97706', fontWeight: 600 }}
-                        />
-                      </Bar>
-                    </BarChart>
-                  )}
-                </ResponsiveContainer>
+                {dateChartMode === 'count' ? (
+                  <ModernBarChart
+                    categories={byDate.slice(-14).map((d) => d.label)}
+                    series={[
+                      { name: 'Total Calls', data: byDate.slice(-14).map((d) => d.total), color: '#4f46e5' },
+                      { name: 'Answered', data: byDate.slice(-14).map((d) => d.answered), color: '#10b981' },
+                      { name: 'Managed by IVR', data: byDate.slice(-14).map((d) => d.managedbyivr), color: '#f59e0b' },
+                    ]}
+                    height={240}
+                  />
+                ) : dateChartMode === 'answered' ? (
+                  <ModernAreaChart
+                    categories={byDate.slice(-14).map((d) => d.label)}
+                    series={[{ name: 'Answered %', data: byDate.slice(-14).map((d) => d.ansPct), color: '#10b981' }]}
+                    showLegend={false}
+                    yTickFormatter={(v) => `${v}%`}
+                    tooltipValueFormatter={(v) => `${v}%`}
+                    height={240}
+                  />
+                ) : (
+                  <ModernAreaChart
+                    categories={byDate.slice(-14).map((d) => d.label)}
+                    series={[{ name: 'Unanswered / IVR %', data: byDate.slice(-14).map((d) => d.missedPct), color: '#f59e0b' }]}
+                    showLegend={false}
+                    yTickFormatter={(v) => `${v}%`}
+                    tooltipValueFormatter={(v) => `${v}%`}
+                    height={240}
+                  />
+                )}
               </div>
             )}
           </ChartCard>
@@ -529,30 +501,16 @@ export default function InboundCallsAnalyticsPage() {
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center min-h-[240px]">
-                <div className="sm:col-span-5 h-[190px] relative">
-                  <ResponsiveContainer width="100%" height={190} minWidth={0}>
-                    <PieChart>
-                      <Pie
-                        data={byStatus}
-                        dataKey="total"
-                        nameKey="status"
-                        cx="50%"
-                        cy="50%"
-                        innerRadius={48}
-                        outerRadius={74}
-                        paddingAngle={3}
-                      >
-                        {byStatus.map((entry) => (
-                          <Cell key={entry.status} fill={entry.color} />
-                        ))}
-                      </Pie>
-                      <Tooltip content={<CleanTooltip totalCalls={totalCalls} />} />
-                    </PieChart>
-                  </ResponsiveContainer>
-                  <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
-                    <span className="text-xl font-bold text-foreground tabular-nums">{totalCalls}</span>
-                    <span className="text-[10px] font-medium text-muted-foreground uppercase">Calls</span>
-                  </div>
+                <div className="sm:col-span-5 h-[190px]">
+                  <ModernDonutChart
+                    labels={byStatus.map((entry) => entry.status)}
+                    series={byStatus.map((entry) => entry.total)}
+                    colors={byStatus.map((entry) => entry.color)}
+                    centerValue={totalCalls}
+                    centerLabel="CALLS"
+                    height={190}
+                    tooltipFormatter={(val, label) => `${val} calls (${pctNum(val, totalCalls)}% · ${label})`}
+                  />
                 </div>
 
                 <div className="sm:col-span-7 divide-y divide-border/50">
@@ -594,21 +552,14 @@ export default function InboundCallsAnalyticsPage() {
           ) : (
             <div className="space-y-3">
               <div className="h-[210px] w-full">
-                <ResponsiveContainer width="100%" height={210} minWidth={0}>
-                  <BarChart data={byFlow.slice(0, 6)} margin={{ top: 8, right: 10, left: -16, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" vertical={false} />
-                    <XAxis
-                      dataKey="name"
-                      tick={{ fontSize: 10 }}
-                      tickFormatter={(v) => (String(v).length > 14 ? `${String(v).slice(0, 14)}…` : v)}
-                    />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                    <Tooltip content={<CleanTooltip totalCalls={totalCalls} />} />
-                    <Legend verticalAlign="top" wrapperStyle={{ fontSize: '11px', paddingBottom: '6px' }} />
-                    <Bar dataKey="total" name="Total Calls" fill="#4f46e5" radius={[4, 4, 0, 0]} />
-                    <Bar dataKey="answered" name="Answered" fill="#10b981" radius={[4, 4, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
+                <ModernBarChart
+                  categories={byFlow.slice(0, 6).map((f) => (String(f.name).length > 16 ? `${String(f.name).slice(0, 16)}…` : f.name))}
+                  series={[
+                    { name: 'Total Calls', data: byFlow.slice(0, 6).map((f) => f.total), color: '#4f46e5' },
+                    { name: 'Answered', data: byFlow.slice(0, 6).map((f) => f.answered), color: '#10b981' },
+                  ]}
+                  height={210}
+                />
               </div>
 
               <div className="overflow-x-auto border-t border-border/60 pt-2 max-h-[210px] overflow-y-auto">
@@ -663,17 +614,14 @@ export default function InboundCallsAnalyticsPage() {
           ) : (
             <div className="space-y-3">
               <div className="h-[210px] w-full">
-                <ResponsiveContainer width="100%" height={210} minWidth={0}>
-                  <BarChart data={byAgent.slice(0, 8)} margin={{ top: 8, right: 10, left: -16, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" vertical={false} />
-                    <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                    <Tooltip content={<CleanTooltip totalCalls={totalCalls} />} />
-                    <Legend verticalAlign="top" wrapperStyle={{ fontSize: '11px', paddingBottom: '6px' }} />
-                    <Bar dataKey="total" name="Calls Ringed" fill="#8b5cf6" radius={[4, 4, 0, 0]} />
-                    <Bar dataKey="answered" name="Answered" fill="#10b981" radius={[4, 4, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
+                <ModernBarChart
+                  categories={byAgent.slice(0, 8).map((a) => a.name)}
+                  series={[
+                    { name: 'Calls Ringed', data: byAgent.slice(0, 8).map((a) => a.total), color: '#8b5cf6' },
+                    { name: 'Answered', data: byAgent.slice(0, 8).map((a) => a.answered), color: '#10b981' },
+                  ]}
+                  height={210}
+                />
               </div>
 
               <div className="overflow-x-auto border-t border-border/60 pt-2 max-h-[210px] overflow-y-auto">
@@ -738,25 +686,13 @@ export default function InboundCallsAnalyticsPage() {
                     </div>
                   ) : (
                     <>
-                      <ResponsiveContainer width="100%" height={145} minWidth={0}>
-                        <PieChart>
-                          <Pie
-                            data={byDisconnectedBy}
-                            dataKey="total"
-                            nameKey="name"
-                            cx="50%"
-                            cy="50%"
-                            innerRadius={38}
-                            outerRadius={58}
-                            paddingAngle={3}
-                          >
-                            {byDisconnectedBy.map((entry) => (
-                              <Cell key={entry.name} fill={entry.color} />
-                            ))}
-                          </Pie>
-                          <Tooltip content={<CleanTooltip totalCalls={totalCalls} />} />
-                        </PieChart>
-                      </ResponsiveContainer>
+                    <ModernDonutChart
+                      labels={byDisconnectedBy.map((entry) => entry.name)}
+                      series={byDisconnectedBy.map((entry) => entry.total)}
+                      colors={byDisconnectedBy.map((entry) => entry.color)}
+                      height={145}
+                      tooltipFormatter={(val, label) => `${val} calls (${pctNum(val, totalCalls)}% · ${label})`}
+                    />
                       <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
                         <PhoneOff className="h-4 w-4 text-muted-foreground mb-0.5" />
                         <span className="text-[10px] font-medium text-muted-foreground uppercase">Hangup</span>
@@ -818,30 +754,16 @@ export default function InboundCallsAnalyticsPage() {
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
-                <div className="sm:col-span-4 h-[205px] relative">
-                  <ResponsiveContainer width="100%" height={205} minWidth={0}>
-                    <PieChart>
-                      <Pie
-                        data={byNoteStatus}
-                        dataKey="total"
-                        nameKey="name"
-                        cx="50%"
-                        cy="50%"
-                        innerRadius={44}
-                        outerRadius={72}
-                        paddingAngle={2}
-                      >
-                        {byNoteStatus.map((entry) => (
-                          <Cell key={entry.name} fill={entry.color} />
-                        ))}
-                      </Pie>
-                      <Tooltip content={<CleanTooltip totalCalls={totalCalls} />} />
-                    </PieChart>
-                  </ResponsiveContainer>
-                  <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
-                    <span className="text-lg font-bold text-foreground tabular-nums">{byNoteStatus.length}</span>
-                    <span className="text-[10px] font-medium text-muted-foreground uppercase">Statuses</span>
-                  </div>
+                <div className="sm:col-span-4 h-[205px]">
+                  <ModernDonutChart
+                    labels={byNoteStatus.map((entry) => entry.name)}
+                    series={byNoteStatus.map((entry) => entry.total)}
+                    colors={byNoteStatus.map((entry) => entry.color)}
+                    centerValue={byNoteStatus.length}
+                    centerLabel="STATUSES"
+                    height={205}
+                    tooltipFormatter={(val, label) => `${val} calls (${pctNum(val, totalCalls)}% · ${label})`}
+                  />
                 </div>
 
                 <div className="sm:col-span-8 overflow-x-auto max-h-[250px] overflow-y-auto">
@@ -898,25 +820,15 @@ export default function InboundCallsAnalyticsPage() {
         ) : (
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
             <div className="xl:col-span-6 h-[250px] w-full">
-              <ResponsiveContainer width="100%" height={250} minWidth={0}>
-                <BarChart data={byHour} margin={{ top: 8, right: 10, left: -16, bottom: 26 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" vertical={false} />
-                  <XAxis
-                    dataKey="hourSlot"
-                    tick={{ fontSize: 10 }}
-                    interval={0}
-                    angle={-22}
-                    textAnchor="end"
-                    height={52}
-                  />
-                  <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                  <Tooltip content={<CleanTooltip totalCalls={totalCalls} />} />
-                  <Legend verticalAlign="top" wrapperStyle={{ fontSize: '11px', paddingBottom: '6px' }} />
-                  <Bar dataKey="total" name="Total Calls" fill="#6366f1" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="answered" name="Answered" fill="#10b981" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="managedbyivr" name="Managed by IVR" fill="#f59e0b" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
+              <ModernBarChart
+                categories={byHour.map((h) => h.hourSlot)}
+                series={[
+                  { name: 'Total Calls', data: byHour.map((h) => h.total), color: '#6366f1' },
+                  { name: 'Answered', data: byHour.map((h) => h.answered), color: '#10b981' },
+                  { name: 'Managed by IVR', data: byHour.map((h) => h.managedbyivr), color: '#f59e0b' },
+                ]}
+                height={250}
+              />
             </div>
 
             <div className="xl:col-span-6 overflow-x-auto max-h-[250px] overflow-y-auto">
