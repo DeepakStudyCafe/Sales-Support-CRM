@@ -870,7 +870,7 @@ export default function LeadsAnalyticsPage() {
             </div>
           ) : (
             <div className="space-y-3">
-              <div className="h-[225px] w-full">
+              <div className="h-[210px] w-full">
                 <ModernBarChart
                   categories={visibleAgentsForChart.map((a) => a.name)}
                   series={agentChartSeries}
@@ -879,22 +879,22 @@ export default function LeadsAnalyticsPage() {
                   stacked={agentChartMode === 'status'}
                   showDataLabels={false}
                   showLegend={agentChartMode !== 'total'}
-                  height={225}
+                  height={210}
                 />
               </div>
 
-              <div className="overflow-x-auto max-h-[225px] overflow-y-auto rounded-lg border border-border/60">
+              <div className="overflow-x-auto max-h-[240px] overflow-y-auto rounded-lg border border-border/60">
                 <table className="w-full text-xs text-left border-collapse">
                   <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800 border-b border-border/80 text-[11px] uppercase tracking-wider text-muted-foreground z-10 whitespace-nowrap">
                     <tr>
-                      <th className="py-2 px-2.5 font-semibold">Assigned Agent</th>
-                      <th className="py-2 px-2 text-right font-semibold">Leads</th>
-                      <th className="py-2 px-2 text-right font-semibold">Share %</th>
-                      <th className="py-2 px-2 text-right font-semibold">Worked</th>
-                      <th className="py-2 px-2 text-right font-semibold">Warm</th>
-                      <th className="py-2 px-2 text-right font-semibold">Conv.</th>
-                      <th className="py-2 px-2 text-right font-semibold">Remarks</th>
-                      <th className="py-2 px-2.5 text-center font-semibold">Conv %</th>
+                      <th className="py-2.5 px-3 font-semibold">Assigned Agent</th>
+                      <th className="py-2.5 px-2.5 text-right font-semibold">Leads</th>
+                      <th className="py-2.5 px-2.5 text-right font-semibold">Share %</th>
+                      <th className="py-2.5 px-2.5 text-right font-semibold">Worked</th>
+                      <th className="py-2.5 px-2.5 text-right font-semibold">Warm</th>
+                      <th className="py-2.5 px-2.5 text-right font-semibold">Conv.</th>
+                      <th className="py-2.5 px-2.5 text-right font-semibold">Remarks</th>
+                      <th className="py-2.5 px-3 text-center font-semibold">Conv %</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/50 bg-card">
@@ -910,11 +910,11 @@ export default function LeadsAnalyticsPage() {
                           onClick={() => setAssignedTo(activeAgent ? 'all' : row.id)}
                           title={activeAgent ? 'Click to show all agents' : `Filter dashboard by ${row.name}`}
                         >
-                          <td className="py-1.5 px-2.5">
-                            <div className="flex items-center gap-1.5">
+                          <td className="py-2.5 px-3">
+                            <div className="flex items-center gap-2">
                               <span
                                 className={cn(
-                                  'h-5 w-5 rounded-full text-[9px] font-bold flex items-center justify-center shrink-0 border',
+                                  'h-6 w-6 rounded-full text-[9.5px] font-bold flex items-center justify-center shrink-0 border',
                                   row.id === 'unassigned'
                                     ? 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700'
                                     : 'bg-indigo-50 text-indigo-700 border-indigo-200/80 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800'
@@ -925,28 +925,28 @@ export default function LeadsAnalyticsPage() {
                               <span className="font-semibold text-foreground whitespace-nowrap">{row.name}</span>
                             </div>
                           </td>
-                          <td className="py-1.5 px-2 text-right font-mono font-bold text-foreground tabular-nums">
+                          <td className="py-2.5 px-2.5 text-right font-mono font-bold text-foreground tabular-nums">
                             {row.total.toLocaleString('en-IN')}
                           </td>
-                          <td className="py-1.5 px-2 text-right font-mono text-muted-foreground tabular-nums">
+                          <td className="py-2.5 px-2.5 text-right font-mono text-muted-foreground tabular-nums">
                             {row.sharePct}%
                           </td>
-                          <td className="py-1.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
+                          <td className="py-2.5 px-2.5 text-right font-mono tabular-nums whitespace-nowrap">
                             <span className="font-semibold text-indigo-600 dark:text-indigo-400">
                               {row.worked.toLocaleString('en-IN')}
                             </span>
                             <span className="ml-1 text-[10.5px] text-muted-foreground">({row.workedPct}%)</span>
                           </td>
-                          <td className="py-1.5 px-2 text-right font-mono text-teal-600 dark:text-teal-400 tabular-nums">
+                          <td className="py-2.5 px-2.5 text-right font-mono text-teal-600 dark:text-teal-400 tabular-nums">
                             {row.interested.toLocaleString('en-IN')}
                           </td>
-                          <td className="py-1.5 px-2 text-right font-mono font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                          <td className="py-2.5 px-2.5 text-right font-mono font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums">
                             {row.converted.toLocaleString('en-IN')}
                           </td>
-                          <td className="py-1.5 px-2 text-right font-mono text-muted-foreground tabular-nums">
+                          <td className="py-2.5 px-2.5 text-right font-mono text-muted-foreground tabular-nums">
                             {row.totalRemarksLogged.toLocaleString('en-IN')}
                           </td>
-                          <td className="py-1.5 px-2.5 text-center">
+                          <td className="py-2.5 px-3 text-center">
                             <MetricRateText value={row.convPct} />
                           </td>
                         </tr>
@@ -955,26 +955,26 @@ export default function LeadsAnalyticsPage() {
                   </tbody>
                   <tfoot className="sticky bottom-0 bg-slate-100 dark:bg-slate-800 border-t-2 border-border font-bold text-foreground z-10 whitespace-nowrap">
                     <tr>
-                      <td className="py-2 px-2.5">Total ({byAgent.length})</td>
-                      <td className="py-2 px-2 text-right font-mono tabular-nums">
+                      <td className="py-2.5 px-3">Total ({byAgent.length})</td>
+                      <td className="py-2.5 px-2.5 text-right font-mono tabular-nums">
                         {agentMatrixTotals.grandTotal.toLocaleString('en-IN')}
                       </td>
-                      <td className="py-2 px-2 text-right font-mono tabular-nums">
+                      <td className="py-2.5 px-2.5 text-right font-mono tabular-nums">
                         {agentMatrixTotals.grandTotal > 0 ? '100%' : '0%'}
                       </td>
-                      <td className="py-2 px-2 text-right font-mono tabular-nums text-indigo-600 dark:text-indigo-400 whitespace-nowrap">
+                      <td className="py-2.5 px-2.5 text-right font-mono tabular-nums text-indigo-600 dark:text-indigo-400 whitespace-nowrap">
                         {agentMatrixTotals.totalWorked.toLocaleString('en-IN')} ({agentMatrixTotals.workedPct}%)
                       </td>
-                      <td className="py-2 px-2 text-right font-mono text-teal-600 dark:text-teal-400 tabular-nums">
+                      <td className="py-2.5 px-2.5 text-right font-mono text-teal-600 dark:text-teal-400 tabular-nums">
                         {agentMatrixTotals.totalInterested.toLocaleString('en-IN')}
                       </td>
-                      <td className="py-2 px-2 text-right font-mono text-emerald-600 dark:text-emerald-400 tabular-nums">
+                      <td className="py-2.5 px-2.5 text-right font-mono text-emerald-600 dark:text-emerald-400 tabular-nums">
                         {agentMatrixTotals.totalConverted.toLocaleString('en-IN')}
                       </td>
-                      <td className="py-2 px-2 text-right font-mono tabular-nums">
+                      <td className="py-2.5 px-2.5 text-right font-mono tabular-nums">
                         {agentMatrixTotals.totalRemarksLogged.toLocaleString('en-IN')}
                       </td>
-                      <td className="py-2 px-2.5 text-center font-mono text-emerald-600 dark:text-emerald-400 tabular-nums">
+                      <td className="py-2.5 px-3 text-center font-mono text-emerald-600 dark:text-emerald-400 tabular-nums">
                         {agentMatrixTotals.convPct}%
                       </td>
                     </tr>
@@ -1130,25 +1130,25 @@ export default function LeadsAnalyticsPage() {
                 No lead status records found
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
-                <div className="md:col-span-5 h-[220px]">
-                  <ModernDonutChart
-                    labels={byStatus.map((s) => s.status)}
-                    series={byStatus.map((s) => s.total)}
+              <div className="space-y-3">
+                <div className="h-[195px] w-full">
+                  <ModernBarChart
+                    categories={byStatus.map((s) => s.status)}
+                    series={[{ name: 'Leads', data: byStatus.map((s) => s.total) }]}
                     colors={byStatus.map((s) => s.color)}
-                    centerValue={totalLeads.toLocaleString('en-IN')}
-                    centerLabel="TOTAL LEADS"
-                    height={220}
+                    showLegend={false}
+                    xLabelFontSize="10px"
+                    height={195}
                   />
                 </div>
 
-                <div className="md:col-span-7 overflow-x-auto max-h-[245px] overflow-y-auto rounded-lg border border-border/60">
+                <div className="overflow-x-auto max-h-[210px] overflow-y-auto rounded-lg border border-border/60">
                   <table className="w-full text-xs text-left border-collapse">
                     <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800 border-b border-border/80 text-[11px] uppercase tracking-wider text-muted-foreground z-10 whitespace-nowrap">
                       <tr>
                         <th className="py-2 px-2.5 font-semibold">Lead Status</th>
                         <th className="py-2 px-2 text-right font-semibold">Leads</th>
-                        <th className="py-2 px-2 font-semibold w-[110px]">Share %</th>
+                        <th className="py-2 px-2 font-semibold w-[130px]">Share %</th>
                         <th className="py-2 px-2.5 text-right font-semibold">Remarked</th>
                       </tr>
                     </thead>
@@ -1432,6 +1432,7 @@ export default function LeadsAnalyticsPage() {
                     { name: 'Total Leads', data: byHour.map((h) => h.total), color: '#5d66f7' },
                     { name: 'Leads Worked', data: byHour.map((h) => h.worked), color: '#0ea5e9' },
                   ]}
+                  xLabelFontSize="9.5px"
                   height={210}
                 />
               </div>

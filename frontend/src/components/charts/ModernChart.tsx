@@ -167,6 +167,7 @@ export function ModernBarChart({
   yTickFormatter,
   tooltipValueFormatter,
   colors,
+  xLabelFontSize = '11px',
   height = '100%',
   columnWidth,
 }: {
@@ -182,18 +183,19 @@ export function ModernBarChart({
   yTickFormatter?: (val: number) => string;
   tooltipValueFormatter?: (val: number, seriesName: string) => string;
   colors?: string[];
+  xLabelFontSize?: string;
   height?: number | string;
   columnWidth?: string;
 }) {
   const isDark = useIsDarkTheme();
-  const useDistributed = intensityShading && series.length === 1;
+  const useDistributed = (intensityShading || Boolean(colors && colors.length > 0)) && series.length === 1;
 
   const palette = useMemo(() => {
-    if (useDistributed) {
+    if (intensityShading && series.length === 1) {
       return computeIntensityColors(series[0]?.data || [], intensityRgb);
     }
     return colors || series.map((s) => s.color || '#5d66f7');
-  }, [useDistributed, series, intensityRgb, colors]);
+  }, [intensityShading, series, intensityRgb, colors]);
 
   const numericHeight = typeof height === 'number' ? height : undefined;
   const showCustomLegend = showLegend && series.length > 1 && !useDistributed;
@@ -249,16 +251,21 @@ export function ModernBarChart({
         labels: {
           style: {
             colors: isDark ? '#94a3b8' : '#64748b',
-            fontSize: '11px',
+            fontSize: xLabelFontSize,
             fontWeight: 500,
           },
-          trim: true,
+          trim: !horizontal,
           maxHeight: 42,
+          formatter: horizontal
+            ? (val: string) => {
+                const n = Number(val);
+                return Number.isFinite(n) ? (Number.isInteger(n) ? n.toLocaleString('en-IN') : String(Math.round(n * 10) / 10)) : String(val ?? '');
+              }
+            : undefined,
         },
       },
       yaxis: {
-        min: 0,
-        forceNiceScale: true,
+        ...(horizontal ? {} : { min: 0, forceNiceScale: true }),
         axisBorder: { show: false },
         axisTicks: { show: false },
         labels: {
@@ -267,13 +274,14 @@ export function ModernBarChart({
             fontSize: '11px',
             fontWeight: 500,
           },
-          maxWidth: horizontal ? 150 : 62,
-          formatter: (val: number) =>
-            !horizontal && yTickFormatter
-              ? yTickFormatter(val)
-              : Number.isInteger(val)
-              ? val.toLocaleString('en-IN')
-              : String(Math.round(val * 10) / 10),
+          maxWidth: horizontal ? 175 : 62,
+          formatter: (val: any) => {
+            if (horizontal) return String(val ?? '');
+            const n = Number(val);
+            if (!Number.isFinite(n)) return String(val ?? '');
+            if (yTickFormatter) return yTickFormatter(n);
+            return Number.isInteger(n) ? n.toLocaleString('en-IN') : String(Math.round(n * 10) / 10);
+          },
         },
       },
       legend: { show: false },
@@ -338,6 +346,7 @@ export function ModernBarChart({
       series,
       yTickFormatter,
       tooltipValueFormatter,
+      xLabelFontSize,
       columnWidth,
       intensityRgb,
     ]
@@ -477,6 +486,7 @@ export function ModernAreaChart({
   yTickFormatter,
   tooltipValueFormatter,
   colors,
+  xLabelFontSize = '11px',
   height = '100%',
 }: {
   categories: string[];
@@ -485,6 +495,7 @@ export function ModernAreaChart({
   yTickFormatter?: (val: number) => string;
   tooltipValueFormatter?: (val: number, seriesName: string) => string;
   colors?: string[];
+  xLabelFontSize?: string;
   height?: number | string;
 }) {
   const isDark = useIsDarkTheme();
@@ -532,7 +543,7 @@ export function ModernAreaChart({
         labels: {
           style: {
             colors: isDark ? '#94a3b8' : '#64748b',
-            fontSize: '11px',
+            fontSize: xLabelFontSize,
             fontWeight: 500,
           },
           trim: true,
@@ -634,6 +645,7 @@ export function ModernComboChart({
   showLegend = true,
   yTickFormatter,
   tooltipValueFormatter,
+  xLabelFontSize = '11px',
   height = '100%',
 }: {
   categories: string[];
@@ -641,6 +653,7 @@ export function ModernComboChart({
   showLegend?: boolean;
   yTickFormatter?: (val: number) => string;
   tooltipValueFormatter?: (val: number, seriesName: string) => string;
+  xLabelFontSize?: string;
   height?: number | string;
 }) {
   const isDark = useIsDarkTheme();
@@ -689,7 +702,7 @@ export function ModernComboChart({
         labels: {
           style: {
             colors: isDark ? '#94a3b8' : '#64748b',
-            fontSize: '11px',
+            fontSize: xLabelFontSize,
             fontWeight: 500,
           },
           trim: true,
@@ -750,7 +763,7 @@ export function ModernComboChart({
       },
       chart: { type: 'line' },
     }),
-    [isDark, palette, categories, series, yTickFormatter, tooltipValueFormatter]
+    [isDark, palette, categories, series, yTickFormatter, tooltipValueFormatter, xLabelFontSize]
   );
 
   const apexSeries = useMemo(
