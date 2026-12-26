@@ -1,15 +1,31 @@
-import { Router } from 'express';
-import { Request, Response } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
 import { roleRepository } from '../repositories/role.repository';
 import { authService } from '../services/auth.service';
 import { ensureAllPaymentsPermissions } from '../config/allPaymentsPermissions';
 import { ensureExternalCrmPermissions } from '../config/externalCrmPermissions';
+import { ensureDemoSchema } from '../config/demoSchema';
+import { ensureFutureUpdatesSchema } from '../config/futureUpdatesSchema';
 import { getPool, sql } from '../config/database';
 import { requirePermission } from '../middleware/permission.middleware';
 import { sendSuccess, sendError } from '../utils/response';
 import { z } from 'zod';
 
 const router = Router();
+
+/**
+ * Allows reading permission catalogs/defaults for Super Admin, Admin, or users permitted to create/edit/manage agents.
+ */
+function requirePermissionCatalogAccess(req: Request, res: Response, next: NextFunction) {
+  if (!req.user) {
+    sendError(res, 'Authentication required', 401);
+    return;
+  }
+  if (req.user.roleName === 'Super Admin' || req.user.roleName === 'Admin') {
+    next();
+    return;
+  }
+  return requirePermission('users', 'all', 'edit')(req, res, next);
+}
 
 // Get all roles
 router.get('/', (req: Request, res: Response) => {
@@ -19,9 +35,14 @@ router.get('/', (req: Request, res: Response) => {
 });
 
 // Get all permissions
-router.get('/permissions', requirePermission('users', 'permissions', 'view'), async (_req: Request, res: Response) => {
+router.get('/permissions', requirePermissionCatalogAccess, async (_req: Request, res: Response) => {
   try {
-    await Promise.all([ensureAllPaymentsPermissions(), ensureExternalCrmPermissions()]);
+    await Promise.all([
+      ensureAllPaymentsPermissions(),
+      ensureExternalCrmPermissions(),
+      ensureDemoSchema(),
+      ensureFutureUpdatesSchema(),
+    ]);
     const perms = await roleRepository.getAllPermissions();
     sendSuccess(res, perms);
   } catch (err) {
@@ -30,9 +51,14 @@ router.get('/permissions', requirePermission('users', 'permissions', 'view'), as
 });
 
 // Get permission matrix
-router.get('/matrix', requirePermission('users', 'permissions', 'view'), async (req: Request, res: Response) => {
+router.get('/matrix', requirePermissionCatalogAccess, async (_req: Request, res: Response) => {
   try {
-    await Promise.all([ensureAllPaymentsPermissions(), ensureExternalCrmPermissions()]);
+    await Promise.all([
+      ensureAllPaymentsPermissions(),
+      ensureExternalCrmPermissions(),
+      ensureDemoSchema(),
+      ensureFutureUpdatesSchema(),
+    ]);
     const matrix = await roleRepository.getFullPermissionMatrix();
     sendSuccess(res, matrix);
   } catch (err) {
@@ -41,7 +67,7 @@ router.get('/matrix', requirePermission('users', 'permissions', 'view'), async (
 });
 
 // Get role permissions
-router.get('/:roleId/permissions', requirePermission('users', 'permissions', 'view'), async (req: Request, res: Response) => {
+router.get('/:roleId/permissions', requirePermissionCatalogAccess, async (req: Request, res: Response) => {
   try {
     const perms = await roleRepository.getRolePermissions(req.params.roleId);
     sendSuccess(res, perms);
@@ -136,6 +162,43 @@ router.post('/users/:userId/overrides', requirePermission('users', 'permissions'
     // Clear the user's permission cache
     await authService.clearPermissionCache(req.params.userId);
     sendSuccess(res, null, 'Permission override applied');
+  } catch (err) {
+    sendError(res, (err as Error).message, 500);
+  }
+});
+
+// Bulk update user permission overrides (granted: true/false sets override; null removes override -> inherit role default)
+const bulkOverrideSchema = z.object({
+  overrides: z.array(z.object({
+    permissionId: z.string().uuid(),
+    granted: z.boolean().nullable(),
+  })),
+});
+
+router.put('/users/:userId/overrides/bulk', requirePermission('users', 'permissions', 'edit'), async (req: Request, res: Response) => {
+  if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
+  const parsed = bulkOverrideSchema.safeParse(req.body);
+  if (!parsed.success) {
+    sendError(res, 'Validation failed', 400);
+    return;
+  }
+
+  try {
+    for (const item of parsed.data.overrides) {
+      if (item.granted === null) {
+        await roleRepository.removeUserPermissionOverride(req.params.userId, item.permissionId);
+      } else {
+        await roleRepository.setUserPermissionOverride(
+          req.params.userId,
+          item.permissionId,
+          item.granted,
+          req.user.userId,
+          'Updated via Roles & Permissions Matrix'
+        );
+      }
+    }
+    await authService.clearPermissionCache(req.params.userId);
+    sendSuccess(res, null, 'Agent permissions updated successfully');
   } catch (err) {
     sendError(res, (err as Error).message, 500);
   }

@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -87,6 +87,7 @@ export default function ExternalUserDetailPage() {
   const [devices, setDevices] = useState<any[]>([]);
   const [analytics, setAnalytics] = useState<any>(null);
   const [recentLogs, setRecentLogs] = useState<any[]>([]);
+  const router = useRouter();
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -273,17 +274,22 @@ export default function ExternalUserDetailPage() {
             backgroundSize: '16px 16px, 100% 100%',
           }}
         >
-          <Link href="/ac-users">
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className="h-8 px-3 text-xs font-semibold text-white bg-white/15 hover:bg-white/25 hover:text-white gap-1.5"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Back to Users
-            </Button>
-          </Link>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              let target = '/ac-users';
+              try {
+                target = sessionStorage.getItem('ac_users_return_url') || '/ac-users';
+              } catch {}
+              router.push(target);
+            }}
+            className="h-8 px-3 text-xs font-semibold text-white bg-white/15 hover:bg-white/25 hover:text-white gap-1.5"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Back to Users
+          </Button>
           <span className="text-[11px] font-bold tracking-[0.14em] uppercase text-white/90">
             USER PROFILE &amp; TELEMETRY
           </span>

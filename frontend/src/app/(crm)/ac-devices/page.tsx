@@ -16,6 +16,7 @@ import { LoadingSpinner } from '@/components/shared/LoadingSpinner';
 import { AccessRestrictedCard } from '@/components/external/AccessRestrictedCard';
 import { copyToClipboard, formatIstDateTimeParts } from '@/components/external/externalFormat';
 import { useAuth } from '@/contexts/AuthContext';
+import { usePersistedTableScroll, useUrlPageState } from '@/hooks/useUrlPageState';
 import api from '@/services/api';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
@@ -101,8 +102,21 @@ function DevicesContent() {
 
   const [devices, setDevices] = useState<ExternalDeviceRecord[]>([]);
   const [stats, setStats] = useState<DeviceStatsData | null>(null);
-  const [page, setPage] = useState<number>(1);
-  const [pageSize, setPageSize] = useState<number>(20);
+  const { pagination, setPagination, urlReady } = useUrlPageState(20, 'pageSize');
+  const page = pagination.page;
+  const pageSize = pagination.limit;
+  const setPage = useCallback(
+    (val: number | ((p: number) => number)) =>
+      setPagination((prev) => ({
+        ...prev,
+        page: typeof val === 'function' ? val(prev.page) : val,
+      })),
+    [setPagination]
+  );
+  const setPageSize = useCallback(
+    (val: number) => setPagination((prev) => ({ ...prev, limit: val })),
+    [setPagination]
+  );
   const [totalPages, setTotalPages] = useState<number>(1);
   const [totalRecords, setTotalRecords] = useState<number>(0);
 
@@ -124,6 +138,7 @@ function DevicesContent() {
   const [updatingRoleId, setUpdatingRoleId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ExternalDeviceRecord | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const tableScrollRef = usePersistedTableScroll('ac-devices', page, !isLoading && devices.length > 0);
 
   const fetchStats = useCallback(async () => {
     if (authLoading || !canView) return;
@@ -137,9 +152,9 @@ function DevicesContent() {
     }
   }, [authLoading, canView]);
 
-  const fetchDevices = useCallback(async () => {
-    if (authLoading || !canView) return;
-    setIsLoading(true);
+  const fetchDevices = useCallback(async (opts?: { silent?: boolean }) => {
+    if (authLoading || !canView || !urlReady) return;
+    if (!opts?.silent) setIsLoading(true);
     try {
       const params: Record<string, any> = { page, pageSize };
       if (appliedSearch.trim()) params.search = appliedSearch.trim();
@@ -159,9 +174,9 @@ function DevicesContent() {
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to load devices');
     } finally {
-      setIsLoading(false);
+      if (!opts?.silent) setIsLoading(false);
     }
-  }, [authLoading, canView, page, pageSize, appliedSearch, appVersionFilter, deviceTypeFilter, urlUserId, dateFrom, dateTo]);
+  }, [authLoading, canView, urlReady, page, pageSize, appliedSearch, appVersionFilter, deviceTypeFilter, urlUserId, dateFrom, dateTo]);
 
   useEffect(() => {
     fetchStats();
@@ -212,7 +227,7 @@ function DevicesContent() {
     try {
       const res = await api.patch(`/external-devices/${idStr}/type`, { deviceType: newType });
       toast.success(res.data?.message || `Device role updated to ${newType}`);
-      await fetchDevices();
+      await fetchDevices({ silent: true });
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to update device role');
     } finally {
@@ -226,7 +241,7 @@ function DevicesContent() {
       await api.delete(`/external-devices/${deleteTarget.DeviceID}`);
       toast.success('Device unlinked successfully');
       setDeleteTarget(null);
-      await Promise.all([fetchDevices(), fetchStats()]);
+      await Promise.all([fetchDevices({ silent: true }), fetchStats()]);
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to unlink device');
     }
@@ -622,7 +637,7 @@ function DevicesContent() {
           </div>
         )}
 
-        <div className="overflow-x-auto h-[calc(100vh-280px)] min-h-[460px] overflow-y-auto">
+        <div ref={tableScrollRef} className="overflow-x-auto h-[calc(100vh-195px)] min-h-[560px] overflow-y-auto">
           <table className="w-full text-[13px] text-left border-collapse">
             <thead className="sticky top-0 z-10 bg-slate-50/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-border/80 text-[11px] uppercase tracking-wider text-muted-foreground">
               <tr>

@@ -161,7 +161,7 @@ export default function CallRecordingsPage() {
   ];
 
   return (
-    <div className="space-y-6 pb-16">
+    <div className="space-y-4">
       <PageHeader
         title="Call Audio Recordings"
         subtitle="Play synchronized IVR call recordings"

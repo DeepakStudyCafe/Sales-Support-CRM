@@ -1,5 +1,5 @@
 import { generateAccessToken, generateRefreshToken, verifyAccessToken, verifyRefreshToken } from '../utils/jwt';
-import { hashPassword, comparePassword, hashToken, generateToken } from '../utils/crypto';
+import { hashPassword, comparePassword, hashToken, generateToken, encryptSecret, decryptSecret } from '../utils/crypto';
 
 describe('Authentication & Crypto Utilities', () => {
   describe('JWT Operations', () => {
@@ -64,6 +64,16 @@ describe('Authentication & Crypto Utilities', () => {
       const hash2 = hashToken(token);
       expect(hash1).toBe(hash2);
       expect(hash1.length).toBe(64); // SHA-256 = 64 hex chars
+    });
+
+    it('should encrypt and decrypt agent credential secrets cleanly and reject tampered data', () => {
+      const secret = 'AgentPass@2026!';
+      const encrypted = encryptSecret(secret);
+      expect(encrypted).not.toContain(secret);
+      expect(encrypted.split(':')).toHaveLength(3);
+      expect(decryptSecret(encrypted)).toBe(secret);
+      expect(decryptSecret(null)).toBeNull();
+      expect(decryptSecret('invalid-cipher')).toBeNull();
     });
   });
 });

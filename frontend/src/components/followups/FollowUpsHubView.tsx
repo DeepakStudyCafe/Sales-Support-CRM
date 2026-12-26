@@ -15,7 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { ExcelExportButton } from '@/components/shared/ExcelExportButton';
 import { QuickManageModal } from '@/components/shared/QuickManageModal';
 import { DEFAULT_LEAD_STATUSES, fetchLeadStatuses } from '@/lib/leadStatuses';
-import { PaginationMeta } from '@/types/api';
+import { useUrlPageState } from '@/hooks/useUrlPageState';
 import { formatDate } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
 import api from '@/services/api';
@@ -85,12 +85,7 @@ export function FollowUpsHubView({
     lockedFilter || 'all'
   );
   const [tasks, setTasks] = useState<any[]>([]);
-  const [pagination, setPagination] = useState<PaginationMeta>({
-    page: 1,
-    limit: 10,
-    total: 0,
-    totalPages: 1,
-  });
+  const { pagination, setPagination, urlReady, applyServerPagination } = useUrlPageState(10, 'limit');
   const [isLoading, setIsLoading] = useState(true);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [isAllFilteredSelected, setIsAllFilteredSelected] = useState(false);
@@ -220,8 +215,11 @@ export function FollowUpsHubView({
 
   const effectiveTab = lockedFilter || activeTab;
 
-  const fetchTasks = useCallback(async () => {
-    setIsLoading(true);
+  const fetchTasks = useCallback(async (opts?: { silent?: boolean }) => {
+    if (!urlReady) return;
+    if (!opts?.silent) {
+      setIsLoading(true);
+    }
     try {
       const params: any = {
         page: pagination.page,
@@ -243,7 +241,7 @@ export function FollowUpsHubView({
       ]);
       if (res.data?.success && res.data?.data) {
         setTasks(res.data.data);
-        if (res.data.pagination) setPagination(res.data.pagination);
+        if (res.data.pagination) applyServerPagination(res.data.pagination, { preservePage: opts?.silent });
       }
       if (statsRes?.data?.success && statsRes.data?.data) {
         const s = statsRes.data.data;
@@ -258,9 +256,12 @@ export function FollowUpsHubView({
     } catch {
       toast.error('Failed to load follow-ups');
     } finally {
-      setIsLoading(false);
+      if (!opts?.silent) {
+        setIsLoading(false);
+      }
     }
   }, [
+    urlReady,
     pagination.page,
     pagination.limit,
     effectiveTab,
@@ -270,6 +271,7 @@ export function FollowUpsHubView({
     sourceFilter,
     dateFrom,
     dateTo,
+    applyServerPagination,
   ]);
 
   useEffect(() => {
@@ -321,7 +323,7 @@ export function FollowUpsHubView({
         scheduledAt: '',
         assignedTo: '',
       });
-      fetchTasks();
+      fetchTasks({ silent: true });
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Failed to create task');
     } finally {
@@ -333,7 +335,7 @@ export function FollowUpsHubView({
     try {
       await api.patch(`/follow-ups/${id}/complete`);
       toast.success('Task marked as completed');
-      fetchTasks();
+      fetchTasks({ silent: true });
     } catch {
       toast.error('Failed to complete task');
     }
@@ -346,7 +348,7 @@ export function FollowUpsHubView({
       const res = await api.post(`/follow-ups/${row.id}/move-to-leads`);
       toast.success(res.data?.message || 'Lead removed from Follow-ups Hub and returned to Leads Hub');
       setSelectedIds((prev) => prev.filter((id) => id !== row.id));
-      fetchTasks();
+      fetchTasks({ silent: true });
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to move lead back to Leads Hub');
     } finally {
@@ -387,7 +389,7 @@ export function FollowUpsHubView({
       });
       toast.success(res.data?.message || `Marked ${selectedIds.length} tasks as completed.`);
       setSelectedIds([]);
-      fetchTasks();
+      fetchTasks({ silent: true });
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Failed to complete tasks');
     }
@@ -408,7 +410,7 @@ export function FollowUpsHubView({
       toast.success(res.data?.message || `Assigned ${selectedIds.length} tasks.`);
       setIsBulkAssignOpen(false);
       setSelectedIds([]);
-      fetchTasks();
+      fetchTasks({ silent: true });
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Failed to assign tasks');
     }
@@ -424,7 +426,7 @@ export function FollowUpsHubView({
       toast.success(res.data?.message || `Deleted ${selectedIds.length} tasks.`);
       setIsBulkDeleteOpen(false);
       setSelectedIds([]);
-      fetchTasks();
+      fetchTasks({ silent: true });
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Failed to delete tasks');
     }
@@ -861,7 +863,7 @@ export function FollowUpsHubView({
           setPagination((prev) => ({ ...prev, page: 1 }));
         }}
         searchPlaceholder="Search lead, phone, email, company or task..."
-        tableWrapperClassName="min-h-[540px] max-h-[calc(100vh-210px)] overflow-auto"
+        tableWrapperClassName="min-h-[600px] max-h-[calc(100vh-160px)] overflow-auto"
         selectedIds={selectedIds}
         onSelectChange={setSelectedIds}
         onSelectAllFiltered={handleSelectAllFiltered}
@@ -1208,7 +1210,7 @@ export function FollowUpsHubView({
           entityType="task"
           entity={quickManageTask}
           onSuccess={() => {
-            fetchTasks();
+            fetchTasks({ silent: true });
           }}
         />
       )}

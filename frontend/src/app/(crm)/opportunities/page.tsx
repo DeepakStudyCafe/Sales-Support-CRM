@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { PaginationMeta } from '@/types/api';
+import { useUrlPageState } from '@/hooks/useUrlPageState';
 import { formatDate, formatCurrency } from '@/lib/utils';
 import { Plus } from 'lucide-react';
 import api from '@/services/api';
@@ -18,12 +18,7 @@ import Link from 'next/link';
 
 export default function OpportunitiesPage() {
   const [opportunities, setOpportunities] = useState<any[]>([]);
-  const [pagination, setPagination] = useState<PaginationMeta>({
-    page: 1,
-    limit: 10,
-    total: 0,
-    totalPages: 1,
-  });
+  const { pagination, setPagination, urlReady, applyServerPagination } = useUrlPageState(10, 'limit');
   const [isLoading, setIsLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -35,8 +30,11 @@ export default function OpportunitiesPage() {
     expectedCloseDate: '',
   });
 
-  const fetchOpportunities = useCallback(async () => {
-    setIsLoading(true);
+  const fetchOpportunities = useCallback(async (opts?: { silent?: boolean }) => {
+    if (!urlReady) return;
+    if (!opts?.silent) {
+      setIsLoading(true);
+    }
     try {
       const res = await api.get('/opportunities', {
         params: {
@@ -46,14 +44,16 @@ export default function OpportunitiesPage() {
       });
       if (res.data.success && res.data.data) {
         setOpportunities(res.data.data);
-        if (res.data.pagination) setPagination(res.data.pagination);
+        if (res.data.pagination) applyServerPagination(res.data.pagination, { preservePage: opts?.silent });
       }
     } catch {
       toast.error('Failed to load opportunities');
     } finally {
-      setIsLoading(false);
+      if (!opts?.silent) {
+        setIsLoading(false);
+      }
     }
-  }, [pagination.page, pagination.limit]);
+  }, [urlReady, pagination.page, pagination.limit, applyServerPagination]);
 
   useEffect(() => {
     fetchOpportunities();
@@ -76,7 +76,7 @@ export default function OpportunitiesPage() {
         toast.success('Opportunity created');
         setModalOpen(false);
         setFormData({ title: '', value: '', stage: 'Prospecting', expectedCloseDate: '' });
-        fetchOpportunities();
+        fetchOpportunities({ silent: true });
       }
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to create opportunity');
@@ -129,7 +129,7 @@ export default function OpportunitiesPage() {
   ];
 
   return (
-    <div className="space-y-6 pb-16">
+    <div className="space-y-4">
       <PageHeader
         title="Sales Opportunities"
         subtitle="Track deals, values, and closing targets"

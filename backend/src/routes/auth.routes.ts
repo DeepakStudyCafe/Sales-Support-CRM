@@ -7,8 +7,6 @@ const router = Router();
 
 // Public routes (rate-limited)
 router.post('/login', authRateLimit, (req, res) => authController.login(req, res));
-router.post('/forgot-password', authRateLimit, (req, res) => authController.forgotPassword(req, res));
-router.post('/reset-password', authRateLimit, (req, res) => authController.resetPassword(req, res));
 router.post('/refresh', (req, res) => authController.refresh(req, res));
 
 // Protected routes

@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { StatusBadge } from '@/components/shared/StatusBadge';
 import { formatCurrency, formatDate } from '@/lib/utils';
-import { PaginationMeta } from '@/types/api';
+import { useUrlPageState } from '@/hooks/useUrlPageState';
 import { Plus, FileText, Trash2, AlertTriangle, RefreshCw } from 'lucide-react';
 import api from '@/services/api';
 import { toast } from 'sonner';
@@ -27,12 +27,7 @@ const QUOTE_STATUSES = ['Draft', 'Sent', 'Approved', 'Accepted', 'Rejected', 'Ex
 
 export default function QuotationsPage() {
   const [quotations, setQuotations] = useState<any[]>([]);
-  const [pagination, setPagination] = useState<PaginationMeta>({
-    page: 1,
-    limit: 10,
-    total: 0,
-    totalPages: 1,
-  });
+  const { pagination, setPagination, urlReady, applyServerPagination } = useUrlPageState(10, 'limit');
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState('all');
@@ -52,8 +47,11 @@ export default function QuotationsPage() {
   ]);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const fetchQuotations = useCallback(async () => {
-    setIsLoading(true);
+  const fetchQuotations = useCallback(async (opts?: { silent?: boolean }) => {
+    if (!urlReady) return;
+    if (!opts?.silent) {
+      setIsLoading(true);
+    }
     setLoadError(null);
     try {
       const res = await api.get('/quotations', {
@@ -66,16 +64,18 @@ export default function QuotationsPage() {
       });
       if (res.data?.success) {
         setQuotations(res.data.data || []);
-        if (res.data.pagination) setPagination(res.data.pagination);
+        if (res.data.pagination) applyServerPagination(res.data.pagination, { preservePage: opts?.silent });
       }
     } catch (err: any) {
       const msg = err?.response?.data?.message || 'Failed to load quotations';
       setLoadError(msg);
       toast.error(msg);
     } finally {
-      setIsLoading(false);
+      if (!opts?.silent) {
+        setIsLoading(false);
+      }
     }
-  }, [pagination.page, pagination.limit, statusFilter, searchQuery]);
+  }, [urlReady, pagination.page, pagination.limit, statusFilter, searchQuery, applyServerPagination]);
 
   useEffect(() => {
     fetchQuotations();
@@ -150,7 +150,7 @@ export default function QuotationsPage() {
       setValidUntil('');
       setNotes('');
       setItems([{ description: '', quantity: 1, unit_price: 0, discount_percent: 0 }]);
-      fetchQuotations();
+      fetchQuotations({ silent: true });
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to create quotation');
     } finally {
@@ -162,7 +162,7 @@ export default function QuotationsPage() {
     try {
       await api.patch(`/quotations/${id}/status`, { status });
       toast.success(`Quotation status updated to ${status}`);
-      fetchQuotations();
+      fetchQuotations({ silent: true });
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to update status');
     }
@@ -172,7 +172,7 @@ export default function QuotationsPage() {
     try {
       await api.delete(`/quotations/${id}`);
       toast.success('Quotation deleted');
-      fetchQuotations();
+      fetchQuotations({ silent: true });
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to delete quotation');
     }
@@ -255,7 +255,7 @@ export default function QuotationsPage() {
   ];
 
   return (
-    <div className="space-y-6 pb-16">
+    <div className="space-y-4">
       <PageHeader
         title="Quotations & Proposals"
         subtitle="Manage business quotations and approvals"
@@ -265,7 +265,7 @@ export default function QuotationsPage() {
         ]}
         actions={
           <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" onClick={fetchQuotations} disabled={isLoading}>
+            <Button variant="outline" size="sm" onClick={() => fetchQuotations()} disabled={isLoading}>
               <RefreshCw className={`h-3.5 w-3.5 mr-1.5 ${isLoading ? 'animate-spin' : ''}`} />
               Refresh
             </Button>
@@ -282,7 +282,7 @@ export default function QuotationsPage() {
             <AlertTriangle className="h-4 w-4 shrink-0" />
             <span>{loadError}</span>
           </div>
-          <Button variant="outline" size="sm" onClick={fetchQuotations}>Retry</Button>
+          <Button variant="outline" size="sm" onClick={() => fetchQuotations()}>Retry</Button>
         </div>
       )}
 

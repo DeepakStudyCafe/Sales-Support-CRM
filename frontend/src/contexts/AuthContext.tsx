@@ -117,11 +117,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // Strict security rule: non-superadmins NEVER have 'delete' action
     if (action === 'delete') return false;
 
+    if (action && submodule) {
+      const exactSub =
+        permissions.find((p) => p.module === module && p.submodule === submodule && p.action === action) ??
+        permissions.find((p) => p.module === module && p.submodule === submodule && p.action === 'all');
+      if (exactSub) return Boolean(exactSub.granted);
+    }
+
+    if (action) {
+      const modAll =
+        permissions.find((p) => p.module === module && (p.submodule === 'all' || !p.submodule) && p.action === action) ??
+        permissions.find((p) => p.module === module && (p.submodule === 'all' || !p.submodule) && p.action === 'all');
+      if (modAll) return Boolean(modAll.granted);
+    }
+
     return permissions.some((p) => {
       const matchModule = p.module === module || p.module === '*';
       const matchSub = !submodule || p.submodule === submodule || p.submodule === 'all' || !p.submodule;
       const matchAction = !action || p.action === action || p.action === 'all';
-      return matchModule && matchSub && matchAction && p.granted;
+      return matchModule && matchSub && matchAction && Boolean(p.granted);
     });
   };
 

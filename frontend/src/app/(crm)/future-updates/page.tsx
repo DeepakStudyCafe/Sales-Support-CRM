@@ -19,7 +19,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useAuth } from '@/contexts/AuthContext';
 import api from '@/services/api';
-import { PaginationMeta } from '@/types/api';
+import { useUrlPageState } from '@/hooks/useUrlPageState';
 import { toast } from 'sonner';
 import {
   Rocket,
@@ -74,12 +74,7 @@ export default function FutureUpdatesPage() {
     assignedNames: [],
     priorities: [],
   });
-  const [pagination, setPagination] = useState<PaginationMeta>({
-    page: 1,
-    limit: 15,
-    total: 0,
-    totalPages: 1,
-  });
+  const { pagination, setPagination, urlReady, applyServerPagination } = useUrlPageState(15, 'limit');
 
   // Filters
   const [datePreset, setDatePreset] = useState<DatePresetValue>('all');
@@ -101,8 +96,11 @@ export default function FutureUpdatesPage() {
   const [isBulkDeleteOpen, setIsBulkDeleteOpen] = useState<boolean>(false);
   const [isBulkDeleting, setIsBulkDeleting] = useState<boolean>(false);
 
-  const fetchUpdates = useCallback(async () => {
-    setIsLoading(true);
+  const fetchUpdates = useCallback(async (opts?: { silent?: boolean }) => {
+    if (!urlReady) return;
+    if (!opts?.silent) {
+      setIsLoading(true);
+    }
     try {
       const params: Record<string, any> = {
         page: pagination.page,
@@ -121,16 +119,19 @@ export default function FutureUpdatesPage() {
       const res = await api.get('/future-updates', { params });
       if (res.data?.success) {
         setUpdates(res.data.data || []);
-        if (res.data.pagination) setPagination(res.data.pagination);
+        if (res.data.pagination) applyServerPagination(res.data.pagination, { preservePage: opts?.silent });
         if (res.data.stats) setStats(res.data.stats);
         if (res.data.filterOptions) setFilterOptions(res.data.filterOptions);
       }
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to load Future Updates');
     } finally {
-      setIsLoading(false);
+      if (!opts?.silent) {
+        setIsLoading(false);
+      }
     }
   }, [
+    urlReady,
     pagination.page,
     pagination.limit,
     sortBy,
@@ -142,6 +143,7 @@ export default function FutureUpdatesPage() {
     priorityFilter,
     dateFrom,
     dateTo,
+    applyServerPagination,
   ]);
 
   useEffect(() => {
@@ -167,7 +169,7 @@ export default function FutureUpdatesPage() {
       await api.delete(`/future-updates/${deleteId}`);
       toast.success('Future Update deleted successfully');
       setDeleteId(null);
-      fetchUpdates();
+      fetchUpdates({ silent: true });
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to delete record');
     } finally {
@@ -186,7 +188,7 @@ export default function FutureUpdatesPage() {
       });
       toast.success(`Updated ${selectedIds.length} item(s) to ${status}`);
       setSelectedIds([]);
-      fetchUpdates();
+      fetchUpdates({ silent: true });
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Bulk status update failed');
     }
@@ -204,7 +206,7 @@ export default function FutureUpdatesPage() {
       toast.success(`Deleted ${selectedIds.length} item(s) successfully`);
       setSelectedIds([]);
       setIsBulkDeleteOpen(false);
-      fetchUpdates();
+      fetchUpdates({ silent: true });
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Bulk delete failed');
     } finally {
@@ -297,7 +299,15 @@ export default function FutureUpdatesPage() {
       cell: (row) => (
         <div className="flex items-center gap-1 whitespace-nowrap">
           {canEdit && (
-            <Link href={`/future-updates/create?id=${row.id}`} title="Edit Update">
+            <Link
+              href={`/future-updates/create?id=${row.id}`}
+              title="Edit Update"
+              onClick={() => {
+                try {
+                  sessionStorage.setItem('future_updates_return_url', window.location.pathname + window.location.search);
+                } catch {}
+              }}
+            >
               <Button
                 size="icon"
                 variant="ghost"
@@ -583,7 +593,7 @@ export default function FutureUpdatesPage() {
           title: 'No Future Updates Found',
           description: 'Upload an Excel sheet or click "Add Future Update" to create your first entry.',
         }}
-        tableWrapperClassName="min-h-[540px] max-h-[calc(100vh-210px)] overflow-auto"
+        tableWrapperClassName="min-h-[620px] max-h-[calc(100vh-155px)] overflow-auto"
       />
 
       {/* Bulk Excel Import Modal (includes Download Template step inside modal) */}
@@ -592,7 +602,7 @@ export default function FutureUpdatesPage() {
         onClose={() => setIsImportModalOpen(false)}
         module="future-updates"
         title="Upload Future Updates via Excel"
-        onSuccess={fetchUpdates}
+        onSuccess={() => fetchUpdates({ silent: true })}
       />
 
       {/* Single Delete Confirmation */}

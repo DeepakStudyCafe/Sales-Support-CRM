@@ -27,6 +27,7 @@ import {
   getInitials,
 } from '@/components/external/externalFormat';
 import { useAuth } from '@/contexts/AuthContext';
+import { useUrlPageState } from '@/hooks/useUrlPageState';
 import api from '@/services/api';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
@@ -82,8 +83,21 @@ export default function TallyEnquirePage() {
   const [sortOrder, setSortOrder] = useState<'newest' | 'oldest' | 'name_asc' | 'city_asc'>('newest');
   const [dateFrom, setDateFrom] = useState<string>('');
   const [dateTo, setDateTo] = useState<string>('');
-  const [page, setPage] = useState<number>(1);
-  const [pageSize, setPageSize] = useState<number>(20);
+  const { pagination, setPagination } = useUrlPageState(20, 'pageSize');
+  const page = pagination.page;
+  const pageSize = pagination.limit;
+  const setPage = useCallback(
+    (val: number | ((p: number) => number)) =>
+      setPagination((prev) => ({
+        ...prev,
+        page: typeof val === 'function' ? val(prev.page) : val,
+      })),
+    [setPagination]
+  );
+  const setPageSize = useCallback(
+    (val: number) => setPagination((prev) => ({ ...prev, limit: val })),
+    [setPagination]
+  );
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   // Update Modal state
@@ -95,9 +109,9 @@ export default function TallyEnquirePage() {
   // Delete Confirm state
   const [deleteTarget, setDeleteTarget] = useState<TallyInquiryRecord | null>(null);
 
-  const fetchInquiries = useCallback(async () => {
+  const fetchInquiries = useCallback(async (opts?: { silent?: boolean }) => {
     if (authLoading || !canView) return;
-    setIsLoading(true);
+    if (!opts?.silent) setIsLoading(true);
     try {
       const res = await api.get('/external-inquiries/tally-partner');
       if (res.data?.success) {
@@ -106,7 +120,7 @@ export default function TallyEnquirePage() {
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to load Tally inquiries');
     } finally {
-      setIsLoading(false);
+      if (!opts?.silent) setIsLoading(false);
     }
   }, [authLoading, canView]);
 
@@ -199,7 +213,7 @@ export default function TallyEnquirePage() {
       });
       toast.success('Tally inquiry updated');
       setEditingRow(null);
-      await fetchInquiries();
+      await fetchInquiries({ silent: true });
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to update inquiry');
     } finally {
@@ -213,7 +227,7 @@ export default function TallyEnquirePage() {
       await api.delete(`/external-inquiries/tally-partner/${deleteTarget.InquiryID}`);
       toast.success('Tally inquiry deleted');
       setDeleteTarget(null);
-      await fetchInquiries();
+      await fetchInquiries({ silent: true });
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to delete inquiry');
     }
@@ -240,7 +254,7 @@ export default function TallyEnquirePage() {
         subtitle="Manage Tally Partner inquiries, contact follow-ups, and response notes"
         breadcrumbs={[{ label: 'Tally Enquire' }]}
         actions={
-          <Button type="button" variant="outline" size="sm" onClick={fetchInquiries} className="h-9 gap-1.5 text-xs">
+          <Button type="button" variant="outline" size="sm" onClick={() => fetchInquiries()} className="h-9 gap-1.5 text-xs">
             <RefreshCw className={cn('h-3.5 w-3.5', isLoading && 'animate-spin')} />
             Refresh
           </Button>
@@ -383,7 +397,7 @@ export default function TallyEnquirePage() {
           </div>
         )}
 
-        <div className="overflow-x-auto h-[calc(100vh-300px)] min-h-[440px] overflow-y-auto">
+        <div className="overflow-x-auto h-[calc(100vh-200px)] min-h-[560px] overflow-y-auto">
           <table className="w-full text-[13px] text-left border-collapse">
             <thead className="sticky top-0 z-10 bg-slate-50/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-border/80 text-[11px] uppercase tracking-wider text-muted-foreground">
               <tr>

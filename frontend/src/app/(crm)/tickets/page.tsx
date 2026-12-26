@@ -11,7 +11,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { Label } from '@/components/ui/label';
 import { ExcelImportModal } from '@/components/shared/ExcelImportModal';
 import { ExcelExportButton } from '@/components/shared/ExcelExportButton';
-import { PaginationMeta } from '@/types/api';
+import { useUrlPageState } from '@/hooks/useUrlPageState';
 import { formatDate } from '@/lib/utils';
 import {
   Plus,
@@ -54,12 +54,7 @@ function TicketsPageContent() {
   const [activeTab, setActiveTab] = useState<TicketTab>(tabParam || 'all');
 
   const [tickets, setTickets] = useState<any[]>([]);
-  const [pagination, setPagination] = useState<PaginationMeta>({
-    page: 1,
-    limit: 10,
-    total: 0,
-    totalPages: 1,
-  });
+  const { pagination, setPagination, urlReady, applyServerPagination } = useUrlPageState(10, 'limit');
   const [isLoading, setIsLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('all');
   const [priorityFilter, setPriorityFilter] = useState('all');
@@ -98,12 +93,14 @@ function TicketsPageContent() {
     }).catch(() => {});
   }, []);
 
-  const fetchTickets = useCallback(async () => {
-    if (['create', 'categories', 'sla'].includes(activeTab)) {
+  const fetchTickets = useCallback(async (opts?: { silent?: boolean }) => {
+    if (!urlReady || ['create', 'categories', 'sla'].includes(activeTab)) {
       return;
     }
 
-    setIsLoading(true);
+    if (!opts?.silent) {
+      setIsLoading(true);
+    }
     try {
       const params: any = {
         page: pagination.page,
@@ -128,7 +125,6 @@ function TicketsPageContent() {
       if (res.data.success && res.data.data) {
         let ticketData = res.data.data;
 
-        // If activeTab is escalations, filter overdue or Urgent/Critical pending tickets
         if (activeTab === 'escalations') {
           const now = new Date();
           ticketData = ticketData.filter((t: any) => {
@@ -142,22 +138,27 @@ function TicketsPageContent() {
         setTickets(ticketData);
         if (res.data.pagination) {
           if (activeTab === 'escalations') {
-            setPagination({
-              ...res.data.pagination,
-              total: ticketData.length,
-              totalPages: Math.max(1, Math.ceil(ticketData.length / pagination.limit)),
-            });
+            applyServerPagination(
+              {
+                ...res.data.pagination,
+                total: ticketData.length,
+                totalPages: Math.max(1, Math.ceil(ticketData.length / pagination.limit)),
+              },
+              { preservePage: opts?.silent }
+            );
           } else {
-            setPagination(res.data.pagination);
+            applyServerPagination(res.data.pagination, { preservePage: opts?.silent });
           }
         }
       }
     } catch {
       toast.error('Failed to load tickets');
     } finally {
-      setIsLoading(false);
+      if (!opts?.silent) {
+        setIsLoading(false);
+      }
     }
-  }, [pagination.page, pagination.limit, statusFilter, priorityFilter, agentFilter, searchQuery, activeTab, user?.id]);
+  }, [urlReady, pagination.page, pagination.limit, statusFilter, priorityFilter, agentFilter, searchQuery, activeTab, user?.id, applyServerPagination]);
 
   useEffect(() => {
     fetchTickets();
@@ -179,7 +180,7 @@ function TicketsPageContent() {
       toast.success(res.data?.message || `Assigned ${selectedIds.length} tickets.`);
       setIsBulkAssignOpen(false);
       setSelectedIds([]);
-      fetchTickets();
+      fetchTickets({ silent: true });
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Failed to assign tickets');
     }
@@ -196,7 +197,7 @@ function TicketsPageContent() {
       toast.success(res.data?.message || `Updated status for ${selectedIds.length} tickets.`);
       setIsBulkStatusOpen(false);
       setSelectedIds([]);
-      fetchTickets();
+      fetchTickets({ silent: true });
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Failed to update ticket status');
     }
@@ -211,7 +212,7 @@ function TicketsPageContent() {
       });
       toast.success(res.data?.message || `Escalated ${selectedIds.length} tickets to Critical SLA.`);
       setSelectedIds([]);
-      fetchTickets();
+      fetchTickets({ silent: true });
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Failed to escalate tickets');
     }
@@ -371,7 +372,7 @@ function TicketsPageContent() {
   ];
 
   return (
-    <div className="space-y-6 pb-16">
+    <div className="space-y-4">
       <PageHeader
         title="Support Tickets Hub"
         subtitle="Manage support tickets and SLA resolution"
@@ -617,7 +618,7 @@ function TicketsPageContent() {
         onClose={() => setIsImportModalOpen(false)}
         module="tickets"
         onSuccess={() => {
-          fetchTickets();
+          fetchTickets({ silent: true });
           toast.success('Tickets imported successfully!');
         }}
       />
@@ -704,7 +705,7 @@ function TicketsPageContent() {
           entityType="ticket"
           entity={quickManageTicket}
           onSuccess={() => {
-            fetchTickets();
+            fetchTickets({ silent: true });
           }}
         />
       )}

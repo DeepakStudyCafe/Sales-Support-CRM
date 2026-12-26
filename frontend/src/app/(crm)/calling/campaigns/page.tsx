@@ -359,7 +359,7 @@ export default function CallingCampaignsPage() {
   ];
 
   return (
-    <div className="space-y-6 pb-16">
+    <div className="space-y-4">
       <PageHeader
         title="Calling Campaigns & Progressive Dialing"
         subtitle="Outbound dialing campaigns and conversion"

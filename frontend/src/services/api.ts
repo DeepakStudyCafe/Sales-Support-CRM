@@ -99,8 +99,6 @@ api.interceptors.response.use(
     const reqUrl = String(originalRequest?.url || '');
     const isAuthEndpoint =
       reqUrl.includes('/auth/login') ||
-      reqUrl.includes('/auth/reset-password') ||
-      reqUrl.includes('/auth/forgot-password') ||
       reqUrl.includes('/auth/refresh');
 
     if (error.response?.status === 401 && !originalRequest._retry && !isAuthEndpoint) {

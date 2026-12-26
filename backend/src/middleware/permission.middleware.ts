@@ -31,13 +31,15 @@ async function fetchUserPermissionsFromDB(userId: string): Promise<UserPermissio
         END AS granted
       FROM users u
       JOIN roles r ON u.role_id = r.id
-      LEFT JOIN role_permissions rp ON rp.role_id = r.id
-      LEFT JOIN permissions p ON p.id = rp.permission_id
+      CROSS JOIN permissions p
+      LEFT JOIN role_permissions rp
+        ON rp.role_id = r.id AND rp.permission_id = p.id
       LEFT JOIN user_permissions up
         ON up.user_id = u.id AND up.permission_id = p.id
       WHERE u.id = @userId
         AND u.deleted_at IS NULL
         AND u.is_active = 1
+        AND (up.granted IS NOT NULL OR rp.granted IS NOT NULL)
       ORDER BY p.module, p.submodule, p.action
     `);
 
@@ -104,13 +106,21 @@ export function requirePermission(module: string, submodule: string, action: str
         await setCachedPermissions(userId, permissions);
       }
 
-      const hasPermission = permissions.some(
+      const exactMatch = permissions.find(
         (p) =>
           p.module === module &&
-          (p.submodule === submodule || p.submodule === null || submodule === '*') &&
-          (p.action === action || p.action === '*') &&
-          p.granted === true
+          p.submodule === submodule &&
+          (p.action === action || p.action === '*')
       );
+      const hasPermission = exactMatch
+        ? Boolean(exactMatch.granted)
+        : permissions.some(
+            (p) =>
+              p.module === module &&
+              (p.submodule === 'all' || p.submodule === null || submodule === '*') &&
+              (p.action === action || p.action === '*') &&
+              Boolean(p.granted)
+          );
 
       if (!hasPermission) {
         logger.warn('Permission denied', {

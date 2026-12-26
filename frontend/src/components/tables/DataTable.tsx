@@ -120,6 +120,70 @@ export function DataTable<T extends Record<string, any>>({
 
   const debouncedSearch = useDebounce(internalSearch, 400);
 
+  const internalWrapperRef = React.useRef<HTMLDivElement | null>(null);
+  const pendingScrollRestoreRef = React.useRef<number | null>(null);
+
+  const assignWrapperRef = React.useCallback(
+    (node: HTMLDivElement | null) => {
+      internalWrapperRef.current = node;
+      if (typeof tableWrapperRef === 'function') {
+        tableWrapperRef(node);
+      } else if (tableWrapperRef && typeof tableWrapperRef === 'object') {
+        (tableWrapperRef as React.MutableRefObject<HTMLDivElement | null>).current = node;
+      }
+    },
+    [tableWrapperRef]
+  );
+
+  // Restore saved scroll position once after mount when returning from a subpage
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const urlPage = Math.max(
+        1,
+        Number(new URLSearchParams(window.location.search).get('page') || pagination.page || 1) || 1
+      );
+      const key = `crm_dt_scroll:${window.location.pathname}:p${urlPage}`;
+      const saved = sessionStorage.getItem(key);
+      if (saved !== null) {
+        const val = Number(saved);
+        if (Number.isFinite(val) && val > 0) {
+          pendingScrollRestoreRef.current = val;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  React.useEffect(() => {
+    const el = internalWrapperRef.current;
+    if (!el || typeof window === 'undefined') return;
+    const onScroll = () => {
+      try {
+        const key = `crm_dt_scroll:${window.location.pathname}:p${pagination.page}`;
+        sessionStorage.setItem(key, String(el.scrollTop));
+      } catch {
+        // ignore
+      }
+    };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    return () => el.removeEventListener('scroll', onScroll);
+  }, [pagination.page]);
+
+  React.useEffect(() => {
+    if (!isLoading && data.length > 0 && pendingScrollRestoreRef.current !== null && internalWrapperRef.current) {
+      const target = pendingScrollRestoreRef.current;
+      pendingScrollRestoreRef.current = null;
+      requestAnimationFrame(() => {
+        if (internalWrapperRef.current) {
+          internalWrapperRef.current.scrollTop = target;
+        }
+      });
+    }
+  }, [isLoading, data]);
+
   const effectivePageChange = onPageChange || pagination?.onPageChange || (() => {});
   const effectiveLimitChange = onLimitChange || pagination?.onLimitChange;
 
@@ -240,8 +304,8 @@ export function DataTable<T extends Record<string, any>>({
           </div>
         )}
         <Table
-          wrapperRef={tableWrapperRef}
-          wrapperClassName={tableWrapperClassName || 'max-h-[calc(100vh-300px)] overflow-auto'}
+          wrapperRef={assignWrapperRef}
+          wrapperClassName={tableWrapperClassName || 'min-h-[580px] max-h-[calc(100vh-170px)] overflow-auto'}
         >
           <TableHeader className="sticky top-0 z-20 bg-indigo-50/95 dark:bg-slate-900/95 backdrop-blur-xs shadow-[0_1px_0_0_hsl(var(--border))]">
             <TableRow>

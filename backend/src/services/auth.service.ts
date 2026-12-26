@@ -1,4 +1,4 @@
-import { hashPassword, comparePassword, generateToken } from '../utils/crypto';
+import { hashPassword, comparePassword, generateToken, encryptSecret } from '../utils/crypto';
 import { generateAccessToken, generateRefreshToken, verifyRefreshToken } from '../utils/jwt';
 import { userRepository } from '../repositories/user.repository';
 import { getRedis } from '../config/redis';
@@ -92,6 +92,13 @@ export class AuthService {
         failure_reason: 'Invalid password',
       });
       throw new Error('Invalid email or password');
+    }
+
+    // Backfill encrypted password vault on successful login for legacy accounts
+    if (!user.password_encrypted) {
+      await userRepository
+        .updateUser(user.id, { password_encrypted: encryptSecret(password) })
+        .catch(() => {});
     }
 
     // Generate tokens
@@ -209,7 +216,10 @@ export class AuthService {
     if (!valid) throw new Error('Current password is incorrect');
 
     const newHash = await hashPassword(newPassword);
-    await userRepository.updateUser(userId, { password_hash: newHash });
+    await userRepository.updateUser(userId, {
+      password_hash: newHash,
+      password_encrypted: encryptSecret(newPassword),
+    });
 
     // Invalidate all sessions
     await userRepository.deleteAllUserSessions(userId);
@@ -284,7 +294,10 @@ export class AuthService {
     if (!userId) throw new Error('Invalid or expired reset token');
 
     const newHash = await hashPassword(newPassword);
-    await userRepository.updateUser(userId, { password_hash: newHash });
+    await userRepository.updateUser(userId, {
+      password_hash: newHash,
+      password_encrypted: encryptSecret(newPassword),
+    });
     await userRepository.deleteAllUserSessions(userId);
     try {
       const redis = getRedis();

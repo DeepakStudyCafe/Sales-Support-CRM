@@ -33,7 +33,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       {/* Main Content Area */}
       <div className="flex flex-1 flex-col overflow-hidden min-w-0">
         <Header onToggleSidebar={handleToggleSidebar} />
-        <main className="flex-1 overflow-y-auto p-3 md:p-4 lg:p-5 scroll-smooth">
+        <main className="flex-1 overflow-y-auto px-3 pt-3 pb-1 md:px-4 md:pt-4 md:pb-1.5 lg:px-5 lg:pt-4 lg:pb-1.5 scroll-smooth">
           <div className="w-full animate-fade-in">{children}</div>
         </main>
         {/* <LiveCallWidget /> */}

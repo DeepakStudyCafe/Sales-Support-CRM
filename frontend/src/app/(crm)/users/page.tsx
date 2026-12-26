@@ -4,12 +4,10 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { DataTable, ColumnDef } from '@/components/tables/DataTable';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { ExcelExportButton } from '@/components/shared/ExcelExportButton';
-import { PaginationMeta } from '@/types/api';
+import { useUrlPageState } from '@/hooks/useUrlPageState';
 import { formatDate } from '@/lib/utils';
 import {
   Users,
@@ -17,17 +15,17 @@ import {
   KeyRound,
   UserCheck,
   UserX,
-  MoreVertical,
   Copy,
   Check,
-  Shield,
+  Phone,
   PhoneCall,
   FolderTree,
-  ShieldAlert,
   History,
   Trash2,
   Edit3,
   RefreshCw,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import api from '@/services/api';
 import Link from 'next/link';
@@ -44,12 +42,7 @@ export default function AllUsersPage() {
   const [deleteUserId, setDeleteUserId] = useState<string | null>(null);
   const [deleteUserName, setDeleteUserName] = useState<string>('');
   const [isDeletingUser, setIsDeletingUser] = useState(false);
-  const [pagination, setPagination] = useState<PaginationMeta>({
-    page: 1,
-    limit: 10,
-    total: 0,
-    totalPages: 1,
-  });
+  const { pagination, setPagination, urlReady, applyServerPagination } = useUrlPageState(10, 'limit');
   const [isLoading, setIsLoading] = useState(true);
   const [roleFilter, setRoleFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -57,16 +50,24 @@ export default function AllUsersPage() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [isAllFilteredSelected, setIsAllFilteredSelected] = useState(false);
 
-  // Reset Password Dialog state
-  const [resetDialogOpen, setResetDialogOpen] = useState(false);
-  const [selectedUser, setSelectedUser] = useState<any | null>(null);
-  const [tempPassword, setTempPassword] = useState<string | null>(null);
-  const [isResetting, setIsResetting] = useState(false);
   const [isSyncingIvr, setIsSyncingIvr] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [hiddenPwdRows, setHiddenPwdRows] = useState<Record<string, boolean>>({});
+  const [copiedPwdRowId, setCopiedPwdRowId] = useState<string | null>(null);
+  const [roleOptions, setRoleOptions] = useState<Array<{ id: string; name: string }>>([]);
 
-  const fetchUsers = useCallback(async () => {
-    setIsLoading(true);
+  useEffect(() => {
+    api.get('/roles').then((res) => {
+      if (res.data?.success && Array.isArray(res.data.data)) {
+        setRoleOptions(res.data.data);
+      }
+    }).catch(() => {});
+  }, []);
+
+  const fetchUsers = useCallback(async (opts?: { silent?: boolean }) => {
+    if (!urlReady) return;
+    if (!opts?.silent) {
+      setIsLoading(true);
+    }
     try {
       const res = await api.get('/users', {
         params: {
@@ -83,14 +84,16 @@ export default function AllUsersPage() {
           data = data.filter((u: any) => u.role_name === roleFilter);
         }
         setUsers(data);
-        if (res.data.pagination) setPagination(res.data.pagination);
+        if (res.data.pagination) applyServerPagination(res.data.pagination, { preservePage: opts?.silent });
       }
     } catch {
       toast.error('Failed to load users');
     } finally {
-      setIsLoading(false);
+      if (!opts?.silent) {
+        setIsLoading(false);
+      }
     }
-  }, [pagination.page, pagination.limit, searchQuery, statusFilter, roleFilter]);
+  }, [urlReady, pagination.page, pagination.limit, searchQuery, statusFilter, roleFilter, applyServerPagination]);
 
   useEffect(() => {
     fetchUsers();
@@ -132,7 +135,7 @@ export default function AllUsersPage() {
     try {
       await api.patch(`/users/${user.id}/status`, { isActive: !user.is_active });
       toast.success(`User ${user.is_active ? 'deactivated' : 'activated'} successfully`);
-      fetchUsers();
+      fetchUsers({ silent: true });
     } catch {
       toast.error('Failed to update user status');
     }
@@ -149,7 +152,7 @@ export default function AllUsersPage() {
       });
       toast.success(res.data?.message || `Updated status for ${selectedIds.length} users.`);
       setSelectedIds([]);
-      fetchUsers();
+      fetchUsers({ silent: true });
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Failed to update users');
     }
@@ -166,32 +169,6 @@ export default function AllUsersPage() {
     }
   };
 
-  const initiateResetPassword = (user: any) => {
-    setSelectedUser(user);
-    setTempPassword(null);
-    setCopied(false);
-    setResetDialogOpen(true);
-  };
-
-  const handleConfirmReset = async () => {
-    if (!selectedUser) return;
-    setIsResetting(true);
-    try {
-      const res = await api.post(`/users/${selectedUser.id}/reset-password`);
-      if (res.data.success && res.data.data?.temporaryPassword) {
-        setTempPassword(res.data.data.temporaryPassword);
-        toast.success(`Password reset for ${selectedUser.first_name}`);
-      } else {
-        toast.success('Temporary password generated and sent to user email');
-        setResetDialogOpen(false);
-      }
-    } catch {
-      toast.error('Failed to reset password');
-    } finally {
-      setIsResetting(false);
-    }
-  };
-
   const handleDeleteUser = async () => {
     if (!deleteUserId) return;
     setIsDeletingUser(true);
@@ -199,7 +176,7 @@ export default function AllUsersPage() {
       const res = await api.delete(`/users/${deleteUserId}`);
       toast.success(res.data?.message || 'User deleted successfully');
       setDeleteUserId(null);
-      fetchUsers();
+      fetchUsers({ silent: true });
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Failed to delete user');
     } finally {
@@ -207,28 +184,58 @@ export default function AllUsersPage() {
     }
   };
 
-  const copyToClipboard = () => {
-    if (tempPassword) {
-      navigator.clipboard.writeText(tempPassword);
-      setCopied(true);
-      toast.info('Password copied to clipboard');
-      setTimeout(() => setCopied(false), 2000);
-    }
+  const formatPhoneIndian10 = (phone?: string | null): string | null => {
+    if (!phone) return null;
+    const digits = String(phone).replace(/\D/g, '');
+    if (!digits) return null;
+    const tenDigits = digits.length >= 10 ? digits.slice(-10) : digits;
+    return `+91 ${tenDigits}`;
   };
 
-  const getRoleBadgeVariant = (role: string) => {
-    switch (role) {
-      case 'Super Admin':
-        return 'destructive';
-      case 'Admin':
-        return 'default';
-      case 'Sales':
-        return 'secondary';
-      case 'Support':
-        return 'outline';
-      default:
-        return 'secondary';
+  const getTeamBadgeClass = (teamLabel?: string | null, roleName?: string | null): string => {
+    if (roleName === 'Super Admin') {
+      return 'bg-rose-100 text-rose-800 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800';
     }
+    const label = `${teamLabel || ''} ${roleName || ''}`.toLowerCase();
+    if (label.includes('sales')) {
+      return 'bg-indigo-100 text-indigo-800 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800';
+    }
+    if (label.includes('support') || label.includes('helpdesk')) {
+      return 'bg-sky-100 text-sky-800 border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800';
+    }
+    if (label.includes('marketing') || label.includes('seo') || label.includes('social')) {
+      return 'bg-violet-100 text-violet-800 border-violet-200 dark:bg-violet-950/50 dark:text-violet-300 dark:border-violet-800';
+    }
+    if (label.includes('hr') || label.includes('talent') || label.includes('employee')) {
+      return 'bg-blue-100 text-blue-800 border-blue-200 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800';
+    }
+    return 'bg-indigo-100 text-indigo-800 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800';
+  };
+
+  const getDepartmentBadgeClass = (deptName?: string | null): string => {
+    const low = (deptName || '').toLowerCase();
+    if (low.includes('information technology') || low === 'it') {
+      return 'bg-teal-100 text-teal-800 border-teal-200 dark:bg-teal-950/50 dark:text-teal-300 dark:border-teal-800';
+    }
+    if (low.includes('digital marketing')) {
+      return 'bg-fuchsia-100 text-fuchsia-800 border-fuchsia-200 dark:bg-fuchsia-950/50 dark:text-fuchsia-300 dark:border-fuchsia-800';
+    }
+    if (low.includes('human resources') || low === 'hr') {
+      return 'bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800';
+    }
+    if (low.includes('sales')) {
+      return 'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800';
+    }
+    if (low.includes('support')) {
+      return 'bg-purple-100 text-purple-800 border-purple-200 dark:bg-purple-950/50 dark:text-purple-300 dark:border-purple-800';
+    }
+    if (low.includes('operations')) {
+      return 'bg-cyan-100 text-cyan-800 border-cyan-200 dark:bg-cyan-950/50 dark:text-cyan-300 dark:border-cyan-800';
+    }
+    if (low.includes('admin')) {
+      return 'bg-orange-100 text-orange-800 border-orange-200 dark:bg-orange-950/50 dark:text-orange-300 dark:border-orange-800';
+    }
+    return 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800/60 dark:text-slate-300 dark:border-slate-700';
   };
 
   const columns: ColumnDef<any>[] = [
@@ -236,38 +243,115 @@ export default function AllUsersPage() {
       key: 'name',
       header: 'Full Name',
       sortable: true,
-      cell: (row) => (
-        <div className="flex flex-col">
-          <span className="font-semibold text-foreground text-xs">
-            {row.first_name} {row.last_name}
-          </span>
-          <span className="text-[11px] text-muted-foreground">{row.email}</span>
-        </div>
-      ),
+      cell: (row) => {
+        const formattedPhone = formatPhoneIndian10(row.phone);
+        return (
+          <div className="flex flex-col gap-0.5">
+            <span className="font-semibold text-foreground text-xs whitespace-nowrap">
+              {row.first_name} {row.last_name}
+            </span>
+            {formattedPhone ? (
+              <span className="inline-flex items-center gap-1 font-mono text-[11px] text-muted-foreground whitespace-nowrap">
+                <Phone className="h-3 w-3 text-emerald-600 shrink-0" />
+                {formattedPhone}
+              </span>
+            ) : (
+              <span className="text-[11px] text-muted-foreground">—</span>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      key: 'email',
+      header: 'Email & Password',
+      cell: (row) => {
+        const isPwdHidden = Boolean(hiddenPwdRows[row.id]);
+        const pwd = row.visible_password as string | null | undefined;
+        return (
+          <div className="flex flex-col gap-0.5">
+            <span className="text-xs font-medium text-foreground">{row.email}</span>
+            {pwd ? (
+              <div className="flex items-center gap-1">
+                <KeyRound className="h-3 w-3 text-amber-600 shrink-0" />
+                <span className="font-mono text-[11px] text-muted-foreground select-all">
+                  {isPwdHidden ? '••••••••' : pwd}
+                </span>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setHiddenPwdRows((prev) => ({ ...prev, [row.id]: !prev[row.id] }));
+                  }}
+                  className="p-0.5 text-muted-foreground hover:text-foreground rounded"
+                  title={isPwdHidden ? 'Show password' : 'Hide password'}
+                >
+                  {isPwdHidden ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    navigator.clipboard.writeText(pwd);
+                    setCopiedPwdRowId(row.id);
+                    toast.success('Password copied');
+                    setTimeout(() => setCopiedPwdRowId(null), 1500);
+                  }}
+                  className="p-0.5 text-muted-foreground hover:text-foreground rounded"
+                  title="Copy password"
+                >
+                  {copiedPwdRowId === row.id ? (
+                    <Check className="h-3 w-3 text-emerald-600" />
+                  ) : (
+                    <Copy className="h-3 w-3" />
+                  )}
+                </button>
+              </div>
+            ) : row.role_name !== 'Super Admin' ? (
+              <Link
+                href={`/users/create?edit=${row.id}`}
+                className="inline-flex items-center gap-1 text-[10.5px] text-primary hover:underline font-medium"
+              >
+                <KeyRound className="h-3 w-3" /> Set / View Password
+              </Link>
+            ) : null}
+          </div>
+        );
+      },
     },
     {
       key: 'role_name',
-      header: 'Role',
+      header: 'Team',
       sortable: true,
-      cell: (row) => (
-        <Badge variant={getRoleBadgeVariant(row.role_name)} className="text-[10px]">
-          {row.role_name}
-        </Badge>
-      ),
-    },
-    {
-      key: 'phone',
-      header: 'Phone',
-      cell: (row) => <span className="font-mono text-xs">{row.phone || '—'}</span>,
+      cell: (row) => {
+        const teamLabel = row.team_name || row.role_name;
+        return (
+          <span
+            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap ${getTeamBadgeClass(
+              teamLabel,
+              row.role_name
+            )}`}
+          >
+            {teamLabel}
+          </span>
+        );
+      },
     },
     {
       key: 'department',
-      header: 'Department / Team',
-      cell: (row) => (
-        <span className="text-xs text-muted-foreground">
-          {row.department_name || 'General'}
-        </span>
-      ),
+      header: 'Department',
+      cell: (row) => {
+        const deptLabel = row.department_name || 'General';
+        return (
+          <span
+            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap ${getDepartmentBadgeClass(
+              deptLabel
+            )}`}
+          >
+            {deptLabel}
+          </span>
+        );
+      },
     },
     {
       key: 'ivr_extension',
@@ -309,9 +393,13 @@ export default function AllUsersPage() {
       ),
     },
     {
-      key: 'created_at',
-      header: 'Joined',
-      cell: (row) => <span className="text-xs text-muted-foreground">{formatDate(row.created_at)}</span>,
+      key: 'last_login_at',
+      header: 'Last Login',
+      cell: (row) => (
+        <span className="text-xs text-muted-foreground whitespace-nowrap">
+          {row.last_login_at ? formatDate(row.last_login_at) : 'Never'}
+        </span>
+      ),
     },
     {
       key: 'actions',
@@ -324,57 +412,38 @@ export default function AllUsersPage() {
               variant="ghost"
               size="icon"
               className="h-8 w-8 text-indigo-600 hover:text-indigo-700 hover:bg-indigo-50 dark:hover:bg-indigo-950/50"
-              title="Edit User"
-              onClick={() => {
-                const role = (row.role_name || '').toLowerCase();
-                const target =
-                  role === 'admin'
-                    ? `/users/create-admin?edit=${row.id}`
-                    : role === 'sales'
-                    ? `/users/create-sales?edit=${row.id}`
-                    : `/users/create-support?edit=${row.id}`;
-                router.push(target);
-              }}
+              title="Edit Agent"
+              onClick={() => router.push(`/users/create?edit=${row.id}`)}
             >
               <Edit3 className="h-4 w-4" />
             </Button>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-8 w-8">
-                  <MoreVertical className="h-4 w-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={() => initiateResetPassword(row)} className="gap-2 cursor-pointer">
-                <KeyRound className="h-4 w-4 text-primary" /> Reset Password
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={() => handleToggleStatus(row)}
-                className={`gap-2 cursor-pointer ${row.is_active ? 'text-red-600' : 'text-emerald-600'}`}
+            <Button
+              variant="ghost"
+              size="icon"
+              className={`h-8 w-8 ${
+                row.is_active
+                  ? 'text-amber-600 hover:text-amber-700 hover:bg-amber-50 dark:hover:bg-amber-950/40'
+                  : 'text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/40'
+              }`}
+              title={row.is_active ? 'Deactivate User' : 'Activate User'}
+              onClick={() => handleToggleStatus(row)}
+            >
+              {row.is_active ? <UserX className="h-4 w-4" /> : <UserCheck className="h-4 w-4" />}
+            </Button>
+            {isSuperAdmin && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8 text-red-600 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-950/50"
+                title="Delete User"
+                onClick={() => {
+                  setDeleteUserId(row.id);
+                  setDeleteUserName(`${row.first_name} ${row.last_name}`);
+                }}
               >
-                {row.is_active ? (
-                  <>
-                    <UserX className="h-4 w-4" /> Deactivate User
-                  </>
-                ) : (
-                  <>
-                    <UserCheck className="h-4 w-4" /> Activate User
-                  </>
-                )}
-              </DropdownMenuItem>
-              {isSuperAdmin && (
-                <DropdownMenuItem
-                  onClick={() => {
-                    setDeleteUserId(row.id);
-                    setDeleteUserName(`${row.first_name} ${row.last_name}`);
-                  }}
-                  className="gap-2 cursor-pointer text-red-600 focus:text-red-700"
-                >
-                  <Trash2 className="h-4 w-4" /> Delete User
-                </DropdownMenuItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
+                <Trash2 className="h-4 w-4" />
+              </Button>
+            )}
           </div>
         );
       },
@@ -382,13 +451,13 @@ export default function AllUsersPage() {
   ];
 
   return (
-    <div className="space-y-6 pb-16">
+    <div className="space-y-4">
       <PageHeader
-        title="User Management Hub"
-        subtitle="Manage employees, roles, and IVR extensions"
+        title="Agent Management Hub"
+        subtitle="Manage agents, teams, departments, permissions, and IVR extensions"
         breadcrumbs={[
-          { label: 'Admin', href: '/users' },
-          { label: 'Users Hub' },
+          { label: 'Agent Management', href: '/users' },
+          { label: 'All Agents' },
         ]}
         actions={
           <div className="flex items-center gap-2">
@@ -402,10 +471,10 @@ export default function AllUsersPage() {
               <RefreshCw className={`h-3.5 w-3.5 ${isSyncingIvr ? 'animate-spin' : ''}`} />
               {isSyncingIvr ? 'Syncing IVR...' : 'Sync from IVR'}
             </Button>
-            <ExcelExportButton module="users" selectedIds={selectedIds} label="Export Users" />
-            <Link href="/users/create-admin">
+            <ExcelExportButton module="users" selectedIds={selectedIds} label="Export Agents" />
+            <Link href="/users/create">
               <Button size="sm" className="h-9 gap-1.5 text-xs font-semibold bg-primary hover:bg-primary/90 text-primary-foreground">
-                <UserPlus className="h-3.5 w-3.5" /> Create User
+                <UserPlus className="h-3.5 w-3.5" /> Create Agent
               </Button>
             </Link>
           </div>
@@ -423,7 +492,7 @@ export default function AllUsersPage() {
           }`}
         >
           <Users className="h-3.5 w-3.5" />
-          All Employees
+          All Agents
           <span className="ml-1 px-1.5 py-0.5 rounded-full text-[10px] bg-white/20">
             {pagination.total}
           </span>
@@ -433,13 +502,6 @@ export default function AllUsersPage() {
           <button className="flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-all">
             <FolderTree className="h-3.5 w-3.5" />
             Teams & Departments
-          </button>
-        </Link>
-
-        <Link href="/users/roles-permissions">
-          <button className="flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-all">
-            <ShieldAlert className="h-3.5 w-3.5" />
-            Roles & Permissions
           </button>
         </Link>
 
@@ -494,11 +556,12 @@ export default function AllUsersPage() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Roles</SelectItem>
-                <SelectItem value="Super Admin">Super Admin</SelectItem>
-                <SelectItem value="Admin">Admin</SelectItem>
-                <SelectItem value="Sales">Sales</SelectItem>
-                <SelectItem value="Support">Support</SelectItem>
+                <SelectItem value="all">All Teams</SelectItem>
+                {roleOptions.map((r) => (
+                  <SelectItem key={r.id} value={r.name}>
+                    {r.name}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
 
@@ -521,57 +584,6 @@ export default function AllUsersPage() {
           </div>
         }
       />
-
-      {/* Reset Password Dialog */}
-      <Dialog open={resetDialogOpen} onOpenChange={setResetDialogOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <KeyRound className="h-5 w-5 text-primary" />
-              Reset User Password
-            </DialogTitle>
-          </DialogHeader>
-
-          {!tempPassword ? (
-            <div className="space-y-4 py-2">
-              <p className="text-xs text-muted-foreground leading-relaxed">
-                Generate a temporary system password for{' '}
-                <strong className="text-foreground">
-                  {selectedUser?.first_name} {selectedUser?.last_name}
-                </strong>{' '}
-                ({selectedUser?.email}). The user will be required to change their password upon their next login.
-              </p>
-              <DialogFooter>
-                <Button variant="outline" size="sm" onClick={() => setResetDialogOpen(false)}>
-                  Cancel
-                </Button>
-                <Button size="sm" onClick={handleConfirmReset} isLoading={isResetting} className="font-semibold">
-                  Generate Temp Password
-                </Button>
-              </DialogFooter>
-            </div>
-          ) : (
-            <div className="space-y-4 py-2">
-              <div className="rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 p-4 space-y-2">
-                <p className="text-xs font-semibold text-emerald-800 dark:text-emerald-400">
-                  Temporary Password Generated:
-                </p>
-                <div className="flex items-center justify-between bg-white dark:bg-black/40 px-3 py-2 rounded border border-emerald-200 dark:border-emerald-800 font-mono text-sm tracking-wider">
-                  <span className="font-bold text-foreground">{tempPassword}</span>
-                  <Button variant="ghost" size="icon" className="h-7 w-7" onClick={copyToClipboard}>
-                    {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                  </Button>
-                </div>
-              </div>
-              <DialogFooter>
-                <Button size="sm" onClick={() => setResetDialogOpen(false)}>
-                  Done
-                </Button>
-              </DialogFooter>
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
 
       {/* Delete User Confirmation Dialog (Super Admin Only) */}
       <Dialog open={!!deleteUserId} onOpenChange={(open) => !open && setDeleteUserId(null)}>

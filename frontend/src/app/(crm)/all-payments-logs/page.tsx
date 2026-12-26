@@ -18,6 +18,7 @@ import {
 } from '@/components/ui/dialog';
 import { LoadingSpinner } from '@/components/shared/LoadingSpinner';
 import { useAuth } from '@/contexts/AuthContext';
+import { usePersistedTableScroll, useUrlPageState } from '@/hooks/useUrlPageState';
 import api from '@/services/api';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
@@ -209,8 +210,21 @@ export default function AllPaymentsLogsPage() {
   const [gateways, setGateways] = useState<GatewayOption[]>(
     DEFAULT_GATEWAYS.map((id) => ({ id, configured: true }))
   );
-  const [page, setPage] = useState<number>(1);
-  const [limit, setLimit] = useState<number>(20);
+  const { pagination, setPagination, urlReady } = useUrlPageState(20, 'limit');
+  const page = pagination.page;
+  const limit = pagination.limit;
+  const setPage = useCallback(
+    (val: number | ((p: number) => number)) =>
+      setPagination((prev) => ({
+        ...prev,
+        page: typeof val === 'function' ? val(prev.page) : val,
+      })),
+    [setPagination]
+  );
+  const setLimit = useCallback(
+    (val: number) => setPagination((prev) => ({ ...prev, limit: val })),
+    [setPagination]
+  );
   const [totalPages, setTotalPages] = useState<number>(1);
   const [totalRecords, setTotalRecords] = useState<number>(0);
 
@@ -240,6 +254,7 @@ export default function AllPaymentsLogsPage() {
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
   const masterCheckboxRef = useRef<HTMLInputElement>(null);
+  const tableScrollRef = usePersistedTableScroll('all-payments-logs', page, !initialLoading && rows.length > 0);
 
   // Debounce minAmount & maxAmount by 350ms
   useEffect(() => {
@@ -335,7 +350,7 @@ export default function AllPaymentsLogsPage() {
   }, [authLoading, canView]);
 
   const fetchPayments = useCallback(async () => {
-    if (authLoading || !canView) return;
+    if (authLoading || !canView || !urlReady) return;
     setIsFetching(true);
     setErrorBanner(null);
     try {
@@ -361,7 +376,7 @@ export default function AllPaymentsLogsPage() {
       setIsFetching(false);
       setInitialLoading(false);
     }
-  }, [authLoading, canView, canViewSummary, buildFilterQueryParams]);
+  }, [authLoading, canView, urlReady, canViewSummary, buildFilterQueryParams]);
 
   useEffect(() => {
     fetchPayments();
@@ -1032,7 +1047,7 @@ export default function AllPaymentsLogsPage() {
           </div>
         )}
 
-        <div className="overflow-x-auto h-[calc(100vh-235px)] min-h-[520px] overflow-y-auto">
+        <div ref={tableScrollRef} className="overflow-x-auto h-[calc(100vh-175px)] min-h-[60vh] overflow-y-auto">
           <table className="w-full text-xs text-left border-collapse">
             <thead className="sticky top-0 z-10 bg-slate-50/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-border/80 text-[11px] uppercase tracking-wider text-muted-foreground">
               <tr>

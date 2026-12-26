@@ -295,7 +295,7 @@ export default function CallingAgentsPage() {
   };
 
   return (
-    <div className="space-y-6 pb-8">
+    <div className="space-y-4">
       <PageHeader
         title="Calling Agents, Schedules & Performance"
         subtitle="Manage SIP extensions, schedules, and reports"

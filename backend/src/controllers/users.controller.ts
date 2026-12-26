@@ -14,10 +14,16 @@ const createUserSchema = z.object({
   first_name: z.string().min(1, 'First name required').max(100),
   last_name: z.string().min(1, 'Last name required').max(100),
   roleName: z.enum(['Super Admin', 'Admin', 'Sales', 'Support']),
+  team_id: z.string().uuid().nullable().optional(),
+  department_id: z.string().uuid().nullable().optional(),
   ivr_agent_id: z.string().optional(),
   ivr_extension: z.string().optional(),
-  password: z.string().min(8).optional(),
+  password: z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+    z.string().min(8, 'Password must be at least 8 characters').optional()
+  ),
   modules: z.array(z.string()).optional(),
+  permissionIds: z.array(z.string().uuid()).optional(),
 });
 
 const updateUserSchema = createUserSchema.partial().omit({ email: true });
@@ -51,6 +57,7 @@ export class UsersController {
       }).catch(() => {});
     } catch {}
     const { page, limit } = getPaginationParams(req.query);
+    const isForAssignment = req.query.forAssignment === 'true';
     const result = await userService.listUsers({
       page, limit,
       search: req.query.search as string,
@@ -58,13 +65,15 @@ export class UsersController {
       isActive: req.query.isActive !== undefined ? req.query.isActive === 'true' : undefined,
       teamId: req.query.teamId as string,
       departmentId: req.query.departmentId as string,
+      viewerRoleName: req.user?.roleName,
+      includePassword: !isForAssignment,
     });
     sendPaginated(res, result.data, { page, limit, total: result.total, totalPages: Math.ceil(result.total / limit) });
   }
 
   async getById(req: Request, res: Response): Promise<void> {
     try {
-      const user = await userService.getUserById(req.params.id);
+      const user = await userService.getUserById(req.params.id, req.user?.roleName);
       sendSuccess(res, user);
     } catch (err) {
       sendError(res, (err as Error).message, 404);
@@ -98,7 +107,17 @@ export class UsersController {
       sendError(res, 'Validation failed', 400, parsed.error.flatten().fieldErrors as Record<string, string[]>);
       return;
     }
+    if (parsed.data.roleName === 'Super Admin' && req.user.roleName !== 'Super Admin') {
+      sendError(res, 'Only Super Admin can assign the Super Admin role', 403);
+      return;
+    }
     try {
+      const targetUser = await userRepository.findByIdWithRole(req.params.id);
+      if (!targetUser) { sendError(res, 'User not found', 404); return; }
+      if (targetUser.role_name === 'Super Admin' && req.user.roleName !== 'Super Admin') {
+        sendError(res, 'Only Super Admin can modify a Super Admin account', 403);
+        return;
+      }
       const user = await userService.updateUser(req.params.id, parsed.data, req.user.userId);
       await invalidateDemoCache().catch(() => {});
       sendSuccess(res, user, 'User updated successfully');

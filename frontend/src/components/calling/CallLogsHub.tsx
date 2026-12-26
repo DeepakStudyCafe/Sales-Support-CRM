@@ -12,6 +12,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { useSocket } from '@/contexts/SocketContext';
+import { useUrlPageState } from '@/hooks/useUrlPageState';
 import api from '@/services/api';
 import { toast } from 'sonner';
 import {
@@ -243,7 +244,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
   const [flowDetails, setFlowDetails] = useState<any>(null);
   const [isLoadingFlow, setIsLoadingFlow] = useState(false);
 
-  const [pagination, setPagination] = useState({ page: 1, limit: 15, total: 0, totalPages: 1 });
+  const { pagination, setPagination, urlReady, applyServerPagination } = useUrlPageState(15, 'limit');
 
   // Modals
   const [noteModalOpen, setNoteModalOpen] = useState(false);
@@ -316,6 +317,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
   }, [resolvedMode]);
 
   const fetchData = useCallback(async (silent = false) => {
+    if (!urlReady) return;
     const seq = silent ? foregroundSeqRef.current : ++foregroundSeqRef.current;
     if (!silent) {
       setIsLoading(true);
@@ -348,7 +350,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
       if (!silent && seq !== foregroundSeqRef.current) return;
       if (res.data?.success) {
         setCalls(res.data.data || []);
-        if (res.data.pagination) setPagination((prev) => ({ ...prev, ...res.data.pagination }));
+        if (res.data.pagination) applyServerPagination(res.data.pagination, { preservePage: silent });
         if (res.data.meta?.summary) setSummary(res.data.meta.summary);
         else setSummary(EMPTY_SUMMARY);
         setFetchError(null);
@@ -372,6 +374,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
       }
     }
   }, [
+    urlReady,
     resolvedMode,
     pagination.page,
     pagination.limit,
@@ -384,6 +387,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
     allFilter,
     dateFrom,
     dateTo,
+    applyServerPagination,
   ]);
 
   useEffect(() => {
@@ -541,7 +545,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
       });
       toast.success('Call disposition & notes updated');
       setNoteModalOpen(false);
-      fetchData();
+      fetchData(true);
     } catch {
       toast.error('Failed to update call note');
     }
@@ -560,7 +564,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
       await api.patch(`/calls/${transcriptCall.id}/transcript`, { transcript: transcriptText });
       toast.success('Call transcript saved');
       setTranscriptModalOpen(false);
-      fetchData();
+      fetchData(true);
     } catch {
       toast.error('Failed to save transcript');
     } finally {
@@ -584,7 +588,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
     try {
       const res = await api.post(`/calls/${call.id}/analyze`);
       setAnalysisResult(res.data?.data || null);
-      fetchData();
+      fetchData(true);
     } catch {
       toast.error('Call analysis failed');
     } finally {
@@ -608,7 +612,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
     try {
       await api.post('/ivr/blocked-numbers', { phone, reason: `Blocked from ${meta.title}` });
       toast.success(`Caller ${phone} added to blocklist`);
-      fetchData();
+      fetchData(true);
     } catch {
       toast.error('Failed to block caller number');
     }
@@ -1214,7 +1218,7 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
 
       {/* Data Table Container (Clean Single-Row Sticky Indigo Header + Integrated Pagination) */}
       <div className="rounded-xl border border-border bg-card shadow-sm overflow-hidden">
-        <div className="min-h-[680px] max-h-[calc(100vh-100px)] overflow-auto">
+        <div className="min-h-[700px] max-h-[calc(100vh-90px)] overflow-auto">
           <table className="w-full text-left text-xs font-sans border-collapse">
             <thead className="sticky top-0 z-20 bg-indigo-50/95 dark:bg-slate-900/95 backdrop-blur-xs shadow-[0_1px_0_0_hsl(var(--border))]">
               {resolvedMode === 'outbound' ? (

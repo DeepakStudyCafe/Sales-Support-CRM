@@ -15,10 +15,4 @@ export const authService = {
 
   changePassword: (data: ChangePasswordRequest) =>
     api.post<ApiResponse>('/auth/change-password', data),
-
-  forgotPassword: (email: string) =>
-    api.post<ApiResponse>('/auth/forgot-password', { email }),
-
-  resetPassword: (token: string, newPassword: string) =>
-    api.post<ApiResponse>('/auth/reset-password', { token, newPassword }),
 }

@@ -1127,7 +1127,7 @@ export default function LeadsPage() {
             placeholder: 'Search by name, phone, email or company...',
           }}
           tableWrapperRef={tableWrapperRef}
-          tableWrapperClassName="min-h-[540px] max-h-[calc(100vh-210px)] overflow-auto"
+          tableWrapperClassName="min-h-[600px] max-h-[calc(100vh-160px)] overflow-auto"
           selectedIds={selectedIds}
           onSelectChange={setSelectedIds}
           onSelectAllFiltered={handleSelectAllFiltered}

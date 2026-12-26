@@ -31,3 +31,46 @@ export function generateToken(length = 32): string {
 export function hashToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
+
+function getCredentialEncryptionKey(): Buffer {
+  return crypto
+    .createHash('sha256')
+    .update(`${env.JWT_ACCESS_SECRET}:crm-agent-cred-vault`)
+    .digest();
+}
+
+/**
+ * Encrypt a plaintext secret with AES-256-GCM for authorized server-side admin retrieval.
+ */
+export function encryptSecret(plainText: string): string {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getCredentialEncryptionKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(plainText, 'utf8'), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+  return `${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted.toString('hex')}`;
+}
+
+/**
+ * Decrypt an AES-256-GCM encrypted secret; returns null if empty or invalid.
+ */
+export function decryptSecret(cipherText?: string | null): string | null {
+  if (!cipherText || typeof cipherText !== 'string') return null;
+  const parts = cipherText.split(':');
+  if (parts.length !== 3) return null;
+  try {
+    const [ivHex, tagHex, encHex] = parts;
+    const decipher = crypto.createDecipheriv(
+      'aes-256-gcm',
+      getCredentialEncryptionKey(),
+      Buffer.from(ivHex, 'hex')
+    );
+    decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+    const decrypted = Buffer.concat([
+      decipher.update(Buffer.from(encHex, 'hex')),
+      decipher.final(),
+    ]);
+    return decrypted.toString('utf8');
+  } catch {
+    return null;
+  }
+}

@@ -581,47 +581,153 @@ export async function ensureCallsColumns(): Promise<void> {
   await getCallsColumnSupport();
 }
 
+let orgStructurePromise: Promise<void> | null = null;
+let orgStructureInitialized = false;
+
 /**
- * Ensures initial real organization Departments & Teams exist when both tables are empty.
+ * Ensures organization columns (users.team_id, users.department_id, users.password_encrypted, teams.default_role)
+ * and baseline Departments & Teams (including IT, Digital Marketing, HR) exist idempotently.
  */
 export async function ensureDefaultOrgStructure(existingPool?: ReturnType<typeof getPool>): Promise<void> {
-  const pool = existingPool || getPool();
-  const counts = await pool.request().query<{ dept_count: number; team_count: number }>(`
-    SELECT
-      (SELECT COUNT(1) FROM departments) AS dept_count,
-      (SELECT COUNT(1) FROM teams) AS team_count
-  `);
+  if (orgStructureInitialized) return;
+  if (orgStructurePromise) return orgStructurePromise;
 
-  const deptCount = counts.recordset[0]?.dept_count ?? 0;
-  const teamCount = counts.recordset[0]?.team_count ?? 0;
-  if (deptCount > 0 || teamCount > 0) return;
+  orgStructurePromise = (async () => {
+    const pool = existingPool || getPool();
 
-  await pool.request().query(`
-    IF NOT EXISTS (SELECT 1 FROM departments)
-    BEGIN
-      INSERT INTO departments (name, description) VALUES
-        ('Administration', 'Executive management, system administration, and operations'),
-        ('Sales', 'Inbound/outbound sales executives and pipeline specialists'),
-        ('Support', 'Customer support and technical resolution team'),
-        ('Operations', 'CRM operations, quality assurance, and onboarding');
-    END
+    await pool.request().query(`
+      IF COL_LENGTH('users', 'team_id') IS NULL
+        ALTER TABLE users ADD team_id UNIQUEIDENTIFIER NULL;
+      IF COL_LENGTH('users', 'department_id') IS NULL
+        ALTER TABLE users ADD department_id UNIQUEIDENTIFIER NULL;
+      IF COL_LENGTH('users', 'password_encrypted') IS NULL
+        ALTER TABLE users ADD password_encrypted NVARCHAR(MAX) NULL;
+      IF COL_LENGTH('teams', 'default_role') IS NULL
+        ALTER TABLE teams ADD default_role NVARCHAR(50) NULL;
+    `);
 
-    IF NOT EXISTS (SELECT 1 FROM teams)
-    BEGIN
-      DECLARE @adminDeptId UNIQUEIDENTIFIER = (SELECT TOP 1 id FROM departments WHERE name = 'Administration');
-      DECLARE @salesDeptId UNIQUEIDENTIFIER = (SELECT TOP 1 id FROM departments WHERE name = 'Sales');
-      DECLARE @supportDeptId UNIQUEIDENTIFIER = (SELECT TOP 1 id FROM departments WHERE name = 'Support');
-      DECLARE @opsDeptId UNIQUEIDENTIFIER = (SELECT TOP 1 id FROM departments WHERE name = 'Operations');
+    await pool.request().query(`
+      -- Rename legacy abbreviations to full department names cleanly
+      IF EXISTS (SELECT 1 FROM departments WHERE LOWER(name) = 'it')
+         AND NOT EXISTS (SELECT 1 FROM departments WHERE LOWER(name) = 'information technology')
+        UPDATE departments
+        SET name = 'Information Technology',
+            description = 'IT infrastructure, software engineering, DevOps, and systems support'
+        WHERE LOWER(name) = 'it';
 
-      INSERT INTO teams (name, description, department_id) VALUES
-        ('Admin Operations', 'Core administration and compliance team', @adminDeptId),
-        ('Inbound Sales', 'Website, IVR, and direct inquiry sales executives', @salesDeptId),
-        ('Outbound Sales', 'Campaign and outbound prospecting executives', @salesDeptId),
-        ('Customer Support', 'Tier-1 and Tier-2 ticket resolution team', @supportDeptId),
-        ('Operations Desk', 'Quality monitoring and onboarding specialists', @opsDeptId);
-    END
-  `);
-  logger.info('✅ Initial CRM departments & teams initialized');
+      IF EXISTS (SELECT 1 FROM departments WHERE LOWER(name) = 'hr')
+         AND NOT EXISTS (SELECT 1 FROM departments WHERE LOWER(name) = 'human resources')
+        UPDATE departments
+        SET name = 'Human Resources',
+            description = 'Recruitment, HR operations, payroll, and employee onboarding'
+        WHERE LOWER(name) = 'hr';
+
+      IF NOT EXISTS (SELECT 1 FROM departments WHERE LOWER(name) = 'administration')
+        INSERT INTO departments (name, description) VALUES ('Administration', 'Executive management, system administration, and operations');
+      IF NOT EXISTS (SELECT 1 FROM departments WHERE LOWER(name) = 'sales')
+        INSERT INTO departments (name, description) VALUES ('Sales', 'Inbound/outbound sales executives and pipeline specialists');
+      IF NOT EXISTS (SELECT 1 FROM departments WHERE LOWER(name) = 'support')
+        INSERT INTO departments (name, description) VALUES ('Support', 'Customer support and technical resolution team');
+      IF NOT EXISTS (SELECT 1 FROM departments WHERE LOWER(name) = 'operations')
+        INSERT INTO departments (name, description) VALUES ('Operations', 'CRM operations, quality assurance, and onboarding');
+      IF NOT EXISTS (SELECT 1 FROM departments WHERE LOWER(name) = 'information technology')
+        INSERT INTO departments (name, description) VALUES ('Information Technology', 'IT infrastructure, software engineering, DevOps, and systems support');
+      IF NOT EXISTS (SELECT 1 FROM departments WHERE LOWER(name) = 'digital marketing')
+        INSERT INTO departments (name, description) VALUES ('Digital Marketing', 'Digital campaigns, SEO/SEM, social media, and growth marketing');
+      IF NOT EXISTS (SELECT 1 FROM departments WHERE LOWER(name) = 'human resources')
+        INSERT INTO departments (name, description) VALUES ('Human Resources', 'Recruitment, HR operations, payroll, and employee onboarding');
+
+      DECLARE @adminDeptId UNIQUEIDENTIFIER = (SELECT TOP 1 id FROM departments WHERE LOWER(name) = 'administration');
+      DECLARE @salesDeptId UNIQUEIDENTIFIER = (SELECT TOP 1 id FROM departments WHERE LOWER(name) = 'sales');
+      DECLARE @supportDeptId UNIQUEIDENTIFIER = (SELECT TOP 1 id FROM departments WHERE LOWER(name) = 'support');
+      DECLARE @opsDeptId UNIQUEIDENTIFIER = (SELECT TOP 1 id FROM departments WHERE LOWER(name) = 'operations');
+      DECLARE @itDeptId UNIQUEIDENTIFIER = (SELECT TOP 1 id FROM departments WHERE LOWER(name) = 'information technology');
+      DECLARE @dmDeptId UNIQUEIDENTIFIER = (SELECT TOP 1 id FROM departments WHERE LOWER(name) = 'digital marketing');
+      DECLARE @hrDeptId UNIQUEIDENTIFIER = (SELECT TOP 1 id FROM departments WHERE LOWER(name) = 'human resources');
+
+      -- Ensure multiple teams exist under every Department
+      -- Administration
+      IF NOT EXISTS (SELECT 1 FROM teams WHERE LOWER(name) = 'admin operations')
+        INSERT INTO teams (name, description, department_id, default_role) VALUES ('Admin Operations', 'Core administration and compliance team', @adminDeptId, 'Admin');
+      IF NOT EXISTS (SELECT 1 FROM teams WHERE LOWER(name) = 'management desk')
+        INSERT INTO teams (name, description, department_id, default_role) VALUES ('Management Desk', 'Executive oversight and reporting team', @adminDeptId, 'Admin');
+      IF NOT EXISTS (SELECT 1 FROM teams WHERE LOWER(name) = 'compliance & audit')
+        INSERT INTO teams (name, description, department_id, default_role) VALUES ('Compliance & Audit', 'Data governance and audit controls', @adminDeptId, 'Admin');
+
+      -- Sales
+      IF NOT EXISTS (SELECT 1 FROM teams WHERE LOWER(name) = 'inbound sales')
+        INSERT INTO teams (name, description, department_id, default_role) VALUES ('Inbound Sales', 'Website, IVR, and direct inquiry sales executives', @salesDeptId, 'Sales');
+      IF NOT EXISTS (SELECT 1 FROM teams WHERE LOWER(name) = 'outbound sales')
+        INSERT INTO teams (name, description, department_id, default_role) VALUES ('Outbound Sales', 'Campaign and outbound prospecting executives', @salesDeptId, 'Sales');
+      IF NOT EXISTS (SELECT 1 FROM teams WHERE LOWER(name) = 'enterprise & b2b sales')
+        INSERT INTO teams (name, description, department_id, default_role) VALUES ('Enterprise & B2B Sales', 'Key accounts, CA/CS firms, and B2B partnerships', @salesDeptId, 'Sales');
+      IF NOT EXISTS (SELECT 1 FROM teams WHERE LOWER(name) = 'demo & closing team')
+        INSERT INTO teams (name, description, department_id, default_role) VALUES ('Demo & Closing Team', 'Product walkthroughs and subscription closing', @salesDeptId, 'Sales');
+
+      -- Support
+      IF NOT EXISTS (SELECT 1 FROM teams WHERE LOWER(name) = 'customer support')
+        INSERT INTO teams (name, description, department_id, default_role) VALUES ('Customer Support', 'Tier-1 and Tier-2 ticket resolution team', @supportDeptId, 'Support');
+      IF NOT EXISTS (SELECT 1 FROM teams WHERE LOWER(name) = 'technical support')
+        INSERT INTO teams (name, description, department_id, default_role) VALUES ('Technical Support', 'Installation, device linking, and software troubleshooting', @supportDeptId, 'Support');
+      IF NOT EXISTS (SELECT 1 FROM teams WHERE LOWER(name) = 'onboarding & training')
+        INSERT INTO teams (name, description, department_id, default_role) VALUES ('Onboarding & Training', 'New customer onboarding and product training', @supportDeptId, 'Support');
+
+      -- Operations
+      IF NOT EXISTS (SELECT 1 FROM teams WHERE LOWER(name) = 'operations desk')
+        INSERT INTO teams (name, description, department_id, default_role) VALUES ('Operations Desk', 'Quality monitoring and daily operations', @opsDeptId, 'Support');
+      IF NOT EXISTS (SELECT 1 FROM teams WHERE LOWER(name) = 'quality assurance')
+        INSERT INTO teams (name, description, department_id, default_role) VALUES ('Quality Assurance', 'Call & ticket QA review specialists', @opsDeptId, 'Support');
+      IF NOT EXISTS (SELECT 1 FROM teams WHERE LOWER(name) = 'crm operations')
+        INSERT INTO teams (name, description, department_id, default_role) VALUES ('CRM Operations', 'CRM workflow, data hygiene, and reporting ops', @opsDeptId, 'Admin');
+
+      -- Information Technology
+      IF EXISTS (SELECT 1 FROM teams WHERE LOWER(name) = 'it team')
+        UPDATE teams SET department_id = @itDeptId WHERE LOWER(name) = 'it team' AND (department_id IS NULL OR department_id <> @itDeptId);
+      IF NOT EXISTS (SELECT 1 FROM teams WHERE LOWER(name) = 'software development')
+        INSERT INTO teams (name, description, department_id, default_role) VALUES ('Software Development', 'Application engineering and API integrations', @itDeptId, 'Admin');
+      IF NOT EXISTS (SELECT 1 FROM teams WHERE LOWER(name) = 'it infrastructure & networking')
+        INSERT INTO teams (name, description, department_id, default_role) VALUES ('IT Infrastructure & Networking', 'Servers, cloud, and network security', @itDeptId, 'Admin');
+      IF NOT EXISTS (SELECT 1 FROM teams WHERE LOWER(name) = 'it helpdesk & systems')
+        INSERT INTO teams (name, description, department_id, default_role) VALUES ('IT Helpdesk & Systems', 'Internal workstation and system support', @itDeptId, 'Support');
+
+      -- Digital Marketing
+      IF EXISTS (SELECT 1 FROM teams WHERE LOWER(name) = 'digital marketing team')
+        UPDATE teams SET department_id = @dmDeptId WHERE LOWER(name) = 'digital marketing team' AND (department_id IS NULL OR department_id <> @dmDeptId);
+      IF NOT EXISTS (SELECT 1 FROM teams WHERE LOWER(name) = 'seo & content marketing')
+        INSERT INTO teams (name, description, department_id, default_role) VALUES ('SEO & Content Marketing', 'Organic search growth, blogs, and content campaigns', @dmDeptId, 'Sales');
+      IF NOT EXISTS (SELECT 1 FROM teams WHERE LOWER(name) = 'performance marketing (ads)')
+        INSERT INTO teams (name, description, department_id, default_role) VALUES ('Performance Marketing (Ads)', 'Paid Google, Meta, and acquisition campaigns', @dmDeptId, 'Sales');
+      IF NOT EXISTS (SELECT 1 FROM teams WHERE LOWER(name) = 'social media & branding')
+        INSERT INTO teams (name, description, department_id, default_role) VALUES ('Social Media & Branding', 'Social engagement, creatives, and brand outreach', @dmDeptId, 'Sales');
+      IF NOT EXISTS (SELECT 1 FROM teams WHERE LOWER(name) = 'lead generation & analytics')
+        INSERT INTO teams (name, description, department_id, default_role) VALUES ('Lead Generation & Analytics', 'Funnel optimization and marketing attribution', @dmDeptId, 'Sales');
+
+      -- Human Resources
+      IF EXISTS (SELECT 1 FROM teams WHERE LOWER(name) = 'hr team')
+        UPDATE teams SET department_id = @hrDeptId WHERE LOWER(name) = 'hr team' AND (department_id IS NULL OR department_id <> @hrDeptId);
+      IF NOT EXISTS (SELECT 1 FROM teams WHERE LOWER(name) = 'talent acquisition & recruitment')
+        INSERT INTO teams (name, description, department_id, default_role) VALUES ('Talent Acquisition & Recruitment', 'Hiring, interviews, and candidate pipeline', @hrDeptId, 'Support');
+      IF NOT EXISTS (SELECT 1 FROM teams WHERE LOWER(name) = 'hr operations & payroll')
+        INSERT INTO teams (name, description, department_id, default_role) VALUES ('HR Operations & Payroll', 'Attendance, payroll, and employee compliance', @hrDeptId, 'Support');
+      IF NOT EXISTS (SELECT 1 FROM teams WHERE LOWER(name) = 'employee relations & training')
+        INSERT INTO teams (name, description, department_id, default_role) VALUES ('Employee Relations & Training', 'Onboarding, engagement, and L&D programs', @hrDeptId, 'Support');
+
+      UPDATE teams
+      SET default_role = CASE
+        WHEN LOWER(name) LIKE '%support%' OR LOWER(name) LIKE '%hr%' OR LOWER(name) LIKE '%talent%' OR LOWER(name) LIKE '%employee%' OR LOWER(name) LIKE '%helpdesk%' OR LOWER(name) LIKE '%quality%' OR LOWER(name) LIKE '%onboarding%' THEN 'Support'
+        WHEN LOWER(name) LIKE '%admin%' OR LOWER(name) LIKE '%management%' OR LOWER(name) LIKE '%compliance%' OR LOWER(name) LIKE '%software%' OR LOWER(name) LIKE '%infrastructure%' OR LOWER(name) = 'it team' OR LOWER(name) = 'crm operations' THEN 'Admin'
+        ELSE 'Sales'
+      END
+      WHERE default_role IS NULL;
+    `);
+
+    orgStructureInitialized = true;
+    logger.info('✅ CRM departments & teams structure verified');
+  })().finally(() => {
+    orgStructurePromise = null;
+  });
+
+  return orgStructurePromise;
 }
 
 /**

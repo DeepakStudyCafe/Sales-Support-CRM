@@ -140,7 +140,7 @@ export default function IncomingCallTrackerPage() {
   };
 
   return (
-    <div className="space-y-4 pb-8">
+    <div className="space-y-4">
       <PageHeader
         title="Incoming Call Tracker"
         subtitle="Unique inbound callers, total call frequency, last attended agent, and callback tracking"
@@ -181,7 +181,7 @@ export default function IncomingCallTrackerPage() {
       </div>
 
       <div className="rounded-xl border border-border bg-card shadow-sm overflow-hidden">
-        <div className="min-h-[540px] max-h-[calc(100vh-170px)] overflow-auto">
+        <div className="min-h-[620px] max-h-[calc(100vh-150px)] overflow-auto">
           <table className="w-full text-left text-xs border-collapse">
             <thead className="sticky top-0 z-20 bg-indigo-50/95 dark:bg-slate-900/95 shadow-[0_1px_0_0_hsl(var(--border))]">
               <tr className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">

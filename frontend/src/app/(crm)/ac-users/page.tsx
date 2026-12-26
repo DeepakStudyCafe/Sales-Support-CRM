@@ -18,6 +18,7 @@ import {
   getIstDateIso,
 } from '@/components/external/externalFormat';
 import { useAuth } from '@/contexts/AuthContext';
+import { usePersistedTableScroll, useUrlPageState } from '@/hooks/useUrlPageState';
 import api from '@/services/api';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
@@ -179,8 +180,21 @@ export default function ExternalUsersPage() {
   const [users, setUsers] = useState<ExternalUserRecord[]>([]);
   const [plans, setPlans] = useState<ExternalPlan[]>([]);
   const [grantors, setGrantors] = useState<string[]>([]);
-  const [page, setPage] = useState<number>(1);
-  const [pageSize, setPageSize] = useState<number>(20);
+  const { pagination, setPagination, urlReady } = useUrlPageState(20, 'pageSize');
+  const page = pagination.page;
+  const pageSize = pagination.limit;
+  const setPage = useCallback(
+    (val: number | ((p: number) => number)) =>
+      setPagination((prev) => ({
+        ...prev,
+        page: typeof val === 'function' ? val(prev.page) : val,
+      })),
+    [setPagination]
+  );
+  const setPageSize = useCallback(
+    (val: number) => setPagination((prev) => ({ ...prev, limit: val })),
+    [setPagination]
+  );
   const [totalPages, setTotalPages] = useState<number>(1);
   const [totalRecords, setTotalRecords] = useState<number>(0);
 
@@ -200,6 +214,7 @@ export default function ExternalUsersPage() {
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const tableScrollRef = usePersistedTableScroll('ac-users', page, !isLoading && users.length > 0);
 
   useEffect(() => {
     const t = getIstDateIso(0);
@@ -271,9 +286,9 @@ export default function ExternalUsersPage() {
     ]
   );
 
-  const fetchUsers = useCallback(async () => {
-    if (authLoading || !canView) return;
-    setIsLoading(true);
+  const fetchUsers = useCallback(async (opts?: { silent?: boolean }) => {
+    if (authLoading || !canView || !urlReady) return;
+    if (!opts?.silent) setIsLoading(true);
     try {
       const res = await api.get('/external-users', { params: buildParams(true) });
       if (res.data?.success) {
@@ -292,9 +307,9 @@ export default function ExternalUsersPage() {
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to load users');
     } finally {
-      setIsLoading(false);
+      if (!opts?.silent) setIsLoading(false);
     }
-  }, [authLoading, canView, buildParams]);
+  }, [authLoading, canView, urlReady, buildParams]);
 
   useEffect(() => {
     fetchUsers();
@@ -405,7 +420,7 @@ export default function ExternalUsersPage() {
                 Export
               </Button>
             )}
-            <Button type="button" variant="outline" size="sm" onClick={fetchUsers} className="h-9 gap-1.5 text-xs">
+            <Button type="button" variant="outline" size="sm" onClick={() => fetchUsers()} className="h-9 gap-1.5 text-xs">
               <RefreshCw className={cn('h-3.5 w-3.5', isLoading && 'animate-spin')} />
               Refresh
             </Button>
@@ -700,7 +715,7 @@ export default function ExternalUsersPage() {
           </div>
         )}
 
-        <div className="overflow-x-auto h-[calc(100vh-175px)] min-h-[60vh] overflow-y-auto">
+        <div ref={tableScrollRef} className="overflow-x-auto h-[calc(100vh-145px)] min-h-[65vh] overflow-y-auto">
           <table className="w-full text-[13px] text-left border-collapse">
             <thead className="sticky top-0 z-10 bg-slate-50/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-200/80 dark:border-slate-800 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               <tr>
@@ -776,6 +791,11 @@ export default function ExternalUsersPage() {
                             <div className="flex items-center gap-1.5">
                               <Link
                                 href={`/ac-users/${u.UserID}`}
+                                onClick={() => {
+                                  try {
+                                    sessionStorage.setItem('ac_users_return_url', window.location.pathname + window.location.search);
+                                  } catch {}
+                                }}
                                 className="font-semibold text-[13.5px] text-slate-900 dark:text-slate-100 hover:text-blue-600 hover:underline truncate max-w-[165px]"
                               >
                                 {u.FullName || u.Username}
@@ -998,13 +1018,29 @@ export default function ExternalUsersPage() {
                       {/* 7. ACTIONS */}
                       <td className="px-4 py-3.5 align-middle text-right whitespace-nowrap">
                         <div className="flex items-center justify-end gap-1">
-                          <Link href={`/ac-users/${u.UserID}`} title="View Profile">
+                          <Link
+                            href={`/ac-users/${u.UserID}`}
+                            title="View Profile"
+                            onClick={() => {
+                              try {
+                                sessionStorage.setItem('ac_users_return_url', window.location.pathname + window.location.search);
+                              } catch {}
+                            }}
+                          >
                             <Button size="icon" variant="ghost" className="h-8 w-8 text-blue-600 hover:bg-blue-50">
                               <Eye className="h-4 w-4" />
                             </Button>
                           </Link>
                           {canEdit && (
-                            <Link href={`/ac-users/create?id=${u.UserID}`} title="Edit User">
+                            <Link
+                              href={`/ac-users/create?id=${u.UserID}`}
+                              title="Edit User"
+                              onClick={() => {
+                                try {
+                                  sessionStorage.setItem('ac_users_return_url', window.location.pathname + window.location.search);
+                                } catch {}
+                              }}
+                            >
                               <Button size="icon" variant="ghost" className="h-8 w-8 text-slate-600 hover:bg-muted">
                                 <Pencil className="h-4 w-4" />
                               </Button>

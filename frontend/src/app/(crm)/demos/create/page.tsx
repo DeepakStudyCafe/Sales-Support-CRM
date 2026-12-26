@@ -371,7 +371,13 @@ function DemoFormInner() {
         await api.post('/demos', payload);
         toast.success('Demo created successfully');
       }
-      router.push('/demos');
+      let returnUrl = '/demos';
+      if (isEditMode) {
+        try {
+          returnUrl = sessionStorage.getItem('demos_return_url') || '/demos';
+        } catch {}
+      }
+      router.push(returnUrl);
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to save demo');
     } finally {
@@ -400,12 +406,24 @@ function DemoFormInner() {
           { label: isEditMode ? 'Edit Demo' : 'Create Demo' },
         ]}
         actions={
-          <Link href="/demos">
-            <Button variant="outline" size="sm" className="h-9 gap-1.5 text-xs">
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Back to Demos
-            </Button>
-          </Link>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-9 gap-1.5 text-xs"
+            onClick={() => {
+              let returnUrl = '/demos';
+              if (isEditMode) {
+                try {
+                  returnUrl = sessionStorage.getItem('demos_return_url') || '/demos';
+                } catch {}
+              }
+              router.push(returnUrl);
+            }}
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Back to Demos
+          </Button>
         }
       />
 

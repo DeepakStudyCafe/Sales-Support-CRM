@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { Customer } from '@/types/customer';
-import { PaginationMeta } from '@/types/api';
+import { useUrlPageState } from '@/hooks/useUrlPageState';
 import { formatDate } from '@/lib/utils';
 import { Phone, Eye, UserCheck } from 'lucide-react';
 import api from '@/services/api';
@@ -17,12 +17,7 @@ import { toast } from 'sonner';
 
 export default function CustomersPage() {
   const [customers, setCustomers] = useState<Customer[]>([]);
-  const [pagination, setPagination] = useState<PaginationMeta>({
-    page: 1,
-    limit: 10,
-    total: 0,
-    totalPages: 1,
-  });
+  const { pagination, setPagination, urlReady, applyServerPagination } = useUrlPageState(10, 'limit');
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -31,8 +26,11 @@ export default function CustomersPage() {
   const [didNumber, setDidNumber] = useState('');
   const [isCalling, setIsCalling] = useState(false);
 
-  const fetchCustomers = useCallback(async () => {
-    setIsLoading(true);
+  const fetchCustomers = useCallback(async (opts?: { silent?: boolean }) => {
+    if (!urlReady) return;
+    if (!opts?.silent) {
+      setIsLoading(true);
+    }
     try {
       const res = await api.get('/customers', {
         params: {
@@ -43,14 +41,16 @@ export default function CustomersPage() {
       });
       if (res.data.success && res.data.data) {
         setCustomers(res.data.data);
-        if (res.data.pagination) setPagination(res.data.pagination);
+        if (res.data.pagination) applyServerPagination(res.data.pagination, { preservePage: opts?.silent });
       }
     } catch {
       toast.error('Failed to load customers');
     } finally {
-      setIsLoading(false);
+      if (!opts?.silent) {
+        setIsLoading(false);
+      }
     }
-  }, [pagination.page, pagination.limit, searchQuery]);
+  }, [urlReady, pagination.page, pagination.limit, searchQuery, applyServerPagination]);
 
   useEffect(() => {
     fetchCustomers();
@@ -154,7 +154,7 @@ export default function CustomersPage() {
   ];
 
   return (
-    <div className="space-y-6 pb-16">
+    <div className="space-y-4">
       <PageHeader
         title="All Customers"
         subtitle="Manage customer accounts and profiles"

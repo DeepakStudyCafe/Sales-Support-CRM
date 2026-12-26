@@ -78,11 +78,11 @@ export const menuItems: MenuItem[] = [
     icon: LayoutDashboard,
     module: 'dashboard',
     children: [
-      { title: 'Overview', href: '/dashboard', icon: Activity, module: 'dashboard', submodule: 'overview' },
-      { title: 'Client 360 Explorer', href: '/contact-360', icon: Sparkles, module: 'dashboard', submodule: 'overview' },
-      { title: 'Sales Dashboard', href: '/dashboard/sales', icon: TrendingUp, module: 'leads', submodule: 'sales' },
-      { title: 'Calling Dashboard', href: '/dashboard/calling', icon: PhoneCall, module: 'calling', submodule: 'calling' },
-      { title: 'Support Dashboard', href: '/dashboard/support', icon: Headphones, module: 'tickets', submodule: 'support' },
+      { title: 'Overview', href: '/dashboard', icon: Activity, module: 'dashboard', submodule: 'overview', action: 'view' },
+      { title: 'Client 360 Explorer', href: '/contact-360', icon: Sparkles, module: 'dashboard', submodule: 'overview', action: 'view' },
+      { title: 'Sales Dashboard', href: '/dashboard/sales', icon: TrendingUp, module: 'dashboard', submodule: 'sales', action: 'view' },
+      { title: 'Calling Dashboard', href: '/dashboard/calling', icon: PhoneCall, module: 'dashboard', submodule: 'calling', action: 'view' },
+      { title: 'Support Dashboard', href: '/dashboard/support', icon: Headphones, module: 'dashboard', submodule: 'support', action: 'view' },
     ],
   },
   {
@@ -134,11 +134,11 @@ export const menuItems: MenuItem[] = [
       { title: 'All Call History', href: '/calling/history', icon: History, module: 'calling', submodule: 'history' },
       { title: 'Incoming Call Tracker', href: '/calling/callers', icon: UserCheck, module: 'calling', submodule: 'history' },
       { title: 'Call Recordings', href: '/calling/recordings', icon: Mic, module: 'calling', submodule: 'recordings' },
-      { title: 'Click-to-Call & Masking', href: '/calling/click-to-call', icon: PhoneOutgoing, module: 'calling', submodule: 'click-to-call' },
+      { title: 'Click-to-Call & Masking', href: '/calling/click-to-call', icon: PhoneOutgoing, module: 'calling', submodule: 'click-to-call', action: 'create' },
       { title: 'Automatic Dialer', href: '/calling/dialer', icon: PhoneCall, module: 'calling', submodule: 'campaigns' },
       { title: 'Dialer & Campaigns', href: '/calling/campaigns', icon: Target, module: 'calling', submodule: 'campaigns' },
       { title: 'IVR Studio & Routing', href: '/calling/ivr-studio', icon: Workflow, module: 'calling', submodule: 'ivr-settings' },
-      { title: 'Agents & Live Report', href: '/calling/agents', icon: Users, module: 'calling', submodule: 'agents' },
+      { title: 'Agents & Live Report', href: '/calling/agents', icon: Users, module: 'calling', submodule: 'agents', action: 'manage' },
       { title: 'IVR Webhooks & API', href: '/calling/ivr-settings', icon: SlidersHorizontal, module: 'calling', submodule: 'ivr-settings' },
     ],
   },
@@ -164,12 +164,9 @@ export const menuItems: MenuItem[] = [
     icon: Users,
     module: 'users',
     children: [
-      { title: 'All Users', href: '/users', icon: Users, module: 'users', submodule: 'all' },
-      { title: 'Create Admin', href: '/users/create-admin', icon: ShieldCheck, module: 'users', submodule: 'all', action: 'create' },
-      { title: 'Create Sales User', href: '/users/create-sales', icon: UserPlus, module: 'users', submodule: 'all', action: 'create' },
-      { title: 'Create Support User', href: '/users/create-support', icon: PlusCircle, module: 'users', submodule: 'all', action: 'create' },
-      { title: 'Teams & Departments', href: '/users/teams', icon: Building2, module: 'users', submodule: 'teams' },
-      { title: 'Roles & Permissions', href: '/users/roles-permissions', icon: SlidersHorizontal, module: 'users', submodule: 'permissions' },
+      { title: 'All Agents', href: '/users', icon: Users, module: 'users', submodule: 'all', action: 'view' },
+      { title: 'Create Agent', href: '/users/create', icon: UserPlus, module: 'users', submodule: 'all', action: 'create' },
+      { title: 'Teams & Departments', href: '/users/teams', icon: Building2, module: 'users', submodule: 'teams', action: 'view' },
     ],
   },
   {
@@ -267,13 +264,13 @@ export const menuItems: MenuItem[] = [
     icon: Settings,
     module: 'settings',
     children: [
-      { title: 'General Settings', href: '/settings/general', icon: SlidersHorizontal, module: 'settings', submodule: 'general' },
-      { title: 'Company Settings', href: '/settings/company', icon: Building2, module: 'settings', submodule: 'company' },
-      { title: 'Working Hours', href: '/settings/working-hours', icon: Clock, module: 'settings', submodule: 'general' },
-      { title: 'Notification Settings', href: '/settings/notifications', icon: Bell, module: 'settings', submodule: 'general' },
-      { title: 'Calling Settings', href: '/settings/calling', icon: PhoneCall, module: 'settings', submodule: 'calling' },
-      { title: 'Email Settings', href: '/settings/email', icon: Mail, module: 'settings', submodule: 'general' },
-      { title: 'Theme Settings', href: '/settings/theme', icon: Palette, module: 'settings', submodule: 'general' },
+      { title: 'General Settings', href: '/settings/general', icon: SlidersHorizontal, module: 'settings', submodule: 'general', action: 'view' },
+      { title: 'Company Settings', href: '/settings/company', icon: Building2, module: 'settings', submodule: 'company', action: 'edit' },
+      { title: 'Working Hours', href: '/settings/working-hours', icon: Clock, module: 'settings', submodule: 'general', action: 'view' },
+      { title: 'Notification Settings', href: '/settings/notifications', icon: Bell, module: 'settings', submodule: 'general', action: 'view' },
+      { title: 'Calling Settings', href: '/settings/calling', icon: PhoneCall, module: 'settings', submodule: 'calling', action: 'edit' },
+      { title: 'Email Settings', href: '/settings/email', icon: Mail, module: 'settings', submodule: 'general', action: 'view' },
+      { title: 'Theme Settings', href: '/settings/theme', icon: Palette, module: 'settings', submodule: 'general', action: 'view' },
     ],
   },
 ];
@@ -325,21 +322,17 @@ export function Sidebar({
     setExpandedModule((prev) => (prev === title ? null : title));
   };
 
-  // Filter modules based on permission
-  const SALES_RESTRICTED_MODULES = new Set(['calling', 'tickets', 'automation', 'reports', 'activities', 'activity', 'settings']);
+  // Filter modules and submodules strictly based on resolved permissions
   const filteredMenuItems = menuItems
     .map((item) => {
       if (!user) return null;
       if (user.roleName === 'Super Admin') return item;
-      if (user.roleName === 'Sales' && SALES_RESTRICTED_MODULES.has(item.module)) {
-        return null;
-      }
 
       if (item.children && item.children.length > 0) {
         const permittedChildren = item.children.filter((child) => {
           if (!child.module) return true;
-          if (child.href === '/dashboard') return true;
-          return hasPermission(child.module, child.submodule, child.action);
+          if (child.href === '/dashboard' || child.module === 'notifications') return true;
+          return hasPermission(child.module, child.submodule, child.action || 'view');
         });
 
         if (permittedChildren.length === 0) {
@@ -353,7 +346,7 @@ export function Sidebar({
       }
 
       if (item.module === 'dashboard' || item.module === 'notifications') return item;
-      if (hasPermission(item.module, item.submodule, item.action)) {
+      if (hasPermission(item.module, item.submodule, item.action || 'view')) {
         return item;
       }
 

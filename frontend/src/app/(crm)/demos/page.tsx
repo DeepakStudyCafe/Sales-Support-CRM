@@ -17,7 +17,7 @@ import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useAuth } from '@/contexts/AuthContext';
 import api from '@/services/api';
-import { PaginationMeta } from '@/types/api';
+import { useUrlPageState } from '@/hooks/useUrlPageState';
 import { formatCurrency } from '@/lib/utils';
 import { toast } from 'sonner';
 import {
@@ -116,12 +116,7 @@ export default function DemoStatusPage() {
     statuses: [],
     clientTypes: ['Trial', 'New', 'Existing'],
   });
-  const [pagination, setPagination] = useState<PaginationMeta>({
-    page: 1,
-    limit: 15,
-    total: 0,
-    totalPages: 1,
-  });
+  const { pagination, setPagination, urlReady, applyServerPagination } = useUrlPageState(15, 'limit');
 
   // Filters
   const [datePreset, setDatePreset] = useState<DatePresetValue>('all');
@@ -145,8 +140,11 @@ export default function DemoStatusPage() {
   const [isBulkDeleteOpen, setIsBulkDeleteOpen] = useState<boolean>(false);
   const [isBulkDeleting, setIsBulkDeleting] = useState<boolean>(false);
 
-  const fetchDemos = useCallback(async () => {
-    setIsLoading(true);
+  const fetchDemos = useCallback(async (opts?: { silent?: boolean }) => {
+    if (!urlReady) return;
+    if (!opts?.silent) {
+      setIsLoading(true);
+    }
     try {
       const params: Record<string, any> = {
         page: pagination.page,
@@ -166,16 +164,19 @@ export default function DemoStatusPage() {
       const res = await api.get('/demos', { params });
       if (res.data?.success) {
         setDemos(res.data.data || []);
-        if (res.data.pagination) setPagination(res.data.pagination);
+        if (res.data.pagination) applyServerPagination(res.data.pagination, { preservePage: opts?.silent });
         if (res.data.stats) setStats(res.data.stats);
         if (res.data.filterOptions) setFilterOptions(res.data.filterOptions);
       }
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to load demos');
     } finally {
-      setIsLoading(false);
+      if (!opts?.silent) {
+        setIsLoading(false);
+      }
     }
   }, [
+    urlReady,
     pagination.page,
     pagination.limit,
     sortBy,
@@ -188,6 +189,7 @@ export default function DemoStatusPage() {
     sourceFilter,
     dateFrom,
     dateTo,
+    applyServerPagination,
   ]);
 
   useEffect(() => {
@@ -232,7 +234,7 @@ export default function DemoStatusPage() {
       await api.delete(`/demos/${deleteId}`);
       toast.success('Demo deleted successfully');
       setDeleteId(null);
-      fetchDemos();
+      fetchDemos({ silent: true });
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to delete demo');
     } finally {
@@ -251,7 +253,7 @@ export default function DemoStatusPage() {
       });
       toast.success(`Updated ${selectedIds.length} demo(s) to ${status}`);
       setSelectedIds([]);
-      fetchDemos();
+      fetchDemos({ silent: true });
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Bulk status update failed');
     }
@@ -269,7 +271,7 @@ export default function DemoStatusPage() {
       toast.success(`Deleted ${selectedIds.length} demo(s) successfully`);
       setSelectedIds([]);
       setIsBulkDeleteOpen(false);
-      fetchDemos();
+      fetchDemos({ silent: true });
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Bulk delete failed');
     } finally {
@@ -460,7 +462,15 @@ export default function DemoStatusPage() {
       cell: (row) => (
         <div className="flex items-center gap-1 whitespace-nowrap">
           {canEdit && (
-            <Link href={`/demos/create?id=${row.id}`} title="Edit Demo">
+            <Link
+              href={`/demos/create?id=${row.id}`}
+              title="Edit Demo"
+              onClick={() => {
+                try {
+                  sessionStorage.setItem('demos_return_url', window.location.pathname + window.location.search);
+                } catch {}
+              }}
+            >
               <Button
                 size="icon"
                 variant="ghost"
@@ -799,7 +809,7 @@ export default function DemoStatusPage() {
           actionLabel: canCreate ? 'Upload Demo Data' : undefined,
           onAction: canCreate ? () => setIsImportModalOpen(true) : undefined,
         }}
-        tableWrapperClassName="min-h-[600px] max-h-[calc(100vh-170px)] overflow-auto"
+        tableWrapperClassName="min-h-[640px] max-h-[calc(100vh-150px)] overflow-auto"
       />
 
       {/* Bulk Excel Import Modal */}
@@ -808,7 +818,7 @@ export default function DemoStatusPage() {
         onClose={() => setIsImportModalOpen(false)}
         module="demos"
         title="Upload Demo Data via Excel"
-        onSuccess={fetchDemos}
+        onSuccess={() => fetchDemos({ silent: true })}
       />
 
       {/* Delete Confirmation */}

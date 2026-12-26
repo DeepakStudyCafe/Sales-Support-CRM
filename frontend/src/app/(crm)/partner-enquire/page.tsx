@@ -15,6 +15,7 @@ import {
   getInitials,
 } from '@/components/external/externalFormat';
 import { useAuth } from '@/contexts/AuthContext';
+import { useUrlPageState } from '@/hooks/useUrlPageState';
 import api from '@/services/api';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
@@ -61,8 +62,17 @@ export default function PartnerEnquirePage() {
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'contacted'>('all');
   const [dateFrom, setDateFrom] = useState<string>('');
   const [dateTo, setDateTo] = useState<string>('');
-  const [page, setPage] = useState<number>(1);
-  const [pageSize] = useState<number>(20);
+  const { pagination, setPagination } = useUrlPageState(20, 'pageSize');
+  const page = pagination.page;
+  const pageSize = pagination.limit;
+  const setPage = useCallback(
+    (val: number | ((p: number) => number)) =>
+      setPagination((prev) => ({
+        ...prev,
+        page: typeof val === 'function' ? val(prev.page) : val,
+      })),
+    [setPagination]
+  );
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const fetchInquiries = useCallback(async () => {
@@ -277,7 +287,7 @@ export default function PartnerEnquirePage() {
           </div>
         )}
 
-        <div className="overflow-x-auto h-[calc(100vh-300px)] min-h-[440px] overflow-y-auto">
+        <div className="overflow-x-auto h-[calc(100vh-200px)] min-h-[560px] overflow-y-auto">
           <table className="w-full text-[13px] text-left border-collapse">
             <thead className="sticky top-0 z-10 bg-slate-50/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-border/80 text-[11px] uppercase tracking-wider text-muted-foreground">
               <tr>

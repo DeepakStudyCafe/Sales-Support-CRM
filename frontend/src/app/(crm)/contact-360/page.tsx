@@ -438,7 +438,7 @@ export default function Contact360Page() {
               </span>
             </div>
 
-            <div className="max-h-[calc(100vh-300px)] overflow-auto">
+            <div className="min-h-[560px] max-h-[calc(100vh-180px)] overflow-auto">
               <table className="w-full text-left border-collapse">
                 <thead className="sticky top-0 z-20 bg-indigo-50/95 dark:bg-slate-900/95 backdrop-blur-xs shadow-[0_1px_0_0_hsl(var(--border))]">
                   <tr className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">

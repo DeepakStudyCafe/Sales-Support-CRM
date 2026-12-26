@@ -129,7 +129,13 @@ function FutureUpdateFormInner() {
         await api.post('/future-updates', payload);
         toast.success('Future Update created successfully');
       }
-      router.push('/future-updates');
+      let returnUrl = '/future-updates';
+      if (isEditMode) {
+        try {
+          returnUrl = sessionStorage.getItem('future_updates_return_url') || '/future-updates';
+        } catch {}
+      }
+      router.push(returnUrl);
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to save Future Update');
     } finally {
@@ -159,12 +165,24 @@ function FutureUpdateFormInner() {
           { label: isEditMode ? 'Edit Update' : 'Add Update' },
         ]}
         actions={
-          <Link href="/future-updates">
-            <Button variant="outline" size="sm" className="h-9 gap-1.5 text-xs">
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Back to Updates
-            </Button>
-          </Link>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-9 gap-1.5 text-xs"
+            onClick={() => {
+              let returnUrl = '/future-updates';
+              if (isEditMode) {
+                try {
+                  returnUrl = sessionStorage.getItem('future_updates_return_url') || '/future-updates';
+                } catch {}
+              }
+              router.push(returnUrl);
+            }}
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Back to Updates
+          </Button>
         }
       />
 

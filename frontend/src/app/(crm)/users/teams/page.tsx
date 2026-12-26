@@ -17,6 +17,7 @@ import { toast } from 'sonner';
 export default function TeamsAndDepartmentsPage() {
   const [teams, setTeams] = useState<any[]>([]);
   const [departments, setDepartments] = useState<any[]>([]);
+  const [roles, setRoles] = useState<Array<{ id: string; name: string }>>([]);
   const [isLoading, setIsLoading] = useState(true);
 
   // Team Dialog
@@ -24,6 +25,7 @@ export default function TeamsAndDepartmentsPage() {
   const [teamName, setTeamName] = useState('');
   const [teamDesc, setTeamDesc] = useState('');
   const [teamDeptId, setTeamDeptId] = useState('');
+  const [teamDefaultRole, setTeamDefaultRole] = useState('Sales');
   const [isSubmittingTeam, setIsSubmittingTeam] = useState(false);
 
   // Department Dialog
@@ -35,12 +37,16 @@ export default function TeamsAndDepartmentsPage() {
   const fetchData = async () => {
     setIsLoading(true);
     try {
-      const [teamsRes, deptsRes] = await Promise.all([
+      const [teamsRes, deptsRes, rolesRes] = await Promise.all([
         api.get('/teams'),
         api.get('/teams/departments/all'),
+        api.get('/roles'),
       ]);
       if (teamsRes.data.success) setTeams(teamsRes.data.data);
       if (deptsRes.data.success) setDepartments(deptsRes.data.data);
+      if (rolesRes.data.success) {
+        setRoles((rolesRes.data.data || []).filter((r: any) => r.name !== 'Super Admin'));
+      }
     } catch {
       toast.error('Failed to load organization structure');
     } finally {
@@ -62,6 +68,7 @@ export default function TeamsAndDepartmentsPage() {
         name: teamName.trim(),
         description: teamDesc.trim() || undefined,
         department_id: teamDeptId || undefined,
+        default_role: teamDefaultRole,
       });
 
       if (res.data.success) {
@@ -70,6 +77,7 @@ export default function TeamsAndDepartmentsPage() {
         setTeamName('');
         setTeamDesc('');
         setTeamDeptId('');
+        setTeamDefaultRole('Sales');
         fetchData();
       }
     } catch {
@@ -110,7 +118,7 @@ export default function TeamsAndDepartmentsPage() {
         title="Teams & Departments"
         subtitle="Manage departments and team structure"
         breadcrumbs={[
-          { label: 'User Management', href: '/users' },
+          { label: 'Agent Management', href: '/users' },
           { label: 'Teams & Departments' },
         ]}
         actions={
@@ -168,6 +176,10 @@ export default function TeamsAndDepartmentsPage() {
                     <div className="pt-2 border-t flex items-center justify-between text-xs">
                       <span className="text-muted-foreground">Department:</span>
                       <span className="font-medium text-foreground">{t.department_name || 'General'}</span>
+                    </div>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-muted-foreground">Access Profile:</span>
+                      <span className="font-medium text-primary">{t.default_role || 'Sales'}</span>
                     </div>
                   </CardContent>
                 </Card>
@@ -238,20 +250,38 @@ export default function TeamsAndDepartmentsPage() {
               />
             </div>
 
-            <div className="space-y-1.5">
-              <Label>Department</Label>
-              <Select value={teamDeptId} onValueChange={setTeamDeptId}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Select Department" />
-                </SelectTrigger>
-                <SelectContent>
-                  {departments.map((dept) => (
-                    <SelectItem key={dept.id} value={dept.id}>
-                      {dept.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label>Department</Label>
+                <Select value={teamDeptId} onValueChange={setTeamDeptId}>
+                  <SelectTrigger>
+                    <SelectValue placeholder="Select Department" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {departments.map((dept) => (
+                      <SelectItem key={dept.id} value={dept.id}>
+                        {dept.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label>Default Access Profile</Label>
+                <Select value={teamDefaultRole} onValueChange={setTeamDefaultRole}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {roles.map((r) => (
+                      <SelectItem key={r.id} value={r.name}>
+                        {r.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
 
             <DialogFooter className="pt-2">

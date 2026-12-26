@@ -7,10 +7,15 @@ export interface UserRecord {
   email: string;
   phone?: string;
   password_hash: string;
+  password_encrypted?: string | null;
   first_name: string;
   last_name: string;
   role_id: string;
   role_name?: string;
+  team_id?: string | null;
+  team_name?: string | null;
+  department_id?: string | null;
+  department_name?: string | null;
   ivr_agent_id?: string;
   ivr_extension?: string;
   did_number?: string;
@@ -30,9 +35,12 @@ export interface CreateUserInput {
   email: string;
   phone?: string;
   password_hash: string;
+  password_encrypted?: string | null;
   first_name: string;
   last_name: string;
   role_id: string;
+  team_id?: string | null;
+  department_id?: string | null;
   ivr_agent_id?: string;
   ivr_extension?: string;
   created_by?: string;
@@ -43,8 +51,8 @@ export interface UpdateUserInput {
   first_name?: string;
   last_name?: string;
   role_id?: string;
-  team_id?: string;
-  department_id?: string;
+  team_id?: string | null;
+  department_id?: string | null;
   ivr_agent_id?: string;
   ivr_extension?: string;
   is_active?: boolean;
@@ -53,6 +61,7 @@ export interface UpdateUserInput {
   working_hours_end?: string;
   timezone?: string;
   password_hash?: string;
+  password_encrypted?: string | null;
 }
 
 export interface LoginHistoryRecord {
@@ -76,16 +85,20 @@ export class UserRepository extends BaseRepository {
       .input('email', sql.NVarChar, email.toLowerCase().trim())
       .query<UserRecord>(`
         SELECT
-          u.id, u.email, u.phone, u.password_hash, u.first_name, u.last_name,
-          u.role_id, u.is_active, u.avatar_url, u.working_hours_start,
+          u.id, u.email, u.phone, u.password_hash, u.password_encrypted, u.first_name, u.last_name,
+          u.role_id, u.team_id, COALESCE(u.department_id, t.department_id) as department_id, u.is_active, u.avatar_url, u.working_hours_start,
           u.working_hours_end, u.timezone, u.last_login_at, u.created_by,
           u.created_at, u.updated_at, u.deleted_at,
           COALESCE(NULLIF(u.ivr_extension, ''), ia.extension) as ivr_extension,
           COALESCE(NULLIF(u.ivr_agent_id, ''), ia.agent_id) as ivr_agent_id,
           ia.did_number as did_number,
-          r.name as role_name
+          r.name as role_name,
+          t.name as team_name,
+          d.name as department_name
         FROM users u
         JOIN roles r ON u.role_id = r.id
+        LEFT JOIN teams t ON u.team_id = t.id
+        LEFT JOIN departments d ON COALESCE(u.department_id, t.department_id) = d.id
         LEFT JOIN ivr_agents ia ON ia.user_id = u.id
         WHERE u.email = @email AND u.deleted_at IS NULL
       `);
@@ -99,16 +112,20 @@ export class UserRepository extends BaseRepository {
       .input('id', sql.UniqueIdentifier, id)
       .query<UserRecord>(`
         SELECT
-          u.id, u.email, u.phone, u.password_hash, u.first_name, u.last_name,
-          u.role_id, u.is_active, u.avatar_url, u.working_hours_start,
+          u.id, u.email, u.phone, u.password_hash, u.password_encrypted, u.first_name, u.last_name,
+          u.role_id, u.team_id, COALESCE(u.department_id, t.department_id) as department_id, u.is_active, u.avatar_url, u.working_hours_start,
           u.working_hours_end, u.timezone, u.last_login_at, u.created_by,
           u.created_at, u.updated_at, u.deleted_at,
           COALESCE(NULLIF(u.ivr_extension, ''), ia.extension) as ivr_extension,
           COALESCE(NULLIF(u.ivr_agent_id, ''), ia.agent_id) as ivr_agent_id,
           ia.did_number as did_number,
-          r.name as role_name
+          r.name as role_name,
+          t.name as team_name,
+          d.name as department_name
         FROM users u
         JOIN roles r ON u.role_id = r.id
+        LEFT JOIN teams t ON u.team_id = t.id
+        LEFT JOIN departments d ON COALESCE(u.department_id, t.department_id) = d.id
         LEFT JOIN ivr_agents ia ON ia.user_id = u.id
         WHERE u.id = @id AND u.deleted_at IS NULL
       `);
@@ -122,16 +139,19 @@ export class UserRepository extends BaseRepository {
       .input('email', sql.NVarChar, input.email.toLowerCase().trim())
       .input('phone', sql.NVarChar, input.phone ?? null)
       .input('password_hash', sql.NVarChar, input.password_hash)
+      .input('password_encrypted', sql.NVarChar, input.password_encrypted ?? null)
       .input('first_name', sql.NVarChar, input.first_name)
       .input('last_name', sql.NVarChar, input.last_name)
       .input('role_id', sql.UniqueIdentifier, input.role_id)
+      .input('team_id', sql.UniqueIdentifier, input.team_id ?? null)
+      .input('department_id', sql.UniqueIdentifier, input.department_id ?? null)
       .input('ivr_agent_id', sql.NVarChar, input.ivr_agent_id ?? null)
       .input('ivr_extension', sql.NVarChar, input.ivr_extension ?? null)
       .input('created_by', sql.UniqueIdentifier, input.created_by ?? null)
       .query<UserRecord>(`
-        INSERT INTO users (email, phone, password_hash, first_name, last_name, role_id, ivr_agent_id, ivr_extension, created_by)
+        INSERT INTO users (email, phone, password_hash, password_encrypted, first_name, last_name, role_id, team_id, department_id, ivr_agent_id, ivr_extension, created_by)
         OUTPUT INSERTED.*
-        VALUES (@email, @phone, @password_hash, @first_name, @last_name, @role_id, @ivr_agent_id, @ivr_extension, @created_by)
+        VALUES (@email, @phone, @password_hash, @password_encrypted, @first_name, @last_name, @role_id, @team_id, @department_id, @ivr_agent_id, @ivr_extension, @created_by)
       `);
     return result.recordset[0];
   }
@@ -156,6 +176,14 @@ export class UserRepository extends BaseRepository {
     if (input.role_id !== undefined) {
       setClauses.push('role_id = @role_id');
       request.input('role_id', sql.UniqueIdentifier, input.role_id);
+    }
+    if (input.team_id !== undefined) {
+      setClauses.push('team_id = @team_id');
+      request.input('team_id', sql.UniqueIdentifier, input.team_id ?? null);
+    }
+    if (input.department_id !== undefined) {
+      setClauses.push('department_id = @department_id');
+      request.input('department_id', sql.UniqueIdentifier, input.department_id ?? null);
     }
     if (input.ivr_agent_id !== undefined) {
       setClauses.push('ivr_agent_id = @ivr_agent_id');
@@ -188,6 +216,10 @@ export class UserRepository extends BaseRepository {
     if (input.password_hash !== undefined) {
       setClauses.push('password_hash = @password_hash');
       request.input('password_hash', sql.NVarChar, input.password_hash);
+    }
+    if (input.password_encrypted !== undefined) {
+      setClauses.push('password_encrypted = @password_encrypted');
+      request.input('password_encrypted', sql.NVarChar, input.password_encrypted ?? null);
     }
 
     const result = await request.query<UserRecord>(`
@@ -258,16 +290,20 @@ export class UserRepository extends BaseRepository {
 
     const dataResult = await request.query<UserRecord>(`
       SELECT
-        u.id, u.email, u.phone, u.first_name, u.last_name,
-        u.role_id, u.is_active, u.avatar_url, u.working_hours_start,
+        u.id, u.email, u.phone, u.password_encrypted, u.first_name, u.last_name,
+        u.role_id, u.team_id, COALESCE(u.department_id, t.department_id) as department_id, u.is_active, u.avatar_url, u.working_hours_start,
         u.working_hours_end, u.timezone, u.last_login_at, u.created_by,
         u.created_at, u.updated_at, u.deleted_at,
         COALESCE(NULLIF(u.ivr_extension, ''), ia.extension) as ivr_extension,
         COALESCE(NULLIF(u.ivr_agent_id, ''), ia.agent_id) as ivr_agent_id,
         ia.did_number as did_number,
-        r.name as role_name
+        r.name as role_name,
+        t.name as team_name,
+        d.name as department_name
       FROM users u
       JOIN roles r ON u.role_id = r.id
+      LEFT JOIN teams t ON u.team_id = t.id
+      LEFT JOIN departments d ON COALESCE(u.department_id, t.department_id) = d.id
       LEFT JOIN ivr_agents ia ON ia.user_id = u.id
       ${whereClause}
       ORDER BY u.created_at DESC
@@ -371,15 +407,16 @@ export class UserRepository extends BaseRepository {
     return result.recordset[0]?.cnt ?? 0;
   }
 
-  async getUserPermissions(userId: string): Promise<Array<{ module: string; submodule: string | null; action: string; granted: boolean }>> {
+  async getUserPermissions(userId: string): Promise<Array<{ permission_id: string; module: string; submodule: string | null; action: string; granted: boolean }>> {
     const pool = getPool();
     const result = await pool.request().input('userId', sql.UniqueIdentifier, userId).query<{
+      permission_id: string;
       module: string;
       submodule: string | null;
       action: string;
       granted: boolean;
     }>(`
-      SELECT p.module, p.submodule, p.action,
+      SELECT p.id as permission_id, p.module, p.submodule, p.action,
         CASE
           WHEN up.granted IS NOT NULL THEN up.granted   -- User override takes priority
           WHEN rp.granted IS NOT NULL THEN rp.granted   -- Role permission
