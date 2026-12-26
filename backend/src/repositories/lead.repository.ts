@@ -155,6 +155,7 @@ export class LeadRepository extends BaseRepository {
     };
     const sortCol = allowedSortCols[options.sortBy ?? 'created_at'] ?? 'l.created_at';
     const sortDir = options.sortOrder ?? 'DESC';
+    const orderBySql = `${sortCol} ${sortDir}, l.id ASC`;
 
     request.input('limit', sql.Int, options.limit);
     request.input('offset', sql.Int, offset);
@@ -184,7 +185,7 @@ export class LeadRepository extends BaseRepository {
       LEFT JOIN users cu ON l.created_by = cu.id
       ${lastActivityApply}
       ${whereClause}
-      ORDER BY ${sortCol} ${sortDir}
+      ORDER BY ${orderBySql}
       OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY
     `);
 

@@ -74,36 +74,130 @@ export default function LeadsPage() {
     tabFromQuery || 'all'
   );
 
+  const [leads, setLeads] = useState<Lead[]>([]);
+  const [pagination, setPagination] = useState<PaginationMeta>(() => ({
+    page: Math.max(1, Number(searchParams.get('page') || 1) || 1),
+    limit: Math.max(1, Number(searchParams.get('limit') || 10) || 10),
+    total: 0,
+    totalPages: 1,
+  }));
+  const [isLoading, setIsLoading] = useState(true);
+  const [statusFilter, setStatusFilter] = useState<string>(() => searchParams.get('status') || 'all');
+  const [priorityFilter, setPriorityFilter] = useState<string>(() => searchParams.get('priority') || 'all');
+  const [assignedToFilter, setAssignedToFilter] = useState<string>(() => searchParams.get('assignedTo') || 'all');
+  const [sourceFilter, setSourceFilter] = useState<string>(() => searchParams.get('source') || 'all');
+  const [datePreset, setDatePreset] = useState<string>(() => searchParams.get('datePreset') || 'all');
+  const [dateType, setDateType] = useState<'last_remarks' | 'created_at'>(() =>
+    searchParams.get('dateType') === 'created_at' ? 'created_at' : 'last_remarks'
+  );
+  const [dateFrom, setDateFrom] = useState<string>(() => searchParams.get('dateFrom') || '');
+  const [dateTo, setDateTo] = useState<string>(() => searchParams.get('dateTo') || '');
+  const [sourcesList, setSourcesList] = useState<any[]>([]);
+  const [leadStatusOptions, setLeadStatusOptions] = useState<string[]>([...DEFAULT_LEAD_STATUSES]);
+  const [searchInput, setSearchInput] = useState<string>(() => searchParams.get('search') || '');
+  const [searchQuery, setSearchQuery] = useState<string>(() => searchParams.get('search') || '');
+  const searchDebounceRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tableWrapperRef = React.useRef<HTMLDivElement | null>(null);
+  const pendingScrollRestoreRef = React.useRef<number | null>(null);
+  const lastSyncedQueryRef = React.useRef<string>(searchParams.toString());
+
   useEffect(() => {
-    if (tabFromQuery && tabFromQuery !== activeTab) {
-      setActiveTab(tabFromQuery);
+    try {
+      const saved = sessionStorage.getItem(`leads_hub_scroll_p${pagination.page}`);
+      if (saved !== null) {
+        const parsed = Number(saved);
+        if (Number.isFinite(parsed) && parsed > 0) {
+          pendingScrollRestoreRef.current = parsed;
+        }
+      }
+    } catch {
+      // ignore storage failures
     }
-  }, [tabFromQuery]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const currentQuery = searchParams.toString();
+    if (currentQuery !== lastSyncedQueryRef.current) {
+      lastSyncedQueryRef.current = currentQuery;
+      const nextTab = (searchParams.get('tab') as any) || 'all';
+      setActiveTab(nextTab);
+      if (currentQuery === '') {
+        setPagination((prev) => ({ ...prev, page: 1 }));
+        setStatusFilter('all');
+        setPriorityFilter('all');
+        setAssignedToFilter('all');
+        setSourceFilter('all');
+        setDatePreset('all');
+        setDateType('last_remarks');
+        setDateFrom('');
+        setDateTo('');
+        setSearchInput('');
+        setSearchQuery('');
+      } else {
+        const p = Math.max(1, Number(searchParams.get('page') || 1) || 1);
+        setPagination((prev) => (prev.page !== p ? { ...prev, page: p } : prev));
+      }
+    }
+  }, [searchParams]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams();
+    if (activeTab !== 'all') params.set('tab', activeTab);
+    if (pagination.page > 1) params.set('page', String(pagination.page));
+    if (pagination.limit !== 10) params.set('limit', String(pagination.limit));
+    if (searchQuery) params.set('search', searchQuery);
+    if (statusFilter !== 'all') params.set('status', statusFilter);
+    if (priorityFilter !== 'all') params.set('priority', priorityFilter);
+    if (assignedToFilter !== 'all') params.set('assignedTo', assignedToFilter);
+    if (sourceFilter !== 'all') params.set('source', sourceFilter);
+    if (datePreset !== 'all') params.set('datePreset', datePreset);
+    if (dateType !== 'last_remarks') params.set('dateType', dateType);
+    if (dateFrom) params.set('dateFrom', dateFrom);
+    if (dateTo) params.set('dateTo', dateTo);
+
+    const nextStr = params.toString();
+    if (nextStr !== lastSyncedQueryRef.current) {
+      lastSyncedQueryRef.current = nextStr;
+      const nextUrl = nextStr ? `${window.location.pathname}?${nextStr}` : window.location.pathname;
+      window.history.replaceState(null, '', nextUrl);
+    }
+  }, [
+    activeTab,
+    pagination.page,
+    pagination.limit,
+    searchQuery,
+    statusFilter,
+    priorityFilter,
+    assignedToFilter,
+    sourceFilter,
+    datePreset,
+    dateType,
+    dateFrom,
+    dateTo,
+  ]);
 
   const handleTabChange = (tab: 'all' | 'add' | 'batches' | 'pipeline' | 'assignment' | 'sources' | 'lost') => {
     setActiveTab(tab);
     setSelectedBatch(null);
-    router.replace(`/leads?tab=${tab}`, { scroll: false });
+    const params = new URLSearchParams();
+    if (tab !== 'all') params.set('tab', tab);
+    if (pagination.page > 1) params.set('page', String(pagination.page));
+    if (pagination.limit !== 10) params.set('limit', String(pagination.limit));
+    const qs = params.toString();
+    lastSyncedQueryRef.current = qs;
+    router.replace(qs ? `/leads?${qs}` : '/leads', { scroll: false });
   };
-  const [leads, setLeads] = useState<Lead[]>([]);
-  const [pagination, setPagination] = useState<PaginationMeta>({
-    page: 1,
-    limit: 10,
-    total: 0,
-    totalPages: 1,
-  });
-  const [isLoading, setIsLoading] = useState(true);
-  const [statusFilter, setStatusFilter] = useState<string>('all');
-  const [priorityFilter, setPriorityFilter] = useState<string>('all');
-  const [assignedToFilter, setAssignedToFilter] = useState<string>('all');
-  const [sourceFilter, setSourceFilter] = useState<string>('all');
-  const [datePreset, setDatePreset] = useState<string>('all');
-  const [dateType, setDateType] = useState<'last_remarks' | 'created_at'>('last_remarks');
-  const [dateFrom, setDateFrom] = useState<string>('');
-  const [dateTo, setDateTo] = useState<string>('');
-  const [sourcesList, setSourcesList] = useState<any[]>([]);
-  const [leadStatusOptions, setLeadStatusOptions] = useState<string[]>([...DEFAULT_LEAD_STATUSES]);
-  const [searchQuery, setSearchQuery] = useState('');
+
+  const handleSearchInputChange = (val: string) => {
+    setSearchInput(val);
+    if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
+    searchDebounceRef.current = setTimeout(() => {
+      setSearchQuery(val);
+      setPagination((prev) => ({ ...prev, page: 1 }));
+    }, 400);
+  };
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [isAllFilteredSelected, setIsAllFilteredSelected] = useState(false);
 
@@ -260,8 +354,10 @@ export default function LeadsPage() {
     setPagination((prev) => ({ ...prev, page: 1 }));
   };
 
-  const fetchLeads = useCallback(async () => {
-    setIsLoading(true);
+  const fetchLeads = useCallback(async (opts?: { silent?: boolean }) => {
+    if (!opts?.silent) {
+      setIsLoading(true);
+    }
     try {
       const res = await leadService.getLeads({
         page: pagination.page,
@@ -279,19 +375,53 @@ export default function LeadsPage() {
       if (res.data.success && res.data.data) {
         setLeads(res.data.data);
         if (res.data.pagination) {
-          setPagination(res.data.pagination);
+          setPagination((prev) => {
+            const next = res.data.pagination!;
+            const safeTotalPages = Math.max(1, next.totalPages || 1);
+            const targetPage = opts?.silent ? Math.max(1, Math.min(prev.page, safeTotalPages)) : next.page;
+            return { ...next, page: targetPage };
+          });
         }
       }
     } catch {
       toast.error('Failed to load leads list');
     } finally {
-      setIsLoading(false);
+      if (!opts?.silent) {
+        setIsLoading(false);
+      }
     }
   }, [pagination.page, pagination.limit, searchQuery, statusFilter, priorityFilter, assignedToFilter, sourceFilter, dateFrom, dateTo, dateType]);
 
   useEffect(() => {
     fetchLeads();
   }, [fetchLeads]);
+
+  // Save & restore exact scroll position inside the Leads Hub table container
+  useEffect(() => {
+    const el = tableWrapperRef.current;
+    if (!el) return;
+    const handleScroll = () => {
+      try {
+        sessionStorage.setItem(`leads_hub_scroll_p${pagination.page}`, String(el.scrollTop));
+      } catch {
+        // ignore storage errors
+      }
+    };
+    el.addEventListener('scroll', handleScroll, { passive: true });
+    return () => el.removeEventListener('scroll', handleScroll);
+  }, [pagination.page, activeTab]);
+
+  useEffect(() => {
+    if (!isLoading && pendingScrollRestoreRef.current !== null && tableWrapperRef.current) {
+      const targetScroll = pendingScrollRestoreRef.current;
+      pendingScrollRestoreRef.current = null;
+      requestAnimationFrame(() => {
+        if (tableWrapperRef.current) {
+          tableWrapperRef.current.scrollTop = targetScroll;
+        }
+      });
+    }
+  }, [isLoading, leads]);
 
   // Fetch Batches
   const fetchBatches = useCallback(async () => {
@@ -348,7 +478,7 @@ export default function LeadsPage() {
         toast.success(`Lead status updated to ${newStatus}`);
         setBatchLeads((prev) => prev.map((l) => (l.id === leadId ? { ...l, status: newStatus } : l)));
         fetchBatches();
-        fetchLeads();
+        fetchLeads({ silent: true });
       }
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to update status');
@@ -363,6 +493,7 @@ export default function LeadsPage() {
         toast.success('Remarks saved');
         setBatchLeads((prev) => prev.map((l) => (l.id === leadId ? { ...l, notes: editingBatchLeadNotes } : l)));
         setEditingBatchLeadId(null);
+        fetchLeads({ silent: true });
       }
     } catch {
       toast.error('Failed to save remarks');
@@ -432,7 +563,7 @@ export default function LeadsPage() {
       toast.success(res.data?.message || `Successfully assigned ${selectedIds.length} leads.`);
       setIsBulkAssignOpen(false);
       setSelectedIds([]);
-      fetchLeads();
+      fetchLeads({ silent: true });
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Failed to bulk assign leads');
     }
@@ -449,7 +580,7 @@ export default function LeadsPage() {
       toast.success(res.data?.message || `Status updated for ${selectedIds.length} leads.`);
       setIsBulkStatusOpen(false);
       setSelectedIds([]);
-      fetchLeads();
+      fetchLeads({ silent: true });
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Failed to update lead status');
     }
@@ -465,7 +596,7 @@ export default function LeadsPage() {
       toast.success(res.data?.message || `Successfully deleted ${selectedIds.length} leads.`);
       setIsBulkDeleteOpen(false);
       setSelectedIds([]);
-      fetchLeads();
+      fetchLeads({ silent: true });
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Failed to delete leads');
     }
@@ -488,7 +619,7 @@ export default function LeadsPage() {
       await leadService.deleteLead(deleteId);
       toast.success('Lead deleted successfully');
       setDeleteId(null);
-      fetchLeads();
+      fetchLeads({ silent: true });
     } catch {
       toast.error('Failed to delete lead');
     }
@@ -524,7 +655,7 @@ export default function LeadsPage() {
       if (res.data.success) {
         toast.success('Lead successfully converted to Customer 360');
         setConvertingLead(null);
-        fetchLeads();
+        fetchLeads({ silent: true });
       }
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to convert lead');
@@ -990,11 +1121,12 @@ export default function LeadsPage() {
           isLoading={isLoading}
           onPageChange={(p) => setPagination((prev) => ({ ...prev, page: p }))}
           onLimitChange={(l) => setPagination((prev) => ({ ...prev, limit: l, page: 1 }))}
-          onSearch={(q) => {
-            setSearchQuery(q);
-            setPagination((prev) => ({ ...prev, page: 1 }));
+          search={{
+            value: searchInput,
+            onChange: handleSearchInputChange,
+            placeholder: 'Search by name, phone, email or company...',
           }}
-          searchPlaceholder="Search by name, phone, email or company..."
+          tableWrapperRef={tableWrapperRef}
           tableWrapperClassName="min-h-[540px] max-h-[calc(100vh-210px)] overflow-auto"
           selectedIds={selectedIds}
           onSelectChange={setSelectedIds}
@@ -2016,7 +2148,7 @@ export default function LeadsPage() {
           entityType="lead"
           entity={quickManageLead}
           onSuccess={() => {
-            fetchLeads();
+            fetchLeads({ silent: true });
           }}
         />
       )}

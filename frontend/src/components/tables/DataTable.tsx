@@ -66,6 +66,7 @@ export interface DataTableProps<T> {
   onSort?: (column: string, order: 'asc' | 'desc') => void;
   searchPlaceholder?: string;
   tableWrapperClassName?: string;
+  tableWrapperRef?: React.Ref<HTMLDivElement>;
   search?: {
     value: string;
     onChange: (value: string) => void;
@@ -100,6 +101,7 @@ export function DataTable<T extends Record<string, any>>({
   onSort,
   searchPlaceholder = 'Search records...',
   tableWrapperClassName,
+  tableWrapperRef,
   search,
   emptyState,
   onExport,
@@ -231,8 +233,16 @@ export function DataTable<T extends Record<string, any>>({
       )}
 
       {/* Table Container with Sticky Header, Scrollable Body, and Integrated Pagination */}
-      <div className="rounded-xl border bg-card shadow-sm overflow-hidden">
-        <Table wrapperClassName={tableWrapperClassName || 'max-h-[calc(100vh-300px)] overflow-auto'}>
+      <div className="relative rounded-xl border bg-card shadow-sm overflow-hidden">
+        {isLoading && data.length > 0 && (
+          <div className="absolute top-0 left-0 right-0 h-0.5 bg-indigo-100 dark:bg-indigo-950 overflow-hidden z-30">
+            <div className="h-full w-full bg-indigo-600 animate-pulse" />
+          </div>
+        )}
+        <Table
+          wrapperRef={tableWrapperRef}
+          wrapperClassName={tableWrapperClassName || 'max-h-[calc(100vh-300px)] overflow-auto'}
+        >
           <TableHeader className="sticky top-0 z-20 bg-indigo-50/95 dark:bg-slate-900/95 backdrop-blur-xs shadow-[0_1px_0_0_hsl(var(--border))]">
             <TableRow>
               {onSelectChange && (
@@ -271,7 +281,7 @@ export function DataTable<T extends Record<string, any>>({
             </TableRow>
           </TableHeader>
           <TableBody className="[&_td]:text-xs [&_td]:font-sans [&_td]:py-2.5 [&_td]:px-3 [&_tr:nth-child(odd)]:bg-white [&_tr:nth-child(even)]:bg-slate-50/90 dark:[&_tr:nth-child(odd)]:bg-slate-950 dark:[&_tr:nth-child(even)]:bg-slate-900/40">
-            {isLoading ? (
+            {isLoading && data.length === 0 ? (
               <TableRow>
                 <TableCell
                   colSpan={columns.length + (onSelectChange ? 1 : 0)}
@@ -280,7 +290,7 @@ export function DataTable<T extends Record<string, any>>({
                   <LoadingSpinner text="Loading records..." />
                 </TableCell>
               </TableRow>
-            ) : data.length === 0 ? (
+            ) : !isLoading && data.length === 0 ? (
               <TableRow>
                 <TableCell
                   colSpan={columns.length + (onSelectChange ? 1 : 0)}
