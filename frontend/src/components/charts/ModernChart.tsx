@@ -243,7 +243,7 @@ export function ModernBarChart({
       },
       xaxis: {
         categories,
-        axisBorder: { show: true, color: isDark ? 'rgba(148,163,184,0.12)' : '#eef2f7', height: 1 },
+        axisBorder: { show: false },
         axisTicks: { show: false },
         tickAmount: !horizontal && categories.length > 14 ? 12 : undefined,
         labels: {
@@ -522,7 +522,7 @@ export function ModernAreaChart({
       },
       xaxis: {
         categories,
-        axisBorder: { show: true, color: isDark ? 'rgba(148,163,184,0.12)' : '#e2e8f0', height: 1 },
+        axisBorder: { show: false },
         axisTicks: { show: false },
         tickAmount: categories.length > 10 ? 10 : undefined,
         labels: {
@@ -679,7 +679,7 @@ export function ModernComboChart({
       },
       xaxis: {
         categories,
-        axisBorder: { show: true, color: isDark ? 'rgba(148,163,184,0.12)' : '#e2e8f0', height: 1 },
+        axisBorder: { show: false },
         axisTicks: { show: false },
         tickAmount: categories.length > 10 ? 10 : undefined,
         labels: {

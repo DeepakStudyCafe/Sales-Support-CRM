@@ -505,19 +505,32 @@ export default function LeadsAnalyticsPage() {
         title="Leads Hub Analytics & Insights"
         subtitle="Executive lead pipeline, agent execution, follow-ups, freshness & source intelligence (IST)"
         actions={
-          <Link href="/leads">
-            <Button variant="outline" size="sm" className="gap-1.5 font-medium">
-              <ArrowLeft className="h-4 w-4" />
-              Back to Leads Hub
+          <div className="flex items-center gap-2">
+            <Link href="/leads">
+              <Button variant="outline" size="sm" className="gap-1.5 font-medium">
+                <ArrowLeft className="h-4 w-4" />
+                Back to Leads Hub
+              </Button>
+            </Link>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={fetchAnalytics}
+              disabled={isLoading}
+              className="gap-1.5 font-medium"
+            >
+              <RefreshCw className={cn('h-3.5 w-3.5', isLoading && 'animate-spin')} />
+              Refresh
             </Button>
-          </Link>
+          </div>
         }
       />
 
-      {/* Executive Filter Toolbar: Controls Left, ALL Date Presets Aligned Right, Custom Date Revealed on Click */}
+      {/* Executive Filter Toolbar: Controls Left, Date Presets OR Custom Range on Right */}
       <div className="rounded-xl border border-border/80 bg-card shadow-xs p-3 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
-          {/* Left Controls: Agent Dropdown + Basis Switch + Refresh + Clear */}
+          {/* Left Controls: Agent Dropdown + Basis Switch + Clear */}
           <div className="flex items-center gap-2 flex-wrap">
             <div className="flex items-center gap-1.5">
               <Users className="h-3.5 w-3.5 text-indigo-500 shrink-0" />
@@ -563,18 +576,6 @@ export default function LeadsAnalyticsPage() {
               </button>
             </div>
 
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={fetchAnalytics}
-              disabled={isLoading}
-              className="h-8 px-2.5 text-xs gap-1.5"
-            >
-              <RefreshCw className={cn('h-3.5 w-3.5', isLoading && 'animate-spin')} />
-              Refresh
-            </Button>
-
             {isFiltered && (
               <Button
                 type="button"
@@ -589,49 +590,58 @@ export default function LeadsAnalyticsPage() {
             )}
           </div>
 
-          {/* Right Controls: Date Filter Pills Pushed Far Right + Custom Date Pill */}
+          {/* Right Controls: Presets OR Custom From/To Date Inputs in Place */}
           <div className="flex items-center gap-1.5 flex-wrap ml-auto justify-end">
-            {DATE_PILLS.map((pill) => {
-              const active = datePreset === pill.id;
-              return (
-                <button
-                  key={pill.id}
+            {datePreset === 'custom' ? (
+              <>
+                <span className="text-[11px] font-medium text-muted-foreground mr-0.5">Custom Date (IST):</span>
+                <Input
+                  type="date"
+                  value={dateFrom}
+                  onChange={(e) => setDateFrom(e.target.value)}
+                  className="h-8 w-[138px] text-xs bg-background"
+                />
+                <span className="text-xs text-muted-foreground">to</span>
+                <Input
+                  type="date"
+                  value={dateTo}
+                  onChange={(e) => setDateTo(e.target.value)}
+                  className="h-8 w-[138px] text-xs bg-background"
+                />
+                <Button
                   type="button"
-                  onClick={() => handlePresetClick(pill.id)}
-                  className={cn(
-                    'h-8 px-2.5 rounded-lg text-xs font-medium transition-all border inline-flex items-center gap-1',
-                    active
-                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                      : 'bg-background text-muted-foreground border-border/70 hover:bg-muted/60 hover:text-foreground'
-                  )}
+                  variant="outline"
+                  size="sm"
+                  onClick={() => handlePresetClick('all')}
+                  className="h-8 px-2.5 text-xs gap-1"
                 >
-                  {pill.id === 'custom' && <Calendar className="h-3 w-3" />}
-                  {pill.label}
-                </button>
-              );
-            })}
+                  <X className="h-3 w-3" />
+                  Presets
+                </Button>
+              </>
+            ) : (
+              DATE_PILLS.map((pill) => {
+                const active = datePreset === pill.id;
+                return (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    onClick={() => handlePresetClick(pill.id)}
+                    className={cn(
+                      'h-8 px-2.5 rounded-lg text-xs font-medium transition-all border inline-flex items-center gap-1',
+                      active
+                        ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                        : 'bg-background text-muted-foreground border-border/70 hover:bg-muted/60 hover:text-foreground'
+                    )}
+                  >
+                    {pill.id === 'custom' && <Calendar className="h-3 w-3" />}
+                    {pill.label}
+                  </button>
+                );
+              })
+            )}
           </div>
         </div>
-
-        {/* Custom Date Range Drawer — Shown ONLY when Custom Date is selected */}
-        {datePreset === 'custom' && (
-          <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-border/50">
-            <span className="text-[11px] font-medium text-muted-foreground">Custom Range (IST):</span>
-            <Input
-              type="date"
-              value={dateFrom}
-              onChange={(e) => setDateFrom(e.target.value)}
-              className="h-8 w-[138px] text-xs bg-background"
-            />
-            <span className="text-xs text-muted-foreground">to</span>
-            <Input
-              type="date"
-              value={dateTo}
-              onChange={(e) => setDateTo(e.target.value)}
-              className="h-8 w-[138px] text-xs bg-background"
-            />
-          </div>
-        )}
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-border/40 text-[11px] text-muted-foreground">
           <div className="flex items-center gap-2 flex-wrap">
@@ -841,7 +851,7 @@ export default function LeadsAnalyticsPage() {
                   intensityShading={agentChartMode === 'total'}
                   intensityRgb={[93, 102, 247]}
                   stacked={agentChartMode === 'status'}
-                  showDataLabels={agentChartMode === 'total'}
+                  showDataLabels={false}
                   showLegend={agentChartMode !== 'total'}
                   height={225}
                 />
@@ -1313,7 +1323,7 @@ export default function LeadsAnalyticsPage() {
                     { name: 'Total Leads', data: byBatch.slice(0, 8).map((b) => b.total), color: '#5d66f7' },
                     { name: 'Leads Worked', data: byBatch.slice(0, 8).map((b) => b.worked), color: '#14b8a6' },
                   ]}
-                  showDataLabels
+                  showDataLabels={false}
                   showLegend
                   height={210}
                 />
