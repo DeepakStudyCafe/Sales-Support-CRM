@@ -14,6 +14,7 @@ import {
   validateDemoImportRows,
 } from '../utils/demoOptions';
 import { sendSuccess, sendError } from '../utils/response';
+import { ensureTicketFeedbackColumns, handleTicketStatusSideEffects } from '../services/ticketFeedback.service';
 import logger from '../utils/logger';
 
 const normalizeRowKey = (key: string): string =>
@@ -1127,13 +1128,23 @@ export class BulkController {
           } else if (action === 'status') {
             const { status } = payload || {};
             if (!status) { sendError(res, 'status is required', 400); return; }
+            await ensureTicketFeedbackColumns();
             let extra = '';
-            if (status === 'Resolved') extra = ', resolved_at = GETUTCDATE()';
-            if (status === 'Closed') extra = ', closed_at = GETUTCDATE()';
+            if (status === 'Resolved') extra = ', resolved_at = COALESCE(resolved_at, GETUTCDATE())';
+            if (status === 'Closed') extra = ', closed_at = COALESCE(closed_at, GETUTCDATE())';
             const r = await pool.request()
               .input('status', sql.NVarChar, status)
               .query(`UPDATE tickets SET status = @status ${extra}, updated_at = GETUTCDATE() WHERE id IN (${inClause})`);
             affectedCount = r.rowsAffected[0];
+            if (['Resolved', 'Closed', 'Open', 'In Progress', 'Waiting for Customer'].includes(status)) {
+              for (const tid of ids) {
+                await handleTicketStatusSideEffects({
+                  ticketId: tid,
+                  newStatus: status,
+                  actorUserId: req.user?.userId,
+                }).catch(() => {});
+              }
+            }
           } else if (action === 'priority') {
             const { priority } = payload || {};
             if (!priority) { sendError(res, 'priority is required', 400); return; }

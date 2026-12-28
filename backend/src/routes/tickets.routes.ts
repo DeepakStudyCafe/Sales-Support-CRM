@@ -6,6 +6,7 @@ import { getPaginationParams } from '../utils/pagination';
 import { notificationService } from '../services/notification.service';
 import { parseDateFrom, parseDateTo } from '../utils/date';
 import { logger } from '../utils/logger';
+import { ensureTicketFeedbackColumns, handleTicketStatusSideEffects } from '../services/ticketFeedback.service';
 import { z } from 'zod';
 
 const router = Router();
@@ -67,6 +68,7 @@ async function getSLADueDates(priority: string, slaId?: string): Promise<{ first
 // List tickets
 router.get('/', requirePermission('tickets', 'all', 'view'), async (req: Request, res: Response) => {
   if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
+  await ensureTicketFeedbackColumns();
   const { page, limit } = getPaginationParams(req.query);
   const offset = (page - 1) * limit;
   const pool = getPool();
@@ -207,6 +209,7 @@ router.get('/:id', requirePermission('tickets', 'all', 'view'), async (req: Requ
       return;
     }
 
+    await ensureTicketFeedbackColumns();
     const pool = getPool();
     const result = await pool.request().input('id', sql.UniqueIdentifier, id).query(`
       SELECT t.*,
@@ -216,6 +219,8 @@ router.get('/:id', requirePermission('tickets', 'all', 'view'), async (req: Requ
         au.email as assigned_to_email,
         au.phone as assigned_to_phone,
         COALESCE(au_tm.name, au_r.name) as assigned_to_team_name,
+        NULLIF(LTRIM(RTRIM(CONCAT(rb.first_name, ' ', ISNULL(rb.last_name, '')))), '') as resolved_by_name,
+        COALESCE(rb_tm.name, rb_r.name) as resolved_by_team_name,
         CONCAT(cb.first_name, ' ', cb.last_name) as created_by_name,
         cb.email as created_by_email,
         tm.name as team_name,
@@ -244,6 +249,9 @@ router.get('/:id', requirePermission('tickets', 'all', 'view'), async (req: Requ
       LEFT JOIN users au ON t.assigned_to = au.id
       LEFT JOIN teams au_tm ON au.team_id = au_tm.id
       LEFT JOIN roles au_r ON au.role_id = au_r.id
+      LEFT JOIN users rb ON t.resolved_by = rb.id
+      LEFT JOIN teams rb_tm ON rb.team_id = rb_tm.id
+      LEFT JOIN roles rb_r ON rb.role_id = rb_r.id
       LEFT JOIN users cb ON t.created_by = cb.id
       LEFT JOIN teams tm ON t.team_id = tm.id
       LEFT JOIN sla_configurations sc ON t.sla_id = sc.id
@@ -488,10 +496,11 @@ router.patch('/:id/status', requirePermission('tickets', 'all', 'edit'), async (
     return;
   }
 
+  await ensureTicketFeedbackColumns();
   const pool = getPool();
   const statusDates: Record<string, string> = {
-    'Resolved': ', resolved_at = GETUTCDATE()',
-    'Closed': ', closed_at = GETUTCDATE()',
+    'Resolved': ', resolved_at = COALESCE(resolved_at, GETUTCDATE())',
+    'Closed': ', closed_at = COALESCE(closed_at, GETUTCDATE())',
   };
 
   await pool.request()
@@ -509,7 +518,50 @@ router.patch('/:id/status', requirePermission('tickets', 'all', 'edit'), async (
     .input('performed_by', sql.UniqueIdentifier, req.user.userId)
     .query('INSERT INTO ticket_activities (ticket_id, activity_type, description, performed_by) VALUES (@ticket_id, @activity_type, @description, @performed_by)');
 
-  sendSuccess(res, null, 'Ticket status updated');
+  const feedbackDispatch = await handleTicketStatusSideEffects({
+    ticketId: req.params.id,
+    newStatus: parsed.data.status,
+    actorUserId: req.user.userId,
+  }).catch((err: any) => {
+    logger.warn('Ticket feedback email dispatch failed', { error: err?.message, ticketId: req.params.id });
+    return { emailSent: false, emailError: err?.message };
+  });
+
+  sendSuccess(res, feedbackDispatch, 'Ticket status updated');
+});
+
+// Manually trigger / resend 5-star agent feedback email for resolved/closed ticket
+router.post('/:id/send-feedback-email', requirePermission('tickets', 'all', 'edit'), async (req: Request, res: Response) => {
+  if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
+  await ensureTicketFeedbackColumns();
+  const pool = getPool();
+
+  const tRes = await pool.request()
+    .input('id', sql.UniqueIdentifier, req.params.id)
+    .query<{ status: string }>('SELECT status FROM tickets WHERE id = @id');
+  const ticket = tRes.recordset[0];
+  if (!ticket) {
+    sendError(res, 'Ticket not found', 404);
+    return;
+  }
+  if (!['Resolved', 'Closed'].includes(ticket.status)) {
+    sendError(res, 'Feedback email can only be sent once the ticket is Resolved or Closed', 400);
+    return;
+  }
+
+  const dispatch = await handleTicketStatusSideEffects({
+    ticketId: req.params.id,
+    newStatus: ticket.status,
+    actorUserId: req.user.userId,
+    forceResend: true,
+  });
+
+  if (!dispatch.emailSent) {
+    sendError(res, dispatch.emailError || 'Failed to send feedback email', 400);
+    return;
+  }
+
+  sendSuccess(res, dispatch, `Feedback rating email sent to ${dispatch.recipientEmail}`);
 });
 
 // Assign ticket

@@ -29,6 +29,7 @@ import {
   SlidersHorizontal,
   Phone,
   Mail,
+  Star,
 } from 'lucide-react';
 
 export type TicketsViewMode = 'all' | 'my' | 'assigned' | 'escalations' | 'resolved';
@@ -260,7 +261,20 @@ export function TicketsListView({ mode, title, subtitle, breadcrumbs }: TicketsL
     {
       key: 'status',
       header: 'Status',
-      render: (t) => <StatusBadge status={t.status} />,
+      render: (t) => (
+        <div className="flex items-center gap-1.5">
+          <StatusBadge status={t.status} />
+          {t.csat_score && (
+            <span
+              className="inline-flex items-center gap-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800 px-1.5 py-0.5 text-[10px] font-bold"
+              title={t.csat_feedback || `Client rated ${t.csat_score}/5`}
+            >
+              <Star className="h-2.5 w-2.5 fill-amber-500 text-amber-500" />
+              {t.csat_score}
+            </span>
+          )}
+        </div>
+      ),
     },
     {
       key: 'assigned_to',

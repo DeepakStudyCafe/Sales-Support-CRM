@@ -35,6 +35,7 @@ import {
   RefreshCw,
   UserCheck,
   FileText,
+  Star,
 } from 'lucide-react';
 import api from '@/services/api';
 import Link from 'next/link';
@@ -114,6 +115,7 @@ export default function TicketDetailPage() {
   const [isUpdatingPriority, setIsUpdatingPriority] = useState(false);
   const [isUpdatingCategory, setIsUpdatingCategory] = useState(false);
   const [isUpdatingAssignee, setIsUpdatingAssignee] = useState(false);
+  const [isSendingFeedbackEmail, setIsSendingFeedbackEmail] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const copyText = (key: string, value: string, label: string) => {
@@ -165,8 +167,13 @@ export default function TicketDetailPage() {
       });
       if (res.data?.success) {
         if (alsoResolve && !['Resolved', 'Closed'].includes(ticket?.status)) {
-          await api.patch(`/tickets/${ticketId}/status`, { status: 'Resolved' });
-          toast.success('Update saved & ticket marked Resolved');
+          const statusRes = await api.patch(`/tickets/${ticketId}/status`, { status: 'Resolved' });
+          const emailInfo = statusRes.data?.data;
+          if (emailInfo?.emailSent) {
+            toast.success(`Resolved & feedback email sent to ${emailInfo.recipientEmail}`);
+          } else {
+            toast.success('Update saved & ticket marked Resolved');
+          }
         } else {
           toast.success('Support update saved');
         }
@@ -191,13 +198,37 @@ export default function TicketDetailPage() {
     try {
       const res = await api.patch(`/tickets/${ticketId}/status`, { status: newStatus });
       if (res.data?.success) {
-        toast.success(`Status updated to ${newStatus}`);
+        const dispatch = res.data?.data;
+        if (dispatch?.emailSent && dispatch?.recipientEmail) {
+          toast.success(`Status updated to ${newStatus} · Feedback email sent to ${dispatch.recipientEmail}`);
+        } else if (['Resolved', 'Closed'].includes(newStatus) && dispatch?.emailError) {
+          toast.success(`Status updated to ${newStatus}`);
+          toast.info(`Feedback email not sent: ${dispatch.emailError}`);
+        } else {
+          toast.success(`Status updated to ${newStatus}`);
+        }
         fetchTicketDetails({ silent: true });
       }
     } catch {
       toast.error('Failed to update status');
     } finally {
       setIsUpdatingStatus(false);
+    }
+  };
+
+  const handleSendFeedbackEmail = async () => {
+    if (!ticket) return;
+    setIsSendingFeedbackEmail(true);
+    try {
+      const res = await api.post(`/tickets/${ticketId}/send-feedback-email`);
+      if (res.data?.success) {
+        toast.success(res.data?.message || 'Feedback email sent to client');
+        fetchTicketDetails({ silent: true });
+      }
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to send feedback email');
+    } finally {
+      setIsSendingFeedbackEmail(false);
     }
   };
 
@@ -801,6 +832,95 @@ export default function TicketDetailPage() {
 
         {/* Right Inspector Sidebar (4 cols, sticky) */}
         <div className="lg:col-span-4 space-y-5 lg:sticky lg:top-4">
+          {/* Client Feedback & Agent Rating Card */}
+          {(ticket.csat_score || isResolvedOrClosed) && (
+            <Card className="border-amber-200/80 dark:border-amber-900/60 shadow-xs overflow-hidden">
+              <CardHeader className="pb-2.5 border-b bg-gradient-to-r from-amber-50/80 to-orange-50/40 dark:from-amber-950/30 dark:to-orange-950/20">
+                <CardTitle className="text-sm font-bold flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-2">
+                    <Star className="h-4 w-4 text-amber-500 fill-amber-400" />
+                    Client Feedback &amp; Agent Rating
+                  </span>
+                  {ticket.csat_score && (
+                    <Badge variant="outline" className="bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950 dark:text-amber-300 font-bold">
+                      {ticket.csat_score} / 5
+                    </Badge>
+                  )}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="p-4 space-y-3 text-xs">
+                {ticket.csat_score ? (
+                  <>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1">
+                        {[1, 2, 3, 4, 5].map((star) => (
+                          <Star
+                            key={star}
+                            className={`h-5 w-5 ${
+                              star <= Number(ticket.csat_score)
+                                ? 'fill-amber-400 text-amber-500'
+                                : 'text-slate-300 dark:text-slate-700'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                      <span className="font-semibold text-foreground">
+                        {['', 'Poor', 'Fair', 'Good', 'Very Good', 'Excellent'][Number(ticket.csat_score)] || ''}
+                      </span>
+                    </div>
+
+                    <div className="rounded-lg bg-slate-50 dark:bg-slate-900/50 px-3 py-2 space-y-1">
+                      <p className="text-[11px] text-muted-foreground">
+                        Agent Rated:{' '}
+                        <strong className="text-foreground">
+                          {ticket.resolved_by_name || ticket.assigned_to_name || 'Support Agent'}
+                        </strong>
+                      </p>
+                      {ticket.csat_submitted_at && (
+                        <p className="text-[11px] text-muted-foreground">
+                          Submitted: {formatFullDateTime(ticket.csat_submitted_at)}
+                        </p>
+                      )}
+                    </div>
+
+                    {ticket.csat_feedback && (
+                      <blockquote className="rounded-lg border border-amber-200/70 dark:border-amber-900/50 bg-amber-50/40 dark:bg-amber-950/20 px-3 py-2 italic text-foreground">
+                        &ldquo;{ticket.csat_feedback}&rdquo;
+                      </blockquote>
+                    )}
+                  </>
+                ) : (
+                  <div className="space-y-2.5">
+                    <p className="text-muted-foreground leading-relaxed">
+                      {ticket.feedback_email_sent_at
+                        ? `5-star feedback email sent on ${formatFullDateTime(ticket.feedback_email_sent_at)}. Waiting for client response.`
+                        : ticket.customer_email
+                        ? 'Client has not been emailed a feedback link yet.'
+                        : 'Client email is missing on this ticket — add an email on client profile to send feedback request.'}
+                    </p>
+                    {ticket.customer_email && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={isSendingFeedbackEmail}
+                        onClick={handleSendFeedbackEmail}
+                        className="w-full h-8 text-xs gap-1.5 border-amber-300 text-amber-800 hover:bg-amber-50 dark:border-amber-800 dark:text-amber-300"
+                      >
+                        <Mail className="h-3.5 w-3.5" />
+                        {isSendingFeedbackEmail
+                          ? 'Sending Email...'
+                          : ticket.feedback_email_sent_at
+                          ? 'Resend 5-Star Feedback Email'
+                          : 'Send 5-Star Feedback Email'}
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          )}
+
           {/* Editable Ticket Properties Card */}
           <Card className="border-slate-200/90 dark:border-slate-800 shadow-xs">
             <CardHeader className="pb-3 border-b bg-slate-50/70 dark:bg-slate-900/40">

@@ -53,6 +53,12 @@ const environmentSchema = z.object({
   SMTP_PASS: z.string().optional().default(''),
   SMTP_FROM: z.string().optional().default('noreply@yourcrm.com'),
 
+  // Zoho ZeptoMail Email Service
+  ZOHO_EMAIL_API_URL: z.string().optional().default('https://api.zeptomail.com/v1.1/email'),
+  ZOHO_EMAIL_API_KEY: z.string().optional().default(''),
+  ZOHO_FROM_EMAIL: z.string().optional().default('noreply@automationcafe.in'),
+  ZOHO_FROM_NAME: z.string().optional().default('AutomationCafe Support'),
+
   // App
   TIMEZONE: z.string().default('Asia/Kolkata'),
   BCRYPT_ROUNDS: z.string().transform(Number).default('12'),

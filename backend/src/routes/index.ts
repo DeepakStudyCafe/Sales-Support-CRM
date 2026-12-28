@@ -28,6 +28,7 @@ import allPaymentsRoutes from './allPayments.routes';
 import externalDevicesRoutes from './externalDevices.routes';
 import externalUsersRoutes from './externalUsers.routes';
 import externalInquiriesRoutes from './externalInquiries.routes';
+import publicFeedbackRoutes from './publicFeedback.routes';
 
 const router = Router();
 
@@ -37,6 +38,9 @@ router.use('/auth', authRoutes);
 // Public webhook endpoint (authenticated via signature/secret verification inside handleWebhook)
 router.post('/calls/webhook', handleWebhook);
 router.get('/calls/webhook', handleWebhook);
+
+// Public signed-token endpoint for client 5-star ticket & agent feedback
+router.use('/public/ticket-feedback', publicFeedbackRoutes);
 
 // All remaining routes require authentication
 router.use(authenticate);
