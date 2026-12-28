@@ -45,6 +45,7 @@ import {
   AlertTriangle,
   Loader2,
   Code2,
+  Link2,
 } from 'lucide-react';
 
 interface PaymentLogRecord {
@@ -204,6 +205,7 @@ export default function AllPaymentsLogsPage() {
   const canViewSummary = hasPermission('all-payments-logs', 'all', 'summary');
   const canExport = hasPermission('all-payments-logs', 'all', 'export');
   const canSync = hasPermission('all-payments-logs', 'all', 'sync');
+  const canCreateCustomLink = hasPermission('custom-payment-links', 'all', 'create');
 
   const [rows, setRows] = useState<PaymentLogRecord[]>([]);
   const [summary, setSummary] = useState<PaymentSummary | null>(null);
@@ -878,8 +880,21 @@ export default function AllPaymentsLogsPage() {
               )}
             </div>
 
-            {/* Right: Export & Sync Actions */}
+            {/* Right: Create Custom Link, Export & Sync Actions */}
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {canCreateCustomLink && (
+                <Link href="/custom-payment-links?create=1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="h-9 gap-1.5 text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white dark:bg-slate-100 dark:hover:bg-slate-200 dark:text-slate-900"
+                  >
+                    <Link2 className="h-3.5 w-3.5" />
+                    Create Custom Payment Link
+                  </Button>
+                </Link>
+              )}
+
               {canExport && (
                 <Button
                   type="button"

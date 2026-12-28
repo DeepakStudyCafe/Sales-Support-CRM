@@ -26,6 +26,7 @@ import {
   LayoutDashboard,
   RefreshCw,
   Bell,
+  Link2,
 } from 'lucide-react';
 
 export interface PermissionCatalogItem {
@@ -56,6 +57,11 @@ const MODULE_UI_META: Record<string, { name: string; description: string; icon: 
     name: 'All Payments Logs',
     description: 'View live Razorpay payment logs and export records',
     icon: CreditCard,
+  },
+  'custom-payment-links': {
+    name: 'Custom Payment Links',
+    description: 'Generate, track, and cancel external custom payment links',
+    icon: Link2,
   },
   leads: {
     name: 'Sales — Leads Hub',

@@ -40,7 +40,7 @@ describe('External 4 CRM Modules Frontend RBAC, Routes & Security', () => {
     expect(fs.existsSync(path.join(appRoot, 'partner-enquire/page.tsx'))).toBe(true);
   });
 
-  it('never leaks API secrets or exposes excluded Contact Messages / Custom Payment Links', () => {
+  it('never leaks API secrets or exposes excluded Contact Messages', () => {
     const files = collectFiles(srcRoot);
     for (const file of files) {
       const content = fs.readFileSync(file, 'utf-8');
@@ -48,7 +48,14 @@ describe('External 4 CRM Modules Frontend RBAC, Routes & Security', () => {
       expect(content).not.toContain('NEXT_PUBLIC_AUTOMATIONCAFE');
       expect(content).not.toContain('x-api-key');
       expect(content).not.toContain('contact-messages');
-      expect(content).not.toContain('custom-payment-link');
     }
+  });
+
+  it('registers Custom Payment Links in Sidebar and resolves to App Router pages without leaking secrets', () => {
+    const sidebar = fs.readFileSync(sidebarPath, 'utf-8');
+    expect(sidebar).toContain("href: '/custom-payment-links'");
+    expect(sidebar).toContain("module: 'custom-payment-links'");
+    expect(fs.existsSync(path.join(appRoot, 'custom-payment-links/page.tsx'))).toBe(true);
+    expect(fs.existsSync(path.join(appRoot, 'custom-payment-links/[id]/page.tsx'))).toBe(true);
   });
 });

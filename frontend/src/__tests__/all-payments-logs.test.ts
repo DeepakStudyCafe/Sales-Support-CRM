@@ -39,9 +39,10 @@ describe('All Payments Logs Frontend Security & Integration', () => {
     }
   });
 
-  it('strictly excludes Create Custom Payment Link UI and routes from the CRM page', () => {
+  it('renders Create Custom Payment Link button linking to generator and proxies payment endpoints cleanly', () => {
     const pageContent = fs.readFileSync(pagePath, 'utf-8');
-    expect(pageContent).not.toMatch(/Create Custom Payment Link/i);
+    expect(pageContent).toMatch(/Create Custom Payment Link/i);
+    expect(pageContent).toContain('/custom-payment-links?create=1');
     expect(pageContent).toContain('/all-payments');
     expect(pageContent).toContain('/all-payments/export');
     expect(pageContent).toContain('/all-payments/sync');

@@ -54,6 +54,7 @@ import {
   User,
   Flame,
   FolderTree,
+  Link2,
 } from 'lucide-react';
 
 export interface SubMenuItem {
@@ -110,6 +111,14 @@ export const menuItems: MenuItem[] = [
     icon: CreditCard,
     href: '/all-payments-logs',
     module: 'all-payments-logs',
+    submodule: 'all',
+    action: 'view',
+  },
+  {
+    title: 'Custom Payment Links',
+    icon: Link2,
+    href: '/custom-payment-links',
+    module: 'custom-payment-links',
     submodule: 'all',
     action: 'view',
   },
