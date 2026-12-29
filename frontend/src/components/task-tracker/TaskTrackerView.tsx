@@ -270,7 +270,7 @@ export function TaskTrackerView({
         const rows = Array.isArray(listRes.data?.data) ? listRes.data.data : [];
         const meta = listRes.data?.pagination || listRes.data?.meta?.pagination || listRes.data?.meta || {};
         setTasks(rows);
-        applyServerPagination(meta, rows.length);
+        applyServerPagination(meta, { preservePage: opts?.silent });
 
         const statsData = statsRes.data?.data || {};
         setTabCounts({

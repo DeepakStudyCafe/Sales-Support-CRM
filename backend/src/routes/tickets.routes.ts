@@ -104,9 +104,9 @@ router.get('/', requirePermission('tickets', 'all', 'view'), async (req: Request
     where.push('t.category_id = @category_id');
     request.input('category_id', sql.UniqueIdentifier, req.query.categoryId);
   }
-  if (isAdmin && req.query.assignedTo === 'unassigned') {
+  if (req.query.assignedTo === 'unassigned') {
     where.push('t.assigned_to IS NULL');
-  } else if (isAdmin && req.query.assignedTo && isUuidVal(req.query.assignedTo)) {
+  } else if (req.query.assignedTo && isUuidVal(req.query.assignedTo)) {
     where.push('t.assigned_to = @assigned_to');
     request.input('assigned_to', sql.UniqueIdentifier, req.query.assignedTo);
   } else if (!isAdmin && req.query.assignedOnlyToMe === 'true') {
@@ -120,12 +120,13 @@ router.get('/', requirePermission('tickets', 'all', 'view'), async (req: Request
     )`);
     request.input('search', sql.NVarChar, `%${req.query.search}%`);
   }
+  const dateColumn = req.query.dateField === 'resolution_due_at' ? 't.resolution_due_at' : 't.created_at';
   if (req.query.dateFrom && req.query.allTime !== 'true') {
-    where.push('t.created_at >= @date_from');
+    where.push(`${dateColumn} >= @date_from`);
     request.input('date_from', sql.DateTime2, parseDateFrom(req.query.dateFrom));
   }
   if (req.query.dateTo && req.query.allTime !== 'true') {
-    where.push('t.created_at <= @date_to');
+    where.push(`${dateColumn} <= @date_to`);
     request.input('date_to', sql.DateTime2, parseDateTo(req.query.dateTo));
   }
 
@@ -139,7 +140,7 @@ router.get('/', requirePermission('tickets', 'all', 'view'), async (req: Request
   }
   if (req.query.priority && req.query.priority !== 'all') countReq.input('priority', sql.NVarChar, req.query.priority as string);
   if (req.query.categoryId && isUuidVal(req.query.categoryId)) countReq.input('category_id', sql.UniqueIdentifier, req.query.categoryId);
-  if (isAdmin && req.query.assignedTo && req.query.assignedTo !== 'unassigned' && isUuidVal(req.query.assignedTo)) {
+  if (req.query.assignedTo && req.query.assignedTo !== 'unassigned' && isUuidVal(req.query.assignedTo)) {
     countReq.input('assigned_to', sql.UniqueIdentifier, req.query.assignedTo);
   }
   if (req.query.search) countReq.input('search', sql.NVarChar, `%${req.query.search}%`);

@@ -65,6 +65,8 @@ export interface DataTableProps<T> {
   onSearch?: (query: string) => void;
   onSort?: (column: string, order: 'asc' | 'desc') => void;
   searchPlaceholder?: string;
+  searchWidthClassName?: string;
+  singleLineToolbar?: boolean;
   tableWrapperClassName?: string;
   tableWrapperRef?: React.Ref<HTMLDivElement>;
   search?: {
@@ -100,6 +102,8 @@ export function DataTable<T extends Record<string, any>>({
   onSearch,
   onSort,
   searchPlaceholder = 'Search records...',
+  searchWidthClassName,
+  singleLineToolbar = false,
   tableWrapperClassName,
   tableWrapperRef,
   search,
@@ -236,9 +240,15 @@ export function DataTable<T extends Record<string, any>>({
     <div className="space-y-4">
       {/* Search and Filters Bar */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-        <div className="flex flex-1 items-center gap-2 flex-wrap sm:flex-nowrap">
+        <div
+          className={
+            singleLineToolbar
+              ? 'flex flex-1 items-center gap-2 flex-nowrap overflow-x-auto pb-0.5 min-w-0'
+              : 'flex flex-1 items-center gap-2 flex-wrap'
+          }
+        >
           {search ? (
-            <div className="relative w-64 sm:w-80 shrink-0">
+            <div className={`relative shrink-0 ${searchWidthClassName || 'w-64 sm:w-80'}`}>
               <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
               <Input
                 placeholder={search.placeholder || searchPlaceholder}
@@ -248,7 +258,7 @@ export function DataTable<T extends Record<string, any>>({
               />
             </div>
           ) : onSearch ? (
-            <div className="relative w-64 sm:w-80 shrink-0">
+            <div className={`relative shrink-0 ${searchWidthClassName || 'w-64 sm:w-80'}`}>
               <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
               <Input
                 placeholder={searchPlaceholder}
@@ -259,7 +269,7 @@ export function DataTable<T extends Record<string, any>>({
             </div>
           ) : null}
           {filterSlot && (
-            <div className="flex items-center gap-2 shrink-0">
+            <div className={singleLineToolbar ? 'flex items-center gap-2 flex-nowrap shrink-0' : 'flex items-center gap-2 flex-wrap min-w-0'}>
               {filterSlot}
             </div>
           )}

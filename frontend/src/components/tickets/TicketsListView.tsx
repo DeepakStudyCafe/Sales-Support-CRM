@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { StatusBadge } from '@/components/shared/StatusBadge';
 import { PriorityBadge } from '@/components/shared/PriorityBadge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { ExcelImportModal } from '@/components/shared/ExcelImportModal';
@@ -30,7 +31,28 @@ import {
   Phone,
   Mail,
   Star,
+  X,
 } from 'lucide-react';
+
+function getIstYmdOffset(offsetDays = 0): string {
+  const d = new Date(Date.now() + offsetDays * 86400000);
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(d);
+}
+
+function getIstMonthRange(monthOffset = 0): { from: string; to: string } {
+  const nowYmd = getIstYmdOffset(0);
+  const [y, m] = nowYmd.split('-').map(Number);
+  const target = new Date(Date.UTC(y, m - 1 + monthOffset, 1));
+  const ty = target.getUTCFullYear();
+  const tm = target.getUTCMonth();
+  const start = `${ty}-${String(tm + 1).padStart(2, '0')}-01`;
+  const lastDay = new Date(Date.UTC(ty, tm + 1, 0)).getUTCDate();
+  const end =
+    monthOffset === 0
+      ? nowYmd
+      : `${ty}-${String(tm + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+  return { from: start, to: end };
+}
 
 export type TicketsViewMode = 'all' | 'my' | 'assigned' | 'escalations' | 'resolved';
 
@@ -47,8 +69,11 @@ export function TicketsListView({ mode, title, subtitle, breadcrumbs }: TicketsL
   const { pagination, setPagination, urlReady, applyServerPagination } = useUrlPageState(10, 'limit');
   const [isLoading, setIsLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('all');
-  const [priorityFilter, setPriorityFilter] = useState('all');
   const [agentFilter, setAgentFilter] = useState('all');
+  const [dateField, setDateField] = useState<'created_at' | 'resolution_due_at'>('created_at');
+  const [datePreset, setDatePreset] = useState('all');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [isAllFilteredSelected, setIsAllFilteredSelected] = useState(false);
@@ -82,14 +107,16 @@ export function TicketsListView({ mode, title, subtitle, breadcrumbs }: TicketsL
         page: pagination.page,
         limit: pagination.limit,
         status: statusFilter !== 'all' ? statusFilter : undefined,
-        priority: priorityFilter !== 'all' ? priorityFilter : undefined,
         search: searchQuery || undefined,
+        dateField: dateFrom || dateTo ? dateField : undefined,
+        dateFrom: dateFrom || undefined,
+        dateTo: dateTo || undefined,
       };
 
       if (mode === 'my') {
         params.assignedTo = user?.id;
         params.assignedOnlyToMe = 'true';
-      } else if (mode === 'assigned' && agentFilter !== 'all') {
+      } else if ((mode === 'assigned' || mode === 'all') && agentFilter !== 'all') {
         params.assignedTo = agentFilter;
       } else if (mode === 'escalations') {
         params.escalatedOnly = 'true';
@@ -111,7 +138,55 @@ export function TicketsListView({ mode, title, subtitle, breadcrumbs }: TicketsL
         setIsLoading(false);
       }
     }
-  }, [urlReady, mode, user?.id, pagination.page, pagination.limit, statusFilter, priorityFilter, agentFilter, searchQuery, applyServerPagination]);
+  }, [urlReady, mode, user?.id, pagination.page, pagination.limit, statusFilter, agentFilter, dateField, dateFrom, dateTo, searchQuery, applyServerPagination]);
+
+  const handleDatePresetChange = (preset: string) => {
+    setDatePreset(preset);
+    if (preset === 'all') {
+      setDateFrom('');
+      setDateTo('');
+    } else if (preset === 'today') {
+      const ymd = getIstYmdOffset(0);
+      setDateFrom(ymd);
+      setDateTo(ymd);
+    } else if (preset === 'yesterday') {
+      const ymd = getIstYmdOffset(-1);
+      setDateFrom(ymd);
+      setDateTo(ymd);
+    } else if (preset === 'this_week') {
+      setDateFrom(getIstYmdOffset(-6));
+      setDateTo(getIstYmdOffset(0));
+    } else if (preset === 'this_month') {
+      const { from, to } = getIstMonthRange(0);
+      setDateFrom(from);
+      setDateTo(to);
+    } else if (preset === 'last_month') {
+      const { from, to } = getIstMonthRange(-1);
+      setDateFrom(from);
+      setDateTo(to);
+    }
+    setPagination((prev) => ({ ...prev, page: 1 }));
+  };
+
+  const hasActiveFilters = Boolean(
+    agentFilter !== 'all' ||
+      statusFilter !== 'all' ||
+      datePreset !== 'all' ||
+      dateFrom ||
+      dateTo ||
+      searchQuery.trim()
+  );
+
+  const handleResetFilters = () => {
+    setAgentFilter('all');
+    setStatusFilter('all');
+    setDateField('created_at');
+    setDatePreset('all');
+    setDateFrom('');
+    setDateTo('');
+    setSearchQuery('');
+    setPagination((prev) => ({ ...prev, page: 1 }));
+  };
 
   useEffect(() => {
     fetchTickets();
@@ -382,7 +457,9 @@ export function TicketsListView({ mode, title, subtitle, breadcrumbs }: TicketsL
           setSearchQuery(q);
           setPagination((prev) => ({ ...prev, page: 1 }));
         }}
-        searchPlaceholder="Search ticket #, subject, name, phone, or email..."
+        searchPlaceholder="Search ticket #, subject, name, phone, email..."
+        singleLineToolbar
+        searchWidthClassName="w-48 xl:w-56"
         selectedIds={selectedIds}
         onSelectChange={setSelectedIds}
         onSelectAllFiltered={handleSelectAllFiltered}
@@ -405,8 +482,8 @@ export function TicketsListView({ mode, title, subtitle, breadcrumbs }: TicketsL
           },
         ]}
         filterSlot={
-          <div className="flex items-center gap-2 flex-nowrap shrink-0">
-            {mode === 'assigned' && (
+          <div className="flex items-center gap-1.5 flex-nowrap shrink-0">
+            {(mode === 'assigned' || mode === 'all') && (
               <Select
                 value={agentFilter}
                 onValueChange={(val) => {
@@ -414,7 +491,7 @@ export function TicketsListView({ mode, title, subtitle, breadcrumbs }: TicketsL
                   setPagination((prev) => ({ ...prev, page: 1 }));
                 }}
               >
-                <SelectTrigger className="w-[175px] h-9 text-xs">
+                <SelectTrigger className="w-[155px] h-9 text-xs">
                   <SelectValue placeholder="All Agents" />
                 </SelectTrigger>
                 <SelectContent>
@@ -436,7 +513,7 @@ export function TicketsListView({ mode, title, subtitle, breadcrumbs }: TicketsL
                 setPagination((prev) => ({ ...prev, page: 1 }));
               }}
             >
-              <SelectTrigger className="w-[140px] h-9 text-xs">
+              <SelectTrigger className="w-[120px] h-9 text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -464,24 +541,73 @@ export function TicketsListView({ mode, title, subtitle, breadcrumbs }: TicketsL
             </Select>
 
             <Select
-              value={priorityFilter}
-              onValueChange={(val) => {
-                setPriorityFilter(val);
+              value={dateField}
+              onValueChange={(val: 'created_at' | 'resolution_due_at') => {
+                setDateField(val);
                 setPagination((prev) => ({ ...prev, page: 1 }));
               }}
             >
-              <SelectTrigger className="w-[120px] h-9 text-xs">
+              <SelectTrigger className="w-[140px] h-9 text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Priority</SelectItem>
-                <SelectItem value="Low">Low</SelectItem>
-                <SelectItem value="Medium">Medium</SelectItem>
-                <SelectItem value="High">High</SelectItem>
-                <SelectItem value="Urgent">Urgent</SelectItem>
-                <SelectItem value="Critical">Critical</SelectItem>
+                <SelectItem value="created_at">Created Date</SelectItem>
+                <SelectItem value="resolution_due_at">Resolution Target</SelectItem>
               </SelectContent>
             </Select>
+
+            <Select value={datePreset} onValueChange={handleDatePresetChange}>
+              <SelectTrigger className="w-[112px] h-9 text-xs">
+                <SelectValue placeholder="All Dates" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Dates</SelectItem>
+                <SelectItem value="today">Today</SelectItem>
+                <SelectItem value="yesterday">Yesterday</SelectItem>
+                <SelectItem value="this_week">Last 7 Days</SelectItem>
+                <SelectItem value="this_month">This Month</SelectItem>
+                <SelectItem value="last_month">Last Month</SelectItem>
+              </SelectContent>
+            </Select>
+
+            <div className="flex items-center gap-1 shrink-0">
+              <Input
+                type="date"
+                value={dateFrom}
+                onChange={(e) => {
+                  setDateFrom(e.target.value);
+                  setDatePreset('all');
+                  setPagination((prev) => ({ ...prev, page: 1 }));
+                }}
+                className="h-9 w-[124px] text-xs"
+                aria-label="From date"
+              />
+              <span className="text-xs text-muted-foreground">-</span>
+              <Input
+                type="date"
+                value={dateTo}
+                onChange={(e) => {
+                  setDateTo(e.target.value);
+                  setDatePreset('all');
+                  setPagination((prev) => ({ ...prev, page: 1 }));
+                }}
+                className="h-9 w-[124px] text-xs"
+                aria-label="To date"
+              />
+            </div>
+
+            {hasActiveFilters && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={handleResetFilters}
+                className="h-9 px-2 text-xs gap-1 shrink-0"
+              >
+                <X className="h-3.5 w-3.5" />
+                Clear
+              </Button>
+            )}
           </div>
         }
       />
