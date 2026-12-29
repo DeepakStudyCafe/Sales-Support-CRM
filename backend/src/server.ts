@@ -6,6 +6,7 @@ import { initializeRedis, closeRedis } from './config/redis';
 import { ensureIvrSchema } from './config/ivrSchema';
 import { ensureDemoSchema } from './config/demoSchema';
 import { ensureFutureUpdatesSchema } from './config/futureUpdatesSchema';
+import { ensureTaskTrackerSchema } from './config/taskTrackerSchema';
 import { ensureAllPaymentsPermissions } from './config/allPaymentsPermissions';
 import { ensureExternalCrmPermissions } from './config/externalCrmPermissions';
 import { initializeSocketServer } from './events/socket.server';
@@ -26,6 +27,7 @@ async function startServer(): Promise<void> {
       await ensureIvrSchema();
       await ensureDemoSchema();
       await ensureFutureUpdatesSchema();
+      await ensureTaskTrackerSchema();
       await ensureAllPaymentsPermissions();
       await ensureExternalCrmPermissions();
     } catch (dbErr) {

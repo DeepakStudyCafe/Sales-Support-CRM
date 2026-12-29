@@ -6,6 +6,7 @@ import { ensureExternalCrmPermissions } from '../config/externalCrmPermissions';
 import { ensureCoreCrmPermissions } from '../config/corePermissions';
 import { ensureDemoSchema } from '../config/demoSchema';
 import { ensureFutureUpdatesSchema } from '../config/futureUpdatesSchema';
+import { ensureTaskTrackerSchema } from '../config/taskTrackerSchema';
 import { getPool, sql } from '../config/database';
 import { requirePermission } from '../middleware/permission.middleware';
 import { sendSuccess, sendError } from '../utils/response';
@@ -44,6 +45,7 @@ router.get('/permissions', requirePermissionCatalogAccess, async (_req: Request,
       ensureExternalCrmPermissions(),
       ensureDemoSchema(),
       ensureFutureUpdatesSchema(),
+      ensureTaskTrackerSchema(),
     ]);
     const perms = await roleRepository.getAllPermissions();
     sendSuccess(res, perms);
@@ -61,6 +63,7 @@ router.get('/matrix', requirePermissionCatalogAccess, async (_req: Request, res:
       ensureExternalCrmPermissions(),
       ensureDemoSchema(),
       ensureFutureUpdatesSchema(),
+      ensureTaskTrackerSchema(),
     ]);
     const matrix = await roleRepository.getFullPermissionMatrix();
     sendSuccess(res, matrix);
@@ -78,6 +81,7 @@ router.get('/:roleId/permissions', requirePermissionCatalogAccess, async (req: R
       ensureExternalCrmPermissions(),
       ensureDemoSchema(),
       ensureFutureUpdatesSchema(),
+      ensureTaskTrackerSchema(),
     ]);
     const perms = await roleRepository.getRolePermissions(req.params.roleId);
     sendSuccess(res, perms);

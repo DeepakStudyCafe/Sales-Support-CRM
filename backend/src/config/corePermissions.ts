@@ -78,6 +78,11 @@ export async function ensureCoreCrmPermissions(force = false): Promise<void> {
           ('followups', 'all', 'edit', 'Edit follow-ups'),
           ('followups', 'all', 'delete', 'Delete follow-ups'),
 
+          ('task-tracker', 'all', 'view', 'View Task Tracker tasks'),
+          ('task-tracker', 'all', 'create', 'Create internal tasks'),
+          ('task-tracker', 'all', 'edit', 'Update internal tasks & status'),
+          ('task-tracker', 'all', 'delete', 'Delete internal tasks'),
+
           ('tickets', 'all', 'view', 'View all tickets'),
           ('tickets', 'all', 'create', 'Create tickets'),
           ('tickets', 'all', 'edit', 'Edit tickets'),

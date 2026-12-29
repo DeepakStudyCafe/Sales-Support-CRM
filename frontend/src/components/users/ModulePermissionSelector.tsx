@@ -84,8 +84,8 @@ const MODULE_UI_META: Record<string, { name: string; description: string; icon: 
     icon: Users,
   },
   followups: {
-    name: 'Follow-ups & Tasks',
-    description: 'My Tasks, Today/Upcoming/Overdue & Completed follow-ups',
+    name: 'Sales — Follow-ups',
+    description: 'Sales callbacks and lead follow-up scheduling',
     icon: CalendarCheck,
   },
   calling: {
@@ -122,6 +122,11 @@ const MODULE_UI_META: Record<string, { name: string; description: string; icon: 
     name: 'Partner Enquire',
     description: 'Manage partner program inquiries and outreach',
     icon: Handshake,
+  },
+  'task-tracker': {
+    name: 'Task Tracker',
+    description: 'All Task, Today, Upcoming, Overdue & Completed internal team tasks',
+    icon: CalendarCheck,
   },
   notifications: {
     name: 'Notifications',

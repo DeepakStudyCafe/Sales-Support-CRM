@@ -212,15 +212,15 @@ export const menuItems: MenuItem[] = [
     action: 'view',
   },
   {
-    title: 'Follow-ups & Tasks',
+    title: 'Task Tracker',
     icon: CalendarCheck,
-    module: 'followups',
+    module: 'task-tracker',
     children: [
-      { title: 'My Tasks', href: '/follow-ups', icon: CalendarCheck, module: 'followups', submodule: 'all' },
-      { title: "Today's Follow-ups", href: '/follow-ups/today', icon: Clock, module: 'followups', submodule: 'all' },
-      { title: 'Upcoming Follow-ups', href: '/follow-ups/upcoming', icon: Activity, module: 'followups', submodule: 'all' },
-      { title: 'Overdue Tasks', href: '/follow-ups/overdue', icon: AlertCircle, module: 'followups', submodule: 'all' },
-      { title: 'Completed Tasks', href: '/follow-ups/completed', icon: CheckCircle2, module: 'followups', submodule: 'all' },
+      { title: 'All Task', href: '/task-tracker', icon: CalendarCheck, module: 'task-tracker', submodule: 'all' },
+      { title: "Today's Tasks", href: '/task-tracker/today', icon: Clock, module: 'task-tracker', submodule: 'all' },
+      { title: 'Upcoming Tasks', href: '/task-tracker/upcoming', icon: Activity, module: 'task-tracker', submodule: 'all' },
+      { title: 'Overdue Tasks', href: '/task-tracker/overdue', icon: AlertCircle, module: 'task-tracker', submodule: 'all' },
+      { title: 'Completed Tasks', href: '/task-tracker/completed', icon: CheckCircle2, module: 'task-tracker', submodule: 'all' },
     ],
   },
   {

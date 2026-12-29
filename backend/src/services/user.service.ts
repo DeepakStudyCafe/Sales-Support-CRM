@@ -7,6 +7,7 @@ import { ensureAllPaymentsPermissions } from '../config/allPaymentsPermissions';
 import { ensureExternalCrmPermissions } from '../config/externalCrmPermissions';
 import { ensureDemoSchema } from '../config/demoSchema';
 import { ensureFutureUpdatesSchema } from '../config/futureUpdatesSchema';
+import { ensureTaskTrackerSchema } from '../config/taskTrackerSchema';
 import { getPool, sql } from '../config/database';
 import { authService } from './auth.service';
 import { notificationService } from './notification.service';
@@ -54,6 +55,7 @@ export class UserService {
       ensureExternalCrmPermissions(),
       ensureDemoSchema(),
       ensureFutureUpdatesSchema(),
+      ensureTaskTrackerSchema(),
     ]).catch(() => {});
 
     const [allPerms, rolePerms] = await Promise.all([
