@@ -200,6 +200,379 @@ router.get('/sla/all', requirePermission('tickets', 'sla', 'manage'), async (req
   sendSuccess(res, result.recordset);
 });
 
+const isUuidString = (v?: unknown): v is string =>
+  typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+
+// Support Reviews & Support Agent CSAT Analytics
+router.get('/reviews/analytics', requirePermission('tickets', 'all', 'view'), async (req: Request, res: Response) => {
+  if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
+  try {
+    await ensureTicketFeedbackColumns();
+    const pool = getPool();
+    const isAdmin = ['Super Admin', 'Admin'].includes(req.user.roleName);
+
+    const applyReviewWindowFilters = (r: ReturnType<typeof pool.request>, dateColSql: string) => {
+      const clauses: string[] = [];
+      if (!isAdmin) {
+        clauses.push('(t.resolved_by = @scopeUser OR (t.resolved_by IS NULL AND t.assigned_to = @scopeUser))');
+        r.input('scopeUser', sql.UniqueIdentifier, req.user!.userId);
+      } else if (isUuidString(req.query.agentId)) {
+        clauses.push('COALESCE(t.resolved_by, t.assigned_to) = @agentId');
+        r.input('agentId', sql.UniqueIdentifier, req.query.agentId);
+      }
+      if (isUuidString(req.query.categoryId)) {
+        clauses.push('t.category_id = @categoryId');
+        r.input('categoryId', sql.UniqueIdentifier, req.query.categoryId);
+      }
+      if (req.query.dateFrom && typeof req.query.dateFrom === 'string' && req.query.dateFrom.trim()) {
+        clauses.push(`${dateColSql} >= @dateFrom`);
+        r.input('dateFrom', sql.DateTime2, parseDateFrom(req.query.dateFrom));
+      }
+      if (req.query.dateTo && typeof req.query.dateTo === 'string' && req.query.dateTo.trim()) {
+        clauses.push(`${dateColSql} <= @dateTo`);
+        r.input('dateTo', sql.DateTime2, parseDateTo(req.query.dateTo));
+      }
+      return clauses;
+    };
+
+    const reviewDateExpr = 'COALESCE(t.csat_submitted_at, t.resolved_at, t.closed_at, t.updated_at)';
+    const resolvedDateExpr = 'COALESCE(t.resolved_at, t.closed_at, t.updated_at)';
+
+    // 1. Summary + rating distribution across matching reviewed tickets
+    const sumReq = pool.request();
+    const sumClauses = ['t.csat_score BETWEEN 1 AND 5', ...applyReviewWindowFilters(sumReq, reviewDateExpr)];
+    const sumWhere = `WHERE ${sumClauses.join(' AND ')}`;
+
+    const summaryRes = await sumReq.query(`
+      SELECT
+        COUNT(1) AS total_reviews,
+        AVG(CAST(t.csat_score AS FLOAT)) AS avg_rating,
+        SUM(CASE WHEN t.csat_score >= 4 THEN 1 ELSE 0 END) AS positive_reviews,
+        SUM(CASE WHEN t.csat_score = 3 THEN 1 ELSE 0 END) AS neutral_reviews,
+        SUM(CASE WHEN t.csat_score <= 2 THEN 1 ELSE 0 END) AS negative_reviews,
+        SUM(CASE WHEN t.csat_score = 5 THEN 1 ELSE 0 END) AS star_5,
+        SUM(CASE WHEN t.csat_score = 4 THEN 1 ELSE 0 END) AS star_4,
+        SUM(CASE WHEN t.csat_score = 3 THEN 1 ELSE 0 END) AS star_3,
+        SUM(CASE WHEN t.csat_score = 2 THEN 1 ELSE 0 END) AS star_2,
+        SUM(CASE WHEN t.csat_score = 1 THEN 1 ELSE 0 END) AS star_1,
+        SUM(CASE WHEN NULLIF(LTRIM(RTRIM(ISNULL(t.csat_feedback, ''))), '') IS NOT NULL THEN 1 ELSE 0 END) AS with_comment_count
+      FROM tickets t
+      ${sumWhere}
+    `);
+
+    // 2. Total resolved/closed tickets in the same window for response rate calculation
+    const resReq = pool.request();
+    const resClauses = ["t.status IN ('Resolved', 'Closed')", ...applyReviewWindowFilters(resReq, resolvedDateExpr)];
+    const resWhere = `WHERE ${resClauses.join(' AND ')}`;
+    const resolvedCountRes = await resReq.query<{ resolved_total: number }>(`
+      SELECT COUNT(1) AS resolved_total FROM tickets t ${resWhere}
+    `);
+
+    const sRow = summaryRes.recordset[0] || {};
+    const totalReviews = Number(sRow.total_reviews || 0);
+    const resolvedTotal = Number(resolvedCountRes.recordset[0]?.resolved_total || 0);
+    const positiveReviews = Number(sRow.positive_reviews || 0);
+    const averageRating = totalReviews > 0 ? Math.round(Number(sRow.avg_rating || 0) * 100) / 100 : 0;
+    const csatPercentage = totalReviews > 0 ? Math.round((positiveReviews / totalReviews) * 1000) / 10 : 0;
+    const feedbackResponseRate = resolvedTotal > 0 ? Math.min(100, Math.round((totalReviews / resolvedTotal) * 1000) / 10) : 0;
+
+    const ratingDistribution = [5, 4, 3, 2, 1].map((star) => {
+      const count = Number(sRow[`star_${star}`] || 0);
+      return {
+        rating: star,
+        count,
+        sharePct: totalReviews > 0 ? Math.round((count / totalReviews) * 1000) / 10 : 0,
+      };
+    });
+
+    // 3. Support Agent-wise review & CSAT breakdown
+    const agentReq = pool.request();
+    const agentClauses = [
+      "(t.csat_score BETWEEN 1 AND 5 OR t.status IN ('Resolved', 'Closed'))",
+      ...applyReviewWindowFilters(agentReq, `CASE WHEN t.csat_score BETWEEN 1 AND 5 THEN ${reviewDateExpr} ELSE ${resolvedDateExpr} END`),
+    ];
+    const agentWhere = `WHERE ${agentClauses.join(' AND ')}`;
+    const agentRes = await agentReq.query(`
+      SELECT
+        COALESCE(t.resolved_by, t.assigned_to) AS agent_id,
+        COALESCE(
+          NULLIF(LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))), ''),
+          'Unassigned Agent'
+        ) AS agent_name,
+        u.email AS agent_email,
+        COALESCE(NULLIF(LTRIM(RTRIM(tm.name)), ''), r.name, 'Support') AS team_name,
+        SUM(CASE WHEN t.status IN ('Resolved', 'Closed') THEN 1 ELSE 0 END) AS resolved_tickets,
+        SUM(CASE WHEN t.csat_score BETWEEN 1 AND 5 THEN 1 ELSE 0 END) AS total_reviews,
+        AVG(CASE WHEN t.csat_score BETWEEN 1 AND 5 THEN CAST(t.csat_score AS FLOAT) ELSE NULL END) AS avg_rating,
+        SUM(CASE WHEN t.csat_score BETWEEN 4 AND 5 THEN 1 ELSE 0 END) AS positive_count,
+        SUM(CASE WHEN t.csat_score BETWEEN 1 AND 2 THEN 1 ELSE 0 END) AS negative_count,
+        SUM(CASE WHEN t.csat_score = 5 THEN 1 ELSE 0 END) AS star_5,
+        SUM(CASE WHEN t.csat_score = 4 THEN 1 ELSE 0 END) AS star_4,
+        SUM(CASE WHEN t.csat_score = 3 THEN 1 ELSE 0 END) AS star_3,
+        SUM(CASE WHEN t.csat_score = 2 THEN 1 ELSE 0 END) AS star_2,
+        SUM(CASE WHEN t.csat_score = 1 THEN 1 ELSE 0 END) AS star_1,
+        SUM(CASE WHEN t.csat_score BETWEEN 1 AND 5 AND NULLIF(LTRIM(RTRIM(ISNULL(t.csat_feedback, ''))), '') IS NOT NULL THEN 1 ELSE 0 END) AS comment_count,
+        MAX(CASE WHEN t.csat_score BETWEEN 1 AND 5 THEN ${reviewDateExpr} ELSE NULL END) AS latest_review_at
+      FROM tickets t
+      LEFT JOIN users u ON COALESCE(t.resolved_by, t.assigned_to) = u.id
+      LEFT JOIN teams tm ON u.team_id = tm.id
+      LEFT JOIN roles r ON u.role_id = r.id
+      ${agentWhere}
+      GROUP BY
+        COALESCE(t.resolved_by, t.assigned_to),
+        u.first_name,
+        u.last_name,
+        u.email,
+        tm.name,
+        r.name
+      HAVING SUM(CASE WHEN t.csat_score BETWEEN 1 AND 5 THEN 1 ELSE 0 END) > 0
+         OR SUM(CASE WHEN t.status IN ('Resolved', 'Closed') THEN 1 ELSE 0 END) > 0
+      ORDER BY
+        SUM(CASE WHEN t.csat_score BETWEEN 1 AND 5 THEN 1 ELSE 0 END) DESC,
+        AVG(CASE WHEN t.csat_score BETWEEN 1 AND 5 THEN CAST(t.csat_score AS FLOAT) ELSE NULL END) DESC
+    `);
+
+    const agentAnalytics = (agentRes.recordset || []).map((row: any) => {
+      const revCount = Number(row.total_reviews || 0);
+      const resCount = Number(row.resolved_tickets || 0);
+      const posCount = Number(row.positive_count || 0);
+      return {
+        agentId: row.agent_id || null,
+        agentName: row.agent_name,
+        agentEmail: row.agent_email || null,
+        teamName: row.team_name || 'Support',
+        resolvedTickets: resCount,
+        totalReviews: revCount,
+        responseRate: resCount > 0 ? Math.min(100, Math.round((revCount / resCount) * 1000) / 10) : 0,
+        avgRating: revCount > 0 ? Math.round(Number(row.avg_rating || 0) * 100) / 100 : 0,
+        csatPct: revCount > 0 ? Math.round((posCount / revCount) * 1000) / 10 : 0,
+        positiveCount: posCount,
+        negativeCount: Number(row.negative_count || 0),
+        star5: Number(row.star_5 || 0),
+        star4: Number(row.star_4 || 0),
+        star3: Number(row.star_3 || 0),
+        star2: Number(row.star_2 || 0),
+        star1: Number(row.star_1 || 0),
+        commentCount: Number(row.comment_count || 0),
+        latestReviewAt: row.latest_review_at || null,
+      };
+    });
+
+    // 4. Category-wise CSAT summary
+    const catReq = pool.request();
+    const catClauses = ['t.csat_score BETWEEN 1 AND 5', ...applyReviewWindowFilters(catReq, reviewDateExpr)];
+    const catWhere = `WHERE ${catClauses.join(' AND ')}`;
+    const catRes = await catReq.query(`
+      SELECT
+        t.category_id,
+        COALESCE(tc.name, 'General Support') AS category_name,
+        COUNT(1) AS total_reviews,
+        AVG(CAST(t.csat_score AS FLOAT)) AS avg_rating,
+        SUM(CASE WHEN t.csat_score >= 4 THEN 1 ELSE 0 END) AS positive_count
+      FROM tickets t
+      LEFT JOIN ticket_categories tc ON t.category_id = tc.id
+      ${catWhere}
+      GROUP BY t.category_id, tc.name
+      ORDER BY COUNT(1) DESC
+    `);
+
+    const categoryAnalytics = (catRes.recordset || []).map((row: any) => {
+      const cnt = Number(row.total_reviews || 0);
+      const pos = Number(row.positive_count || 0);
+      return {
+        categoryId: row.category_id || null,
+        categoryName: row.category_name,
+        totalReviews: cnt,
+        avgRating: cnt > 0 ? Math.round(Number(row.avg_rating || 0) * 100) / 100 : 0,
+        csatPct: cnt > 0 ? Math.round((pos / cnt) * 1000) / 10 : 0,
+      };
+    });
+
+    // 5. Daily trend (IST calendar day)
+    const trendReq = pool.request();
+    const trendClauses = ['t.csat_score BETWEEN 1 AND 5', ...applyReviewWindowFilters(trendReq, reviewDateExpr)];
+    const trendWhere = `WHERE ${trendClauses.join(' AND ')}`;
+    const trendRes = await trendReq.query(`
+      SELECT
+        CONVERT(VARCHAR(10), DATEADD(MINUTE, 330, ${reviewDateExpr}), 23) AS ist_date,
+        COUNT(1) AS review_count,
+        AVG(CAST(t.csat_score AS FLOAT)) AS avg_rating
+      FROM tickets t
+      ${trendWhere}
+      GROUP BY CONVERT(VARCHAR(10), DATEADD(MINUTE, 330, ${reviewDateExpr}), 23)
+      ORDER BY ist_date ASC
+    `);
+
+    const dailyTrend = (trendRes.recordset || []).map((row: any) => ({
+      date: row.ist_date,
+      reviewCount: Number(row.review_count || 0),
+      avgRating: Math.round(Number(row.avg_rating || 0) * 100) / 100,
+    }));
+
+    sendSuccess(res, {
+      summary: {
+        totalReviews,
+        averageRating,
+        csatPercentage,
+        positiveReviews,
+        neutralReviews: Number(sRow.neutral_reviews || 0),
+        negativeReviews: Number(sRow.negative_reviews || 0),
+        fiveStarCount: Number(sRow.star_5 || 0),
+        withCommentCount: Number(sRow.with_comment_count || 0),
+        resolvedTotal,
+        feedbackResponseRate,
+      },
+      ratingDistribution,
+      agentAnalytics,
+      categoryAnalytics,
+      dailyTrend,
+    });
+  } catch (err) {
+    sendError(res, (err as Error).message, 500);
+  }
+});
+
+// List all client ticket reviews (paginated & filterable)
+router.get('/reviews', requirePermission('tickets', 'all', 'view'), async (req: Request, res: Response) => {
+  if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
+  try {
+    await ensureTicketFeedbackColumns();
+    const { page, limit } = getPaginationParams(req.query);
+    const offset = (page - 1) * limit;
+    const pool = getPool();
+    const isAdmin = ['Super Admin', 'Admin'].includes(req.user.roleName);
+    const reviewDateExpr = 'COALESCE(t.csat_submitted_at, t.resolved_at, t.closed_at, t.updated_at)';
+
+    const buildQuery = () => {
+      const r = pool.request();
+      const where: string[] = ['t.csat_score BETWEEN 1 AND 5'];
+
+      if (!isAdmin) {
+        where.push('(t.resolved_by = @scopeUser OR (t.resolved_by IS NULL AND t.assigned_to = @scopeUser))');
+        r.input('scopeUser', sql.UniqueIdentifier, req.user!.userId);
+      } else if (isUuidString(req.query.agentId)) {
+        where.push('COALESCE(t.resolved_by, t.assigned_to) = @agentId');
+        r.input('agentId', sql.UniqueIdentifier, req.query.agentId);
+      }
+
+      if (isUuidString(req.query.categoryId)) {
+        where.push('t.category_id = @categoryId');
+        r.input('categoryId', sql.UniqueIdentifier, req.query.categoryId);
+      }
+
+      const rating = typeof req.query.rating === 'string' ? req.query.rating.trim() : 'all';
+      if (['1', '2', '3', '4', '5'].includes(rating)) {
+        where.push('t.csat_score = @ratingScore');
+        r.input('ratingScore', sql.Int, Number(rating));
+      } else if (rating === 'positive') {
+        where.push('t.csat_score >= 4');
+      } else if (rating === 'critical') {
+        where.push('t.csat_score <= 2');
+      }
+
+      if (req.query.hasComment === 'true') {
+        where.push("NULLIF(LTRIM(RTRIM(ISNULL(t.csat_feedback, ''))), '') IS NOT NULL");
+      } else if (req.query.hasComment === 'false') {
+        where.push("NULLIF(LTRIM(RTRIM(ISNULL(t.csat_feedback, ''))), '') IS NULL");
+      }
+
+      if (req.query.search && typeof req.query.search === 'string' && req.query.search.trim()) {
+        where.push(`(
+          t.ticket_number LIKE @search OR
+          t.title LIKE @search OR
+          t.csat_feedback LIKE @search OR
+          cu.first_name LIKE @search OR cu.last_name LIKE @search OR cu.email LIKE @search OR cu.phone LIKE @search OR
+          l.first_name LIKE @search OR l.last_name LIKE @search OR l.email LIKE @search OR l.phone LIKE @search OR
+          ag.first_name LIKE @search OR ag.last_name LIKE @search
+        )`);
+        r.input('search', sql.NVarChar, `%${req.query.search.trim()}%`);
+      }
+
+      if (req.query.dateFrom && typeof req.query.dateFrom === 'string' && req.query.dateFrom.trim()) {
+        where.push(`${reviewDateExpr} >= @dateFrom`);
+        r.input('dateFrom', sql.DateTime2, parseDateFrom(req.query.dateFrom));
+      }
+      if (req.query.dateTo && typeof req.query.dateTo === 'string' && req.query.dateTo.trim()) {
+        where.push(`${reviewDateExpr} <= @dateTo`);
+        r.input('dateTo', sql.DateTime2, parseDateTo(req.query.dateTo));
+      }
+
+      return { r, whereClause: `WHERE ${where.join(' AND ')}` };
+    };
+
+    const countQ = buildQuery();
+    const countResult = await countQ.r.query<{ total: number }>(`
+      SELECT COUNT(1) AS total
+      FROM tickets t
+      LEFT JOIN customers cu ON t.customer_id = cu.id
+      LEFT JOIN leads l ON t.lead_id = l.id
+      LEFT JOIN users ag ON COALESCE(t.resolved_by, t.assigned_to) = ag.id
+      ${countQ.whereClause}
+    `);
+    const total = Number(countResult.recordset[0]?.total || 0);
+
+    const sortBy = typeof req.query.sortBy === 'string' ? req.query.sortBy : 'newest';
+    const orderBy =
+      sortBy === 'oldest'
+        ? `${reviewDateExpr} ASC`
+        : sortBy === 'highest'
+        ? `t.csat_score DESC, ${reviewDateExpr} DESC`
+        : sortBy === 'lowest'
+        ? `t.csat_score ASC, ${reviewDateExpr} DESC`
+        : `${reviewDateExpr} DESC`;
+
+    const dataQ = buildQuery();
+    dataQ.r.input('limit', sql.Int, limit);
+    dataQ.r.input('offset', sql.Int, offset);
+
+    const dataResult = await dataQ.r.query(`
+      SELECT
+        t.id,
+        t.ticket_number,
+        t.title,
+        t.status,
+        t.priority,
+        t.csat_score,
+        t.csat_feedback,
+        t.csat_submitted_at,
+        t.resolved_at,
+        t.closed_at,
+        t.created_at,
+        tc.name AS category_name,
+        COALESCE(t.resolved_by, t.assigned_to) AS agent_id,
+        COALESCE(
+          NULLIF(LTRIM(RTRIM(CONCAT(ag.first_name, ' ', ISNULL(ag.last_name, '')))), ''),
+          'Support Team'
+        ) AS agent_name,
+        COALESCE(NULLIF(LTRIM(RTRIM(ag_tm.name)), ''), ag_r.name, 'Support') AS agent_team,
+        CASE
+          WHEN cu.id IS NOT NULL THEN LTRIM(RTRIM(CONCAT(cu.first_name, ' ', ISNULL(cu.last_name, ''))))
+          WHEN l.id IS NOT NULL THEN LTRIM(RTRIM(CONCAT(l.first_name, ' ', ISNULL(l.last_name, ''))))
+          ELSE 'Client'
+        END AS customer_name,
+        CASE WHEN cu.id IS NOT NULL THEN cu.phone ELSE l.phone END AS customer_phone,
+        CASE WHEN cu.id IS NOT NULL THEN cu.email ELSE l.email END AS customer_email,
+        CASE WHEN cu.id IS NOT NULL THEN cu.company ELSE l.company END AS customer_company,
+        t.customer_id,
+        t.lead_id
+      FROM tickets t
+      LEFT JOIN ticket_categories tc ON t.category_id = tc.id
+      LEFT JOIN users ag ON COALESCE(t.resolved_by, t.assigned_to) = ag.id
+      LEFT JOIN teams ag_tm ON ag.team_id = ag_tm.id
+      LEFT JOIN roles ag_r ON ag.role_id = ag_r.id
+      LEFT JOIN customers cu ON t.customer_id = cu.id
+      LEFT JOIN leads l ON t.lead_id = l.id
+      ${dataQ.whereClause}
+      ORDER BY ${orderBy}
+      OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY
+    `);
+
+    sendPaginated(res, dataResult.recordset, { page, limit, total, totalPages: Math.ceil(total / limit) });
+  } catch (err) {
+    sendError(res, (err as Error).message, 500);
+  }
+});
+
 // Get ticket by ID
 router.get('/:id', requirePermission('tickets', 'all', 'view'), async (req: Request, res: Response) => {
   try {
@@ -746,13 +1119,6 @@ router.patch('/categories/:id/toggle', requirePermission('tickets', 'categories'
     .input('id', sql.UniqueIdentifier, req.params.id)
     .query('UPDATE ticket_categories SET is_active = ~is_active WHERE id = @id');
   sendSuccess(res, null, 'Category updated');
-});
-
-// SLA configurations
-router.get('/sla/all', requirePermission('tickets', 'sla', 'manage'), async (req: Request, res: Response) => {
-  const pool = getPool();
-  const result = await pool.request().query('SELECT * FROM sla_configurations ORDER BY priority');
-  sendSuccess(res, result.recordset);
 });
 
 // Update SLA configuration

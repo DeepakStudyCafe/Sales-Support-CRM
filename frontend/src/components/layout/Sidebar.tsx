@@ -55,6 +55,7 @@ import {
   Flame,
   FolderTree,
   Link2,
+  Star,
 } from 'lucide-react';
 
 export interface SubMenuItem {
@@ -164,6 +165,7 @@ export const menuItems: MenuItem[] = [
       { title: 'Assigned Queue', href: '/tickets/assigned', icon: UserCheck, module: 'tickets', submodule: 'all' },
       { title: 'Escalations & Overdue', href: '/tickets/escalations', icon: Flame, module: 'tickets', submodule: 'escalations' },
       { title: 'Resolved & Closed', href: '/tickets/resolved', icon: CheckCircle2, module: 'tickets', submodule: 'all' },
+      { title: 'Reviews & CSAT', href: '/tickets/reviews', icon: Star, module: 'tickets', submodule: 'all' },
       { title: 'Ticket Categories', href: '/tickets/categories', icon: FolderTree, module: 'tickets', submodule: 'categories', action: 'manage' },
       { title: 'SLA Management', href: '/tickets/sla', icon: ShieldCheck, module: 'tickets', submodule: 'sla', action: 'manage' },
     ],
