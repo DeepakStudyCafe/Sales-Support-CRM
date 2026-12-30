@@ -423,6 +423,18 @@ export function TicketsListView({ mode, title, subtitle, breadcrumbs }: TicketsL
         breadcrumbs={breadcrumbs}
         actions={
           <div className="flex items-center gap-2">
+            {mode === 'all' && (
+              <Link href="/tickets/reviews">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-9 gap-1.5 text-xs border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/30"
+                >
+                  <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" /> Reviews &amp; CSAT
+                </Button>
+              </Link>
+            )}
+
             <Button
               variant="outline"
               size="sm"

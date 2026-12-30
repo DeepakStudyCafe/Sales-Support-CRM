@@ -77,6 +77,99 @@ export interface MenuItem {
   children?: SubMenuItem[];
 }
 
+const MODULE_ICON_STYLES: Record<string, { box: string; icon: string }> = {
+  dashboard: { box: 'bg-indigo-50 dark:bg-indigo-950/50', icon: 'text-indigo-600 dark:text-indigo-400' },
+  demos: { box: 'bg-violet-50 dark:bg-violet-950/50', icon: 'text-violet-600 dark:text-violet-400' },
+  'external-users': { box: 'bg-sky-50 dark:bg-sky-950/50', icon: 'text-sky-600 dark:text-sky-400' },
+  'all-payments-logs': { box: 'bg-emerald-50 dark:bg-emerald-950/50', icon: 'text-emerald-600 dark:text-emerald-400' },
+  'custom-payment-links': { box: 'bg-teal-50 dark:bg-teal-950/50', icon: 'text-teal-600 dark:text-teal-400' },
+  leads: { box: 'bg-blue-50 dark:bg-blue-950/50', icon: 'text-blue-600 dark:text-blue-400' },
+  calling: { box: 'bg-cyan-50 dark:bg-cyan-950/50', icon: 'text-cyan-600 dark:text-cyan-400' },
+  tickets: { box: 'bg-purple-50 dark:bg-purple-950/50', icon: 'text-purple-600 dark:text-purple-400' },
+  future_updates: { box: 'bg-orange-50 dark:bg-orange-950/50', icon: 'text-orange-600 dark:text-orange-400' },
+  users: { box: 'bg-rose-50 dark:bg-rose-950/50', icon: 'text-rose-600 dark:text-rose-400' },
+  'external-devices': { box: 'bg-indigo-50 dark:bg-indigo-950/50', icon: 'text-blue-600 dark:text-blue-400' },
+  'tally-enquire': { box: 'bg-amber-50 dark:bg-amber-950/50', icon: 'text-amber-600 dark:text-amber-400' },
+  'partner-enquire': { box: 'bg-pink-50 dark:bg-pink-950/50', icon: 'text-pink-600 dark:text-pink-400' },
+  'task-tracker': { box: 'bg-emerald-50 dark:bg-emerald-950/50', icon: 'text-emerald-600 dark:text-emerald-400' },
+  customers: { box: 'bg-teal-50 dark:bg-teal-950/50', icon: 'text-teal-600 dark:text-teal-400' },
+  notifications: { box: 'bg-amber-50 dark:bg-amber-950/50', icon: 'text-amber-500 dark:text-amber-400' },
+  automation: { box: 'bg-fuchsia-50 dark:bg-fuchsia-950/50', icon: 'text-fuchsia-600 dark:text-fuchsia-400' },
+  reports: { box: 'bg-indigo-50 dark:bg-indigo-950/50', icon: 'text-indigo-600 dark:text-indigo-400' },
+  audit: { box: 'bg-sky-50 dark:bg-sky-950/50', icon: 'text-sky-600 dark:text-sky-400' },
+  settings: { box: 'bg-violet-50 dark:bg-violet-950/50', icon: 'text-violet-600 dark:text-violet-400' },
+};
+
+const SUBMODULE_ICON_COLORS: Record<string, string> = {
+  '/dashboard': 'text-indigo-600 dark:text-indigo-400',
+  '/contact-360': 'text-amber-500 dark:text-amber-400',
+  '/dashboard/sales': 'text-blue-600 dark:text-blue-400',
+  '/dashboard/calling': 'text-cyan-600 dark:text-cyan-400',
+  '/dashboard/support': 'text-purple-600 dark:text-purple-400',
+  '/demos': 'text-violet-600 dark:text-violet-400',
+  '/demos/create': 'text-emerald-600 dark:text-emerald-400',
+  '/leads': 'text-blue-600 dark:text-blue-400',
+  '/opportunities': 'text-emerald-600 dark:text-emerald-400',
+  '/quotations': 'text-amber-600 dark:text-amber-400',
+  '/customers': 'text-teal-600 dark:text-teal-400',
+  '/follow-ups': 'text-indigo-600 dark:text-indigo-400',
+  '/calling/live': 'text-rose-500 dark:text-rose-400',
+  '/calling/inbound': 'text-emerald-600 dark:text-emerald-400',
+  '/calling/outbound': 'text-blue-600 dark:text-blue-400',
+  '/calling/missed': 'text-rose-600 dark:text-rose-400',
+  '/calling/history': 'text-cyan-600 dark:text-cyan-400',
+  '/calling/callers': 'text-teal-600 dark:text-teal-400',
+  '/calling/recordings': 'text-violet-600 dark:text-violet-400',
+  '/calling/click-to-call': 'text-sky-600 dark:text-sky-400',
+  '/calling/dialer': 'text-indigo-600 dark:text-indigo-400',
+  '/calling/campaigns': 'text-orange-500 dark:text-orange-400',
+  '/calling/ivr-studio': 'text-fuchsia-600 dark:text-fuchsia-400',
+  '/calling/agents': 'text-blue-600 dark:text-blue-400',
+  '/calling/ivr-settings': 'text-slate-600 dark:text-slate-300',
+  '/tickets': 'text-purple-600 dark:text-purple-400',
+  '/tickets/reviews': 'text-amber-500 dark:text-amber-400',
+  '/tickets/my': 'text-blue-600 dark:text-blue-400',
+  '/tickets/assigned': 'text-indigo-600 dark:text-indigo-400',
+  '/tickets/escalations': 'text-rose-600 dark:text-rose-400',
+  '/tickets/resolved': 'text-emerald-600 dark:text-emerald-400',
+  '/tickets/categories': 'text-violet-600 dark:text-violet-400',
+  '/tickets/sla': 'text-cyan-600 dark:text-cyan-400',
+  '/future-updates': 'text-orange-600 dark:text-orange-400',
+  '/future-updates/create': 'text-emerald-600 dark:text-emerald-400',
+  '/users': 'text-rose-600 dark:text-rose-400',
+  '/users/create': 'text-emerald-600 dark:text-emerald-400',
+  '/users/teams': 'text-indigo-600 dark:text-indigo-400',
+  '/task-tracker': 'text-indigo-600 dark:text-indigo-400',
+  '/task-tracker/today': 'text-amber-600 dark:text-amber-400',
+  '/task-tracker/upcoming': 'text-sky-600 dark:text-sky-400',
+  '/task-tracker/overdue': 'text-rose-600 dark:text-rose-400',
+  '/task-tracker/completed': 'text-emerald-600 dark:text-emerald-400',
+  '/notifications': 'text-amber-500 dark:text-amber-400',
+  '/notifications/unread': 'text-rose-500 dark:text-rose-400',
+  '/notifications/settings': 'text-indigo-600 dark:text-indigo-400',
+  '/automation/workflows': 'text-fuchsia-600 dark:text-fuchsia-400',
+  '/automation/auto-assignment': 'text-emerald-600 dark:text-emerald-400',
+  '/automation/reminders': 'text-amber-600 dark:text-amber-400',
+  '/automation/escalations': 'text-rose-600 dark:text-rose-400',
+  '/reports/leads': 'text-blue-600 dark:text-blue-400',
+  '/reports/sales': 'text-emerald-600 dark:text-emerald-400',
+  '/reports/calling': 'text-cyan-600 dark:text-cyan-400',
+  '/reports/campaigns': 'text-orange-500 dark:text-orange-400',
+  '/reports/follow-ups': 'text-indigo-600 dark:text-indigo-400',
+  '/reports/support': 'text-purple-600 dark:text-purple-400',
+  '/reports/performance': 'text-rose-600 dark:text-rose-400',
+  '/activity-logs/employees': 'text-sky-600 dark:text-sky-400',
+  '/activity-logs/login-history': 'text-amber-600 dark:text-amber-400',
+  '/activity-logs/audit': 'text-emerald-600 dark:text-emerald-400',
+  '/settings/general': 'text-indigo-600 dark:text-indigo-400',
+  '/settings/company': 'text-blue-600 dark:text-blue-400',
+  '/settings/working-hours': 'text-amber-600 dark:text-amber-400',
+  '/settings/notifications': 'text-rose-500 dark:text-rose-400',
+  '/settings/calling': 'text-cyan-600 dark:text-cyan-400',
+  '/settings/email': 'text-emerald-600 dark:text-emerald-400',
+  '/settings/theme': 'text-violet-600 dark:text-violet-400',
+};
+
 export const menuItems: MenuItem[] = [
   {
     title: 'Dashboard',
@@ -161,11 +254,11 @@ export const menuItems: MenuItem[] = [
     module: 'tickets',
     children: [
       { title: 'All Tickets', href: '/tickets', icon: Ticket, module: 'tickets', submodule: 'all' },
+      { title: 'Reviews & CSAT', href: '/tickets/reviews', icon: Star, module: 'tickets', submodule: 'all' },
       { title: 'My Tickets', href: '/tickets/my', icon: User, module: 'tickets', submodule: 'all' },
       { title: 'Assigned Queue', href: '/tickets/assigned', icon: UserCheck, module: 'tickets', submodule: 'all' },
       { title: 'Escalations & Overdue', href: '/tickets/escalations', icon: Flame, module: 'tickets', submodule: 'escalations' },
       { title: 'Resolved & Closed', href: '/tickets/resolved', icon: CheckCircle2, module: 'tickets', submodule: 'all' },
-      { title: 'Reviews & CSAT', href: '/tickets/reviews', icon: Star, module: 'tickets', submodule: 'all' },
       { title: 'Ticket Categories', href: '/tickets/categories', icon: FolderTree, module: 'tickets', submodule: 'categories', action: 'manage' },
       { title: 'SLA Management', href: '/tickets/sla', icon: ShieldCheck, module: 'tickets', submodule: 'sla', action: 'manage' },
     ],
@@ -396,14 +489,14 @@ export function Sidebar({
         className={cn(
           "fixed inset-y-0 left-0 z-40 flex select-none flex-col border-r border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-300 transition-all duration-300 ease-in-out md:static md:translate-x-0 overflow-hidden",
           isOpen ? "translate-x-0" : "-translate-x-full",
-          isCollapsed ? "md:w-[74px]" : "w-64"
+          isCollapsed ? "md:w-[74px]" : "w-60"
         )}
       >
         {/* Brand Header */}
         <div
           className={cn(
             "flex h-16 shrink-0 items-center border-b border-slate-200/80 dark:border-slate-800/80 transition-all duration-300",
-            isCollapsed ? "justify-center px-2" : "justify-between px-4"
+            isCollapsed ? "justify-center px-2" : "justify-between px-2"
           )}
         >
           {isCollapsed ? (
@@ -419,19 +512,25 @@ export function Sidebar({
               </button>
             )
           ) : (
-            <Link href="/dashboard" className="group flex items-center gap-2.5 min-w-0">
-              <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 via-indigo-600 to-cyan-500 text-white shadow-md shadow-indigo-500/25 transition-transform duration-200 group-hover:scale-105">
-                <Sparkles className="h-4.5 w-4.5" />
-              </div>
-              <div className="flex flex-col min-w-0">
-                <span className="font-extrabold text-[14px] tracking-tight text-slate-900 dark:text-white leading-none flex items-center gap-1.5">
-                  StudyCafe
-                  <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-gradient-to-r from-indigo-50 to-cyan-50 text-indigo-700 border border-indigo-200/80 dark:from-indigo-950/70 dark:to-cyan-950/70 dark:text-indigo-300 dark:border-indigo-800/70">
-                    CRM
+            <Link
+              href="/dashboard"
+              className="flex flex-1 items-center gap-2 pl-2 overflow-hidden min-w-0"
+            >
+              <img
+                src="/logoCRM.png"
+                alt="ClientSphere Logo"
+                className="h-9 w-9 shrink-0 object-contain dark:rounded-lg dark:bg-white/95 dark:p-0.5"
+              />
+              <div className="flex flex-col min-w-0 leading-none">
+                <span className="text-[15.5px] font-extrabold tracking-[0.07em] truncate">
+                  <span className="text-slate-700 dark:text-gray-300">Client</span>
+                  <span className="bg-gradient-to-r from-blue-600 via-indigo-600 to-cyan-500 bg-clip-text text-transparent">
+                    Sphere
                   </span>
                 </span>
-                <span className="text-[10px] text-slate-500 dark:text-slate-400 font-medium mt-1 tracking-wide">
-                  Sales &amp; Support
+                <span className="mt-1 flex items-center gap-1 text-[9.5px] font-medium tracking-wide text-slate-400 dark:text-slate-500 truncate">
+                  <span>Powered by</span>
+                  <span className="font-bold text-blue-700 dark:text-blue-400">Studycafe</span>
                 </span>
               </div>
             </Link>
@@ -468,6 +567,15 @@ export function Sidebar({
             const isExpanded = expandedModule === item.title;
             const hasChildren = item.children && item.children.length > 0;
 
+            const iconStyle = MODULE_ICON_STYLES[item.module] || {
+              box: 'bg-indigo-50 dark:bg-indigo-950/50',
+              icon: 'text-indigo-600 dark:text-indigo-400',
+            };
+            const isDirectActive = Boolean(
+              !hasChildren &&
+                item.href &&
+                (pathname === item.href || pathname.startsWith(`${item.href}/`))
+            );
             const isChildActive =
               hasChildren &&
               item.children?.some((child) => {
@@ -487,35 +595,34 @@ export function Sidebar({
                     onClick={() => toggleModule(item.title)}
                     title={isCollapsed ? item.title : undefined}
                     className={cn(
-                      "group flex w-full items-center rounded-xl py-2 text-xs font-semibold tracking-wide transition-all duration-200",
-                      isCollapsed ? "justify-center px-2" : "justify-between px-2.5",
-                      isExpanded
-                        ? "bg-indigo-600 text-white shadow-xs"
-                        : "text-slate-600 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-slate-900 hover:text-slate-900 dark:hover:text-slate-100"
+                      'group flex w-full items-center rounded-xl py-1.5 text-[12.5px] font-semibold tracking-tight transition-all duration-200',
+                      isCollapsed ? 'justify-center px-2' : 'justify-between px-2.5',
+                      isChildActive
+                        ? 'bg-indigo-600 text-white shadow-sm'
+                        : isExpanded
+                        ? 'bg-slate-100/80 dark:bg-slate-900/70 text-slate-900 dark:text-white'
+                        : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100/70 dark:hover:bg-slate-900/60 hover:text-slate-900 dark:hover:text-white'
                     )}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span
                         className={cn(
-                          "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-all duration-200",
-                          isExpanded
-                            ? "bg-white/20 text-white"
-                            : "bg-slate-100 dark:bg-slate-900 text-slate-500 dark:text-slate-400 group-hover:bg-indigo-50 group-hover:text-indigo-600 dark:group-hover:bg-indigo-950 dark:group-hover:text-indigo-400"
+                          'flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-transform duration-200 group-hover:scale-105',
+                          isChildActive ? 'bg-white' : iconStyle.box
                         )}
                       >
-                        <Icon className="h-3.5 w-3.5" />
+                        <Icon className={cn('h-3.5 w-3.5', iconStyle.icon)} />
                       </span>
-                      {!isCollapsed && (
-                        <span className="truncate group-hover:translate-x-0.5 transition-transform duration-200">
-                          {item.title}
-                        </span>
-                      )}
+                      {!isCollapsed && <span className="truncate">{item.title}</span>}
                     </div>
                     {!isCollapsed && (
                       <ChevronRight
                         className={cn(
-                          "h-3.5 w-3.5 opacity-60 transition-transform duration-200 shrink-0",
-                          isExpanded && "rotate-90 text-indigo-600 dark:text-indigo-400 opacity-100"
+                          'h-3.5 w-3.5 shrink-0 transition-transform duration-200',
+                          isChildActive ? 'text-white/90' : 'text-slate-400',
+                          isExpanded && 'rotate-90',
+                          isExpanded && !isChildActive && 'text-slate-600 dark:text-slate-300',
+                          isExpanded && isChildActive && 'text-white'
                         )}
                       />
                     )}
@@ -528,52 +635,45 @@ export function Sidebar({
                     }}
                     title={isCollapsed ? item.title : undefined}
                     className={cn(
-                      "group flex items-center gap-2.5 rounded-xl py-2 text-xs font-semibold tracking-wide transition-all duration-200",
-                      isCollapsed ? "justify-center px-2" : "px-2.5",
-                      pathname === item.href || (item.href && pathname.startsWith(`${item.href}/`))
-                        ? "bg-indigo-600 text-white shadow-sm"
-                        : "text-slate-600 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-slate-900 hover:text-slate-900 dark:hover:text-slate-100"
+                      'group flex items-center gap-2.5 rounded-xl py-1.5 text-[12.5px] font-semibold tracking-tight transition-all duration-200',
+                      isCollapsed ? 'justify-center px-2' : 'px-2.5',
+                      isDirectActive
+                        ? 'bg-indigo-600 text-white shadow-sm'
+                        : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100/70 dark:hover:bg-slate-900/60 hover:text-slate-900 dark:hover:text-white'
                     )}
                   >
                     <span
                       className={cn(
-                        "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-all duration-200",
-                        pathname === item.href || (item.href && pathname.startsWith(`${item.href}/`))
-                          ? "bg-white/20 text-white"
-                          : "bg-slate-100 dark:bg-slate-900 text-slate-500 dark:text-slate-400 group-hover:bg-indigo-50 group-hover:text-indigo-600 dark:group-hover:bg-indigo-950 dark:group-hover:text-indigo-400"
+                        'flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-transform duration-200 group-hover:scale-105',
+                        isDirectActive ? 'bg-white' : iconStyle.box
                       )}
                     >
-                      <Icon className="h-3.5 w-3.5" />
+                      <Icon className={cn('h-3.5 w-3.5', iconStyle.icon)} />
                     </span>
                     {!isCollapsed && <span className="truncate">{item.title}</span>}
                   </Link>
                 )}
 
-                {/* Smooth Animated Submenu items */}
+                {/* Compact Submodules */}
                 {hasChildren && !isCollapsed && (
                   <div
                     className={cn(
-                      "grid transition-all duration-250 ease-in-out",
-                      isExpanded ? "grid-rows-[1fr] opacity-100 mt-1" : "grid-rows-[0fr] opacity-0"
+                      'grid transition-all duration-250 ease-in-out',
+                      isExpanded ? 'grid-rows-[1fr] opacity-100 mt-1 mb-1.5' : 'grid-rows-[0fr] opacity-0'
                     )}
                   >
                     <div className="overflow-hidden">
-                      <div className="pl-3 pr-1 space-y-1 py-1.5">
+                      <div className="space-y-0.5 py-0.5 pl-5 pr-1">
                         {item.children?.map((child) => {
                           const SubIcon = child.icon || Icon;
                           const childParts = child.href.split('?tab=');
                           const childBase = childParts[0];
                           const childTab = childParts[1];
+                          const subIconColor = SUBMODULE_ICON_COLORS[childBase] || iconStyle.icon;
 
-                          const isHub = ['/leads', '/calling/inbound'].includes(childBase);
                           let isActive = false;
                           if (childTab) {
                             isActive = pathname === childBase && currentTab === childTab;
-                          } else if (isHub) {
-                            isActive =
-                              pathname === childBase ||
-                              (childBase === '/calling/inbound' &&
-                                ['/calling/inbound', '/calling/outbound', '/calling/missed'].includes(pathname));
                           } else {
                             isActive = pathname === childBase;
                           }
@@ -586,21 +686,27 @@ export function Sidebar({
                                 if (window.innerWidth < 768) onClose();
                               }}
                               className={cn(
-                                "group/sub relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-[12px] transition-all duration-150",
+                                'group/sub flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[12px] transition-all duration-150',
                                 isActive
-                                  ? "bg-indigo-50 text-indigo-700 border-l-2 border-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300 font-semibold"
-                                  : "text-slate-600 dark:text-slate-400 font-medium hover:bg-slate-100/80 dark:hover:bg-slate-900 hover:text-slate-900 dark:hover:text-slate-100"
+                                  ? 'bg-slate-100 dark:bg-slate-800/80 text-slate-900 dark:text-white font-semibold border border-slate-200/90 dark:border-slate-700'
+                                  : 'text-slate-600 dark:text-slate-400 font-medium border border-transparent hover:bg-slate-100/80 dark:hover:bg-slate-800/50 hover:text-slate-900 dark:hover:text-white'
                               )}
                             >
-                              <SubIcon
-                                className={cn(
-                                  "h-3.5 w-3.5 shrink-0 transition-colors",
-                                  isActive
-                                    ? "text-indigo-600 dark:text-indigo-400"
-                                    : "text-slate-400 dark:text-slate-500 group-hover/sub:text-indigo-600 dark:group-hover/sub:text-indigo-400"
-                                )}
-                              />
-                              <span className="truncate">{child.title}</span>
+                              <span className="flex items-center gap-2.5 min-w-0">
+                                <SubIcon
+                                  className={cn(
+                                    'h-3.5 w-3.5 shrink-0 transition-transform duration-150 group-hover/sub:scale-110',
+                                    subIconColor
+                                  )}
+                                />
+                                <span className="truncate">{child.title}</span>
+                              </span>
+                              {isActive && (
+                                <span className="relative flex h-1.5 w-1.5 shrink-0">
+                                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                                  <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                                </span>
+                              )}
                             </Link>
                           );
                         })}
