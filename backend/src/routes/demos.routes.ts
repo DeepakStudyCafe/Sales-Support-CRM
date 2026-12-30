@@ -117,7 +117,12 @@ function buildDemoWhereBinder(
         d.agent_name LIKE @search OR
         d.source LIKE @search OR
         d.status LIKE @search OR
-        d.demo_date_text LIKE @search
+        d.demo_date_text LIKE @search OR
+        d.notes LIKE @search OR
+        EXISTS (
+          SELECT 1 FROM demo_notes dn
+          WHERE dn.demo_id = d.id AND dn.note_text LIKE @search
+        )
       )`);
       r.input('search', sql.NVarChar, `%${String(query.search).trim()}%`);
     }
@@ -599,7 +604,7 @@ router.get('/', requirePermission('demos', 'all', 'view'), async (req: Request, 
     const sortDir = String(req.query.sortOrder || 'DESC').toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
     const orderBySql = sortCol === 'd.created_at' ? `d.created_at ${sortDir}` : `${sortCol} ${sortDir}, d.created_at DESC`;
 
-    const cacheKey = `list:v3:${JSON.stringify({
+    const cacheKey = `list:v4:${JSON.stringify({
       page,
       limit,
       sortKey,
@@ -693,19 +698,88 @@ router.get('/', requirePermission('demos', 'all', 'view'), async (req: Request, 
       };
 
       const totalPages = Math.max(1, Math.ceil((s.total || 0) / limit));
+      const rows = listRes.recordset || [];
+      const demoIds = rows.map((r: any) => r.id).filter(Boolean);
+      const notesByDemo = new Map<
+        string,
+        Array<{ id: string; note_text: string; created_by_name: string | null; created_by_team: string | null; created_at: Date }>
+      >();
+
+      if (demoIds.length > 0) {
+        const notesReq = pool.request();
+        const placeholders = demoIds.map((id: string, idx: number) => {
+          notesReq.input(`did_${idx}`, sql.UniqueIdentifier, id);
+          return `@did_${idx}`;
+        });
+        const notesRes = await notesReq.query<{
+          id: string;
+          demo_id: string;
+          note_text: string;
+          created_by_name: string | null;
+          created_by_team: string | null;
+          created_at: Date;
+        }>(`
+          SELECT dn.id,
+                 dn.demo_id,
+                 dn.note_text,
+                 NULLIF(LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))), '') AS created_by_name,
+                 COALESCE(NULLIF(LTRIM(RTRIM(tm.name)), ''), r.name) AS created_by_team,
+                 dn.created_at
+          FROM demo_notes dn
+          LEFT JOIN users u ON dn.created_by = u.id
+          LEFT JOIN teams tm ON u.team_id = tm.id
+          LEFT JOIN roles r ON u.role_id = r.id
+          WHERE dn.demo_id IN (${placeholders.join(', ')})
+          ORDER BY dn.created_at ASC
+        `);
+
+        for (const nr of notesRes.recordset || []) {
+          const list = notesByDemo.get(nr.demo_id) || [];
+          list.push({
+            id: nr.id,
+            note_text: nr.note_text,
+            created_by_name: nr.created_by_name,
+            created_by_team: nr.created_by_team,
+            created_at: nr.created_at,
+          });
+          notesByDemo.set(nr.demo_id, list);
+        }
+      }
 
       return {
         success: true,
-        data: (listRes.recordset || []).map((row: any) => ({
-          ...row,
-          client_contact: formatDemoClientContact(row.client_contact),
-          technical_person:
-            resolveDemoPersonToCrmName(row.technical_person, dropdownOpts.supportUsers, dropdownOpts.allCrmUsers, dropdownOpts.ivrDir) ||
-            row.technical_person,
-          agent_name:
-            resolveDemoPersonToCrmName(row.agent_name, dropdownOpts.salesUsers, dropdownOpts.allCrmUsers, dropdownOpts.ivrDir) ||
-            row.agent_name,
-        })),
+        data: rows.map((row: any) => {
+          const timeline = notesByDemo.get(row.id) || [];
+          const fallbackTimeline =
+            timeline.length === 0 && row.notes && String(row.notes).trim()
+              ? [
+                  {
+                    id: `initial-${row.id}`,
+                    note_text: String(row.notes).trim(),
+                    created_by_name: row.created_by_name || 'System',
+                    created_by_team: null,
+                    created_at: row.updated_at || row.created_at,
+                  },
+                ]
+              : timeline;
+          const latestNote =
+            fallbackTimeline.length > 0
+              ? fallbackTimeline[fallbackTimeline.length - 1].note_text
+              : row.notes || null;
+
+          return {
+            ...row,
+            notes: latestNote,
+            notes_timeline: fallbackTimeline,
+            client_contact: formatDemoClientContact(row.client_contact),
+            technical_person:
+              resolveDemoPersonToCrmName(row.technical_person, dropdownOpts.supportUsers, dropdownOpts.allCrmUsers, dropdownOpts.ivrDir) ||
+              row.technical_person,
+            agent_name:
+              resolveDemoPersonToCrmName(row.agent_name, dropdownOpts.salesUsers, dropdownOpts.allCrmUsers, dropdownOpts.ivrDir) ||
+              row.agent_name,
+          };
+        }),
         pagination: {
           page,
           limit,
@@ -841,8 +915,18 @@ router.post('/', requirePermission('demos', 'all', 'create'), async (req: Reques
         )
       `);
 
+    const insertedDemo = inserted.recordset[0];
+    if (d.notes && d.notes.trim() && insertedDemo?.id) {
+      await pool
+        .request()
+        .input('demo_id', sql.UniqueIdentifier, insertedDemo.id)
+        .input('note_text', sql.NVarChar, d.notes.trim())
+        .input('created_by', sql.UniqueIdentifier, req.user.userId)
+        .query('INSERT INTO demo_notes (demo_id, note_text, created_by) VALUES (@demo_id, @note_text, @created_by)');
+    }
+
     await invalidateDemoCache();
-    sendSuccess(res, inserted.recordset[0], 'Demo created successfully', 201);
+    sendSuccess(res, insertedDemo, 'Demo created successfully', 201);
   } catch (err: any) {
     sendError(res, err.message, 500);
   }
@@ -865,7 +949,7 @@ router.put('/:id', requirePermission('demos', 'all', 'edit'), async (req: Reques
     const existsRes = await pool
       .request()
       .input('id', sql.UniqueIdentifier, req.params.id)
-      .query('SELECT id FROM demos WHERE id = @id AND deleted_at IS NULL');
+      .query('SELECT id, notes FROM demos WHERE id = @id AND deleted_at IS NULL');
     if (!existsRes.recordset[0]) {
       sendError(res, 'Demo record not found', 404);
       return;
@@ -956,8 +1040,169 @@ router.put('/:id', requirePermission('demos', 'all', 'edit'), async (req: Reques
         WHERE id = @id AND deleted_at IS NULL
       `);
 
+    const updatedDemo = updated.recordset[0];
+    const nextNote = d.notes?.trim() || '';
+    const prevNote = String(existsRes.recordset[0]?.notes || '').trim();
+    if (nextNote && nextNote !== prevNote) {
+      await pool
+        .request()
+        .input('demo_id', sql.UniqueIdentifier, req.params.id)
+        .input('note_text', sql.NVarChar, nextNote)
+        .input('created_by', sql.UniqueIdentifier, req.user.userId)
+        .query('INSERT INTO demo_notes (demo_id, note_text, created_by) VALUES (@demo_id, @note_text, @created_by)');
+    }
+
     await invalidateDemoCache();
-    sendSuccess(res, updated.recordset[0], 'Demo updated successfully');
+    sendSuccess(res, updatedDemo, 'Demo updated successfully');
+  } catch (err: any) {
+    sendError(res, err.message, 500);
+  }
+});
+
+// Get full Notes / Remarks timeline for a demo
+router.get('/:id/notes', requirePermission('demos', 'all', 'view'), async (req: Request, res: Response) => {
+  if (!isUuid(req.params.id)) {
+    sendError(res, 'Invalid demo ID', 400);
+    return;
+  }
+  try {
+    await ensureDemoSchema();
+    const pool = getPool();
+    const demoRes = await pool
+      .request()
+      .input('id', sql.UniqueIdentifier, req.params.id)
+      .query(`
+        SELECT d.id, d.notes, d.created_at, d.updated_at,
+               NULLIF(LTRIM(RTRIM(CONCAT(cu.first_name, ' ', ISNULL(cu.last_name, '')))), '') AS created_by_name
+        FROM demos d
+        LEFT JOIN users cu ON d.created_by = cu.id
+        WHERE d.id = @id AND d.deleted_at IS NULL
+      `);
+    const demo = demoRes.recordset[0];
+    if (!demo) {
+      sendError(res, 'Demo record not found', 404);
+      return;
+    }
+
+    const notesRes = await pool
+      .request()
+      .input('demo_id', sql.UniqueIdentifier, req.params.id)
+      .query(`
+        SELECT dn.id,
+               dn.note_text,
+               NULLIF(LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))), '') AS created_by_name,
+               COALESCE(NULLIF(LTRIM(RTRIM(tm.name)), ''), r.name) AS created_by_team,
+               dn.created_at
+        FROM demo_notes dn
+        LEFT JOIN users u ON dn.created_by = u.id
+        LEFT JOIN teams tm ON u.team_id = tm.id
+        LEFT JOIN roles r ON u.role_id = r.id
+        WHERE dn.demo_id = @demo_id
+        ORDER BY dn.created_at ASC
+      `);
+
+    let timeline: any[] = [...(notesRes.recordset || [])];
+    if (timeline.length === 0 && demo.notes && String(demo.notes).trim()) {
+      timeline = [
+        {
+          id: `initial-${demo.id}`,
+          note_text: String(demo.notes).trim(),
+          created_by_name: demo.created_by_name || 'System',
+          created_by_team: null,
+          created_at: demo.updated_at || demo.created_at,
+        },
+      ];
+    }
+
+    sendSuccess(res, { timeline });
+  } catch (err: any) {
+    sendError(res, err.message, 500);
+  }
+});
+
+// Append a new Note / Remark entry to demo timeline and update latest note on demo
+router.post('/:id/notes', requirePermission('demos', 'all', 'edit'), async (req: Request, res: Response) => {
+  if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
+  if (!isUuid(req.params.id)) {
+    sendError(res, 'Invalid demo ID', 400);
+    return;
+  }
+  const noteSchema = z.object({
+    note: z.string().trim().min(1, 'Note / Remark cannot be empty').max(4000),
+  });
+  const parsed = noteSchema.safeParse(req.body);
+  if (!parsed.success) {
+    sendError(res, parsed.error.errors[0]?.message || 'Validation failed', 400);
+    return;
+  }
+
+  try {
+    await ensureDemoSchema();
+    const pool = getPool();
+    const demoRes = await pool
+      .request()
+      .input('id', sql.UniqueIdentifier, req.params.id)
+      .query(`
+        SELECT d.id, d.notes, d.created_at, d.updated_at,
+               NULLIF(LTRIM(RTRIM(CONCAT(cu.first_name, ' ', ISNULL(cu.last_name, '')))), '') AS created_by_name
+        FROM demos d
+        LEFT JOIN users cu ON d.created_by = cu.id
+        WHERE d.id = @id AND d.deleted_at IS NULL
+      `);
+    const existing = demoRes.recordset[0];
+    if (!existing) {
+      sendError(res, 'Demo record not found', 404);
+      return;
+    }
+
+    // Preserve any legacy initial note in demo_notes before appending the new update
+    const existingCountRes = await pool
+      .request()
+      .input('demo_id', sql.UniqueIdentifier, req.params.id)
+      .query<{ cnt: number }>('SELECT COUNT(1) AS cnt FROM demo_notes WHERE demo_id = @demo_id');
+    if (Number(existingCountRes.recordset[0]?.cnt || 0) === 0 && existing.notes && String(existing.notes).trim()) {
+      await pool
+        .request()
+        .input('demo_id', sql.UniqueIdentifier, req.params.id)
+        .input('note_text', sql.NVarChar, String(existing.notes).trim())
+        .input('created_at', sql.DateTime2, existing.updated_at || existing.created_at || new Date())
+        .query('INSERT INTO demo_notes (demo_id, note_text, created_at) VALUES (@demo_id, @note_text, @created_at)');
+    }
+
+    const noteText = parsed.data.note;
+    await pool
+      .request()
+      .input('demo_id', sql.UniqueIdentifier, req.params.id)
+      .input('note_text', sql.NVarChar, noteText)
+      .input('created_by', sql.UniqueIdentifier, req.user.userId)
+      .query('INSERT INTO demo_notes (demo_id, note_text, created_by) VALUES (@demo_id, @note_text, @created_by)');
+
+    await pool
+      .request()
+      .input('id', sql.UniqueIdentifier, req.params.id)
+      .input('notes', sql.NVarChar, noteText)
+      .input('updated_by', sql.UniqueIdentifier, req.user.userId)
+      .query('UPDATE demos SET notes = @notes, updated_by = @updated_by, updated_at = GETUTCDATE() WHERE id = @id');
+
+    const timelineRes = await pool
+      .request()
+      .input('demo_id', sql.UniqueIdentifier, req.params.id)
+      .query(`
+        SELECT dn.id,
+               dn.note_text,
+               NULLIF(LTRIM(RTRIM(CONCAT(u.first_name, ' ', ISNULL(u.last_name, '')))), '') AS created_by_name,
+               COALESCE(NULLIF(LTRIM(RTRIM(tm.name)), ''), r.name) AS created_by_team,
+               dn.created_at
+        FROM demo_notes dn
+        LEFT JOIN users u ON dn.created_by = u.id
+        LEFT JOIN teams tm ON u.team_id = tm.id
+        LEFT JOIN roles r ON u.role_id = r.id
+        WHERE dn.demo_id = @demo_id
+        ORDER BY dn.created_at ASC
+      `);
+
+    await invalidateDemoCache();
+    sendSuccess(res, { timeline: timelineRes.recordset || [], latestNote: noteText }, 'Note / Remark saved successfully', 201);
   } catch (err: any) {
     sendError(res, err.message, 500);
   }

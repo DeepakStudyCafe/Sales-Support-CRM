@@ -7,6 +7,7 @@ import { notificationService } from '../services/notification.service';
 import { leadRepository } from '../repositories/lead.repository';
 import { invalidateLeadAnalyticsCache } from '../utils/leadAnalyticsCache';
 import { parseDateFrom, parseDateTo } from '../utils/date';
+import { DEDUP_FOLLOW_UPS_CTE, upsertLeadFollowUp } from '../utils/followupDedupe';
 import { z } from 'zod';
 
 const router = Router();
@@ -67,7 +68,7 @@ router.get('/', requirePermission('followups', 'all', 'view'), async (req: Reque
 
   const buildRequest = () => {
     const r = pool.request();
-    const where: string[] = ['(l.id IS NULL OR l.deleted_at IS NULL)'];
+    const where: string[] = ['f.__rn = 1', '(l.id IS NULL OR l.deleted_at IS NULL)'];
 
     if (!isAdmin) {
       where.push('f.assigned_to = @user_id');
@@ -156,8 +157,9 @@ router.get('/', requirePermission('followups', 'all', 'view'), async (req: Reque
   `;
 
   const countResult = await countQ.r.query<{ total: number }>(`
+    ${DEDUP_FOLLOW_UPS_CTE}
     SELECT COUNT(1) as total
-    FROM follow_ups f
+    FROM dedup_follow_ups f
     LEFT JOIN leads l ON f.lead_id = l.id
     LEFT JOIN customers cu ON f.customer_id = cu.id
     ${lastActivityApply}
@@ -168,6 +170,7 @@ router.get('/', requirePermission('followups', 'all', 'view'), async (req: Reque
   dataQ.r.input('offset', sql.Int, offset);
 
   const dataResult = await dataQ.r.query(`
+    ${DEDUP_FOLLOW_UPS_CTE}
     SELECT f.*,
       CONCAT(au.first_name, ' ', au.last_name) as assigned_to_name,
       CONCAT(cu_user.first_name, ' ', cu_user.last_name) as created_by_name,
@@ -191,7 +194,7 @@ router.get('/', requirePermission('followups', 'all', 'view'), async (req: Reque
       cu.phone as customer_phone,
       cu.email as customer_email,
       la_last.last_activity_at
-    FROM follow_ups f
+    FROM dedup_follow_ups f
     LEFT JOIN users au ON f.assigned_to = au.id
     LEFT JOIN users cu_user ON f.created_by = cu_user.id
     LEFT JOIN leads l ON f.lead_id = l.id
@@ -271,25 +274,20 @@ router.post('/', requirePermission('followups', 'all', 'create'), async (req: Re
 
   const sanitizeUuid = (val?: string | null) => (val && val.trim().length > 10 ? val.trim() : null);
 
-  const pool = getPool();
   const leadId = sanitizeUuid(parsed.data.leadId);
-  const result = await pool.request()
-    .input('type', sql.NVarChar, parsed.data.type || 'Task')
-    .input('title', sql.NVarChar, parsed.data.title)
-    .input('description', sql.NVarChar, parsed.data.description ?? null)
-    .input('scheduled_at', sql.DateTime2, scheduledDate)
-    .input('assigned_to', sql.UniqueIdentifier, assignedTo)
-    .input('priority', sql.NVarChar, parsed.data.priority || 'Medium')
-    .input('lead_id', sql.UniqueIdentifier, leadId)
-    .input('customer_id', sql.UniqueIdentifier, sanitizeUuid(parsed.data.customerId))
-    .input('ticket_id', sql.UniqueIdentifier, sanitizeUuid(parsed.data.ticketId))
-    .input('call_id', sql.UniqueIdentifier, sanitizeUuid(parsed.data.callId))
-    .input('created_by', sql.UniqueIdentifier, req.user.userId)
-    .query<{ id: string }>(`
-      INSERT INTO follow_ups (type, title, description, scheduled_at, assigned_to, priority, lead_id, customer_id, ticket_id, call_id, created_by)
-      OUTPUT INSERTED.id
-      VALUES (@type, @title, @description, @scheduled_at, @assigned_to, @priority, @lead_id, @customer_id, @ticket_id, @call_id, @created_by)
-    `);
+  const followUpId = await upsertLeadFollowUp({
+    type: parsed.data.type || 'Task',
+    title: parsed.data.title,
+    description: parsed.data.description ?? null,
+    scheduledAt: scheduledDate,
+    assignedTo,
+    priority: parsed.data.priority || 'Medium',
+    leadId,
+    customerId: sanitizeUuid(parsed.data.customerId),
+    ticketId: sanitizeUuid(parsed.data.ticketId),
+    callId: sanitizeUuid(parsed.data.callId),
+    createdBy: req.user.userId,
+  });
 
   // Log activity on the linked lead when scheduled into follow-ups
   if (leadId) {
@@ -308,7 +306,7 @@ router.post('/', requirePermission('followups', 'all', 'create'), async (req: Re
         activityType: 'FOLLOW_UP',
         description: `Follow-up scheduled for ${schedIst}${parsed.data.description ? ` — ${parsed.data.description}` : ''}`,
         performedBy: req.user.userId,
-        metadata: { followUpId: result.recordset[0].id, scheduledAt: scheduledDate.toISOString() },
+        metadata: { followUpId, scheduledAt: scheduledDate.toISOString() },
       });
     } catch {}
   }
@@ -321,12 +319,12 @@ router.post('/', requirePermission('followups', 'all', 'create'), async (req: Re
         type: 'followup_assigned',
         title: 'New Task Assigned',
         body: `Task "${parsed.data.title}" scheduled for ${scheduledDate.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}`,
-        data: { entityType: 'followup', entityId: result.recordset[0].id, url: `/follow-ups` },
+        data: { entityType: 'followup', entityId: followUpId, url: `/follow-ups` },
       });
     } catch {}
   }
 
-  sendSuccess(res, { id: result.recordset[0].id }, 'Follow-up created successfully', 201);
+  sendSuccess(res, { id: followUpId }, 'Follow-up created successfully', 201);
 });
 
 // Update follow-up (and sync linked Lead remarks, status, priority, assignee)
@@ -416,17 +414,19 @@ router.put('/:id', requirePermission('followups', 'all', 'edit'), async (req: Re
       const parsedNext = new Date(hasTz ? rawNext : `${rawNext}:00+05:30`.replace(/:00:00\+05:30$/, ':00+05:30'));
       if (!Number.isNaN(parsedNext.getTime())) {
         try {
-          await pool.request()
-            .input('title', sql.NVarChar, existing.title || 'Follow-up Callback')
-            .input('desc', sql.NVarChar, cleanRemarks || 'Scheduled follow-up callback')
-            .input('sched', sql.DateTime2, parsedNext)
-            .input('assigned', sql.UniqueIdentifier, (parsed.data.assignedTo && isUuid(parsed.data.assignedTo)) ? parsed.data.assignedTo : (existing.assigned_to || req.user.userId))
-            .input('lead_id', sql.UniqueIdentifier, existing.lead_id)
-            .input('created_by', sql.UniqueIdentifier, req.user.userId)
-            .query(`
-              INSERT INTO follow_ups (id, title, description, scheduled_at, assigned_to, lead_id, type, priority, status, created_by, created_at, updated_at)
-              VALUES (NEWID(), @title, @desc, @sched, @assigned, @lead_id, 'Callback', 'Medium', 'Pending', @created_by, GETUTCDATE(), GETUTCDATE())
-            `);
+          await upsertLeadFollowUp({
+            type: 'Callback',
+            title: existing.title || 'Follow-up Callback',
+            description: cleanRemarks || 'Scheduled follow-up callback',
+            scheduledAt: parsedNext,
+            assignedTo:
+              parsed.data.assignedTo && isUuid(parsed.data.assignedTo)
+                ? parsed.data.assignedTo
+                : existing.assigned_to || req.user.userId,
+            priority: parsed.data.priority || 'Medium',
+            leadId: existing.lead_id,
+            createdBy: req.user.userId,
+          });
         } catch {}
       }
     }
@@ -542,7 +542,7 @@ router.get('/stats', async (req: Request, res: Response) => {
   const request = pool.request();
   const { todayStart, todayEnd, now } = getIstDayBounds();
 
-  const whereClauses = ['(l.id IS NULL OR l.deleted_at IS NULL)'];
+  const whereClauses = ['f.__rn = 1', '(l.id IS NULL OR l.deleted_at IS NULL)'];
   if (!isAdmin) {
     whereClauses.push('f.assigned_to = @user_id');
     request.input('user_id', sql.UniqueIdentifier, req.user.userId);
@@ -558,13 +558,14 @@ router.get('/stats', async (req: Request, res: Response) => {
   const notDoneCond = "LOWER(ISNULL(NULLIF(LTRIM(RTRIM(f.status)), ''), 'pending')) NOT IN ('completed', 'cancelled')";
 
   const result = await request.query<{ all_count: number; today: number; upcoming: number; overdue: number; completed: number }>(`
+    ${DEDUP_FOLLOW_UPS_CTE}
     SELECT
       COUNT(1) as all_count,
       ISNULL(SUM(CASE WHEN f.scheduled_at BETWEEN @today_start AND @today_end AND ${notDoneCond} THEN 1 ELSE 0 END), 0) as today,
       ISNULL(SUM(CASE WHEN f.scheduled_at > @now AND ${notDoneCond} THEN 1 ELSE 0 END), 0) as upcoming,
       ISNULL(SUM(CASE WHEN f.scheduled_at < @now AND ${notDoneCond} THEN 1 ELSE 0 END), 0) as overdue,
       ISNULL(SUM(CASE WHEN LOWER(ISNULL(LTRIM(RTRIM(f.status)), '')) = 'completed' OR f.completed_at IS NOT NULL THEN 1 ELSE 0 END), 0) as completed
-    FROM follow_ups f
+    FROM dedup_follow_ups f
     LEFT JOIN leads l ON f.lead_id = l.id
     WHERE ${whereClauses.join(' AND ')}
   `);

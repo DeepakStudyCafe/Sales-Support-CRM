@@ -6,6 +6,7 @@ import { sendSuccess, sendError, sendPaginated } from '../utils/response';
 import { getPaginationParams } from '../utils/pagination';
 import { getPool, sql } from '../config/database';
 import { parseDateFrom, parseDateTo } from '../utils/date';
+import { upsertLeadFollowUp } from '../utils/followupDedupe';
 import { getLeadAnalyticsCached, invalidateLeadAnalyticsCache } from '../utils/leadAnalyticsCache';
 
 const createLeadSchema = z.object({
@@ -196,17 +197,16 @@ export class LeadsController {
         const parsedFollowUp = new Date(hasTz ? rawFollowUp : `${rawFollowUp}:00+05:30`.replace(/:00:00\+05:30$/, ':00+05:30'));
         if (!Number.isNaN(parsedFollowUp.getTime())) {
           try {
-            const pool = getPool();
-            await pool.request()
-              .input('title', sql.NVarChar, `Follow-up: ${updated?.first_name || 'Lead'}`)
-              .input('desc', sql.NVarChar, (notes && String(notes).trim()) || 'Scheduled follow-up callback')
-              .input('sched', sql.DateTime2, parsedFollowUp)
-              .input('assigned', sql.UniqueIdentifier, updated?.assigned_to || req.user.userId)
-              .input('lead_id', sql.UniqueIdentifier, id)
-              .query(`
-                INSERT INTO follow_ups (id, title, description, scheduled_at, assigned_to, lead_id, type, priority, status, created_at, updated_at)
-                VALUES (NEWID(), @title, @desc, @sched, @assigned, @lead_id, 'Callback', 'Medium', 'Pending', GETUTCDATE(), GETUTCDATE())
-              `);
+            await upsertLeadFollowUp({
+              type: 'Callback',
+              title: `Follow-up: ${updated?.first_name || 'Lead'}`,
+              description: (notes && String(notes).trim()) || 'Scheduled follow-up callback',
+              scheduledAt: parsedFollowUp,
+              assignedTo: updated?.assigned_to || req.user.userId,
+              priority: updated?.priority || 'Medium',
+              leadId: id,
+              createdBy: req.user.userId,
+            });
 
             const schedIst = new Intl.DateTimeFormat('en-IN', {
               timeZone: 'Asia/Kolkata',

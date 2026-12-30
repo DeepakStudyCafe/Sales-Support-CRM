@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { StatsCard } from '@/components/dashboard/StatsCard';
@@ -13,6 +13,9 @@ import { StatusBadge } from '@/components/shared/StatusBadge';
 import { ExcelImportModal } from '@/components/shared/ExcelImportModal';
 import { ExcelExportButton } from '@/components/shared/ExcelExportButton';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useAuth } from '@/contexts/AuthContext';
@@ -34,7 +37,17 @@ import {
   Calendar,
   X,
   BarChart3,
+  MessageSquare,
+  History,
 } from 'lucide-react';
+
+interface DemoNoteEntry {
+  id: string;
+  note_text: string;
+  created_by_name?: string | null;
+  created_by_team?: string | null;
+  created_at?: string | null;
+}
 
 interface DemoRecord {
   id: string;
@@ -50,6 +63,7 @@ interface DemoRecord {
   agent_name?: string | null;
   source?: string | null;
   notes?: string | null;
+  notes_timeline?: DemoNoteEntry[];
   created_by?: string | null;
   created_by_name?: string | null;
   created_at: string;
@@ -117,6 +131,7 @@ export default function DemoStatusPage() {
     clientTypes: ['Trial', 'New', 'Existing'],
   });
   const { pagination, setPagination, urlReady, applyServerPagination } = useUrlPageState(15, 'limit');
+  const [filtersSynced, setFiltersSynced] = useState(false);
 
   // Filters
   const [datePreset, setDatePreset] = useState<DatePresetValue>('all');
@@ -131,6 +146,68 @@ export default function DemoStatusPage() {
   const [sortBy, setSortBy] = useState<string>('demo_date_text');
   const [sortOrder, setSortOrder] = useState<'ASC' | 'DESC'>('DESC');
 
+  // Hydrate filters from URL once on mount so filters & page persist across navigation/edits
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const p = new URLSearchParams(window.location.search);
+    const presetVal = p.get('datePreset') as DatePresetValue | null;
+    if (presetVal) setDatePreset(presetVal);
+    if (p.get('dateFrom')) setDateFrom(p.get('dateFrom') || '');
+    if (p.get('dateTo')) setDateTo(p.get('dateTo') || '');
+    if (p.get('status')) setStatusFilter(p.get('status') || 'all');
+    if (p.get('clientType')) setClientTypeFilter(p.get('clientType') || 'all');
+    if (p.get('tech')) setTechFilter(p.get('tech') || 'all');
+    if (p.get('agent')) setAgentFilter(p.get('agent') || 'all');
+    if (p.get('source')) setSourceFilter(p.get('source') || 'all');
+    if (p.get('search')) setSearchQuery(p.get('search') || '');
+    if (p.get('sortBy')) setSortBy(p.get('sortBy') || 'demo_date_text');
+    if (p.get('sortOrder') === 'ASC' || p.get('sortOrder') === 'DESC') {
+      setSortOrder(p.get('sortOrder') as 'ASC' | 'DESC');
+    }
+    setFiltersSynced(true);
+  }, []);
+
+  // Keep active filters mirrored in URL query string without losing current page/limit
+  useEffect(() => {
+    if (!filtersSynced || !urlReady || typeof window === 'undefined') return;
+    const p = new URLSearchParams(window.location.search);
+    const setOrDel = (k: string, val: string, def = '') => {
+      if (val && val !== def) p.set(k, val);
+      else p.delete(k);
+    };
+    setOrDel('datePreset', datePreset, 'all');
+    setOrDel('dateFrom', dateFrom, '');
+    setOrDel('dateTo', dateTo, '');
+    setOrDel('status', statusFilter, 'all');
+    setOrDel('clientType', clientTypeFilter, 'all');
+    setOrDel('tech', techFilter, 'all');
+    setOrDel('agent', agentFilter, 'all');
+    setOrDel('source', sourceFilter, 'all');
+    setOrDel('search', searchQuery.trim(), '');
+    setOrDel('sortBy', sortBy, 'demo_date_text');
+    setOrDel('sortOrder', sortOrder, 'DESC');
+    const nextStr = p.toString();
+    const curStr = window.location.search.replace(/^\?/, '');
+    if (nextStr !== curStr) {
+      const nextUrl = nextStr ? `${window.location.pathname}?${nextStr}` : window.location.pathname;
+      window.history.replaceState(null, '', nextUrl);
+    }
+  }, [
+    filtersSynced,
+    urlReady,
+    datePreset,
+    dateFrom,
+    dateTo,
+    statusFilter,
+    clientTypeFilter,
+    techFilter,
+    agentFilter,
+    sourceFilter,
+    searchQuery,
+    sortBy,
+    sortOrder,
+  ]);
+
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -140,8 +217,22 @@ export default function DemoStatusPage() {
   const [isBulkDeleteOpen, setIsBulkDeleteOpen] = useState<boolean>(false);
   const [isBulkDeleting, setIsBulkDeleting] = useState<boolean>(false);
 
+  // Notes / Remarks Timeline Modal & Hover Popover
+  const [notesModalDemo, setNotesModalDemo] = useState<DemoRecord | null>(null);
+  const [modalTimeline, setModalTimeline] = useState<DemoNoteEntry[]>([]);
+  const [isLoadingNotes, setIsLoadingNotes] = useState<boolean>(false);
+  const [newNoteText, setNewNoteText] = useState<string>('');
+  const [isSavingNote, setIsSavingNote] = useState<boolean>(false);
+  const [hoveredNotes, setHoveredNotes] = useState<{
+    notes: DemoNoteEntry[];
+    top: number;
+    left: number;
+    placeAbove: boolean;
+  } | null>(null);
+  const closeHoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const fetchDemos = useCallback(async (opts?: { silent?: boolean }) => {
-    if (!urlReady) return;
+    if (!urlReady || !filtersSynced) return;
     if (!opts?.silent) {
       setIsLoading(true);
     }
@@ -177,6 +268,7 @@ export default function DemoStatusPage() {
     }
   }, [
     urlReady,
+    filtersSynced,
     pagination.page,
     pagination.limit,
     sortBy,
@@ -276,6 +368,99 @@ export default function DemoStatusPage() {
       toast.error(err?.response?.data?.message || 'Bulk delete failed');
     } finally {
       setIsBulkDeleting(false);
+    }
+  };
+
+  const cancelCloseHoverNotes = () => {
+    if (closeHoverTimerRef.current) {
+      clearTimeout(closeHoverTimerRef.current);
+      closeHoverTimerRef.current = null;
+    }
+  };
+
+  const scheduleCloseHoverNotes = () => {
+    cancelCloseHoverNotes();
+    closeHoverTimerRef.current = setTimeout(() => setHoveredNotes(null), 150);
+  };
+
+  const getRowNotesTimeline = (row: DemoRecord): DemoNoteEntry[] => {
+    if (Array.isArray(row.notes_timeline) && row.notes_timeline.length > 0) {
+      return row.notes_timeline;
+    }
+    if (row.notes && row.notes.trim()) {
+      return [
+        {
+          id: `initial-${row.id}`,
+          note_text: row.notes.trim(),
+          created_by_name: row.created_by_name || 'System',
+          created_at: row.created_at,
+        },
+      ];
+    }
+    return [];
+  };
+
+  const openNotesModal = async (row: DemoRecord) => {
+    setNotesModalDemo(row);
+    setModalTimeline(getRowNotesTimeline(row));
+    setNewNoteText('');
+    setIsLoadingNotes(true);
+    try {
+      const res = await api.get(`/demos/${row.id}/notes`);
+      const list = res.data?.data?.timeline;
+      if (Array.isArray(list)) {
+        setModalTimeline(list);
+      }
+    } catch {
+      // Keep initial row timeline if background fetch fails
+    } finally {
+      setIsLoadingNotes(false);
+    }
+  };
+
+  const handleSaveDemoNote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!notesModalDemo) return;
+    const trimmed = newNoteText.trim();
+    if (!trimmed) {
+      toast.error('Please enter a note or remark');
+      return;
+    }
+    setIsSavingNote(true);
+    try {
+      const res = await api.post(`/demos/${notesModalDemo.id}/notes`, { note: trimmed });
+      const updatedTimeline = res.data?.data?.timeline;
+      const latestNote = res.data?.data?.latestNote ?? trimmed;
+      if (Array.isArray(updatedTimeline)) {
+        setModalTimeline(updatedTimeline);
+      }
+      // Update only this demo row in place so active filters, page, and scroll position stay untouched
+      setDemos((prev) =>
+        prev.map((d) =>
+          d.id === notesModalDemo.id
+            ? {
+                ...d,
+                notes: latestNote,
+                notes_timeline: Array.isArray(updatedTimeline) ? updatedTimeline : d.notes_timeline,
+              }
+            : d
+        )
+      );
+      setNotesModalDemo((prev) =>
+        prev
+          ? {
+              ...prev,
+              notes: latestNote,
+              notes_timeline: Array.isArray(updatedTimeline) ? updatedTimeline : prev.notes_timeline,
+            }
+          : prev
+      );
+      setNewNoteText('');
+      toast.success('Notes / Remarks updated');
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to save Note / Remark');
+    } finally {
+      setIsSavingNote(false);
     }
   };
 
@@ -437,6 +622,45 @@ export default function DemoStatusPage() {
       ),
     },
     {
+      key: 'notes',
+      header: 'Notes / Remarks',
+      cell: (row) => {
+        const timeline = getRowNotesTimeline(row);
+        if (timeline.length === 0) {
+          return <span className="text-xs text-muted-foreground/60">-</span>;
+        }
+        const latest = timeline[timeline.length - 1];
+        return (
+          <div
+            className="max-w-[190px] cursor-default"
+            onMouseEnter={(e) => {
+              cancelCloseHoverNotes();
+              const rect = e.currentTarget.getBoundingClientRect();
+              const spaceBelow = window.innerHeight - rect.bottom;
+              const placeAbove = spaceBelow < 280 && rect.top > 280;
+              const left = Math.min(Math.max(12, rect.left), window.innerWidth - 380);
+              setHoveredNotes({
+                notes: timeline,
+                top: placeAbove ? rect.top - 4 : rect.bottom + 4,
+                left,
+                placeAbove,
+              });
+            }}
+            onMouseLeave={scheduleCloseHoverNotes}
+          >
+            <div className="flex items-center gap-1.5 text-xs text-foreground">
+              <span className="truncate">{latest.note_text}</span>
+              {timeline.length > 1 && (
+                <span className="shrink-0 px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60 text-[10px] font-semibold">
+                  +{timeline.length - 1}
+                </span>
+              )}
+            </div>
+          </div>
+        );
+      },
+    },
+    {
       key: 'created_at',
       header: 'Created By',
       sortable: true,
@@ -461,6 +685,15 @@ export default function DemoStatusPage() {
       header: 'Actions',
       cell: (row) => (
         <div className="flex items-center gap-1 whitespace-nowrap">
+          <Button
+            size="icon"
+            variant="ghost"
+            className="h-8 w-8 text-amber-600 hover:bg-amber-50 hover:text-amber-700 dark:hover:bg-amber-950/30"
+            title="Notes / Remarks & Timeline"
+            onClick={() => openNotesModal(row)}
+          >
+            <MessageSquare className="h-4 w-4" />
+          </Button>
           {canEdit && (
             <Link
               href={`/demos/create?id=${row.id}`}
@@ -846,6 +1079,209 @@ export default function DemoStatusPage() {
         confirmLabel={isBulkDeleting ? 'Deleting...' : 'Delete All Selected'}
         variant="destructive"
       />
+
+      {/* Hover Notes Timeline Popover */}
+      {hoveredNotes && (
+        <div
+          onMouseEnter={cancelCloseHoverNotes}
+          onMouseLeave={scheduleCloseHoverNotes}
+          style={{
+            top: hoveredNotes.placeAbove ? hoveredNotes.top : hoveredNotes.top,
+            left: hoveredNotes.left,
+            transform: hoveredNotes.placeAbove ? 'translateY(-100%)' : undefined,
+          }}
+          className="fixed z-[100] w-[370px] rounded-xl border border-border/80 bg-popover text-popover-foreground shadow-2xl overflow-hidden"
+        >
+          <div className="flex items-center justify-between px-3.5 py-2.5 bg-muted/50 border-b border-border/60">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+              <MessageSquare className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+              <span>Notes / Remarks Timeline</span>
+            </div>
+            <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60 text-[10px] font-semibold">
+              {hoveredNotes.notes.length} {hoveredNotes.notes.length === 1 ? 'Entry' : 'Entries'}
+            </span>
+          </div>
+          <div className="p-3.5 max-h-72 overflow-y-auto">
+            <div className="relative pl-4 space-y-3 border-l-2 border-indigo-200/80 dark:border-indigo-800/60">
+              {hoveredNotes.notes.map((entry, idx) => {
+                const dt = formatCreatedAtIst(entry.created_at);
+                const isLatest = idx === hoveredNotes.notes.length - 1;
+                const author = entry.created_by_name || 'Agent';
+                return (
+                  <div key={entry.id} className="relative">
+                    <span
+                      className={`absolute -left-[21px] top-2 h-2.5 w-2.5 rounded-full border-2 border-popover ${
+                        isLatest ? 'bg-indigo-600 dark:bg-indigo-400' : 'bg-muted-foreground/45'
+                      }`}
+                    />
+                    <div
+                      className={`rounded-lg p-2.5 text-xs border ${
+                        isLatest
+                          ? 'bg-indigo-50/60 border-indigo-200/80 dark:bg-indigo-950/35 dark:border-indigo-800/60'
+                          : 'bg-muted/30 border-border/60'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-200 text-[9px] font-bold">
+                            {author.charAt(0).toUpperCase()}
+                          </span>
+                          <span className="font-semibold text-[11px] text-foreground truncate">
+                            {author}
+                          </span>
+                          {isLatest && (
+                            <span className="px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 text-[9px] font-semibold shrink-0">
+                              Latest
+                            </span>
+                          )}
+                        </div>
+                        {dt && (
+                          <span className="text-[10px] text-muted-foreground whitespace-nowrap shrink-0">
+                            {dt.date} · {dt.time}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-foreground leading-relaxed whitespace-pre-wrap">
+                        {entry.note_text}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Notes / Remarks & Timeline Modal */}
+      <Dialog
+        open={Boolean(notesModalDemo)}
+        onOpenChange={(open) => {
+          if (!open) setNotesModalDemo(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-[560px] p-0 overflow-hidden gap-0">
+          <DialogHeader className="px-5 py-4 bg-muted/40 border-b border-border/70">
+            <DialogTitle className="flex items-center justify-between gap-2 text-base">
+              <span className="flex items-center gap-2">
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
+                  <MessageSquare className="h-4 w-4" />
+                </span>
+                Notes / Remarks Timeline
+              </span>
+              <span className="mr-6 px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60 text-[11px] font-semibold">
+                {modalTimeline.length} {modalTimeline.length === 1 ? 'Entry' : 'Entries'}
+              </span>
+            </DialogTitle>
+            {notesModalDemo && (
+              <div className="flex flex-wrap items-center gap-2 pt-1.5 text-xs text-muted-foreground">
+                <span className="font-semibold text-foreground">{notesModalDemo.client_name}</span>
+                <span>·</span>
+                <span>{notesModalDemo.demo_date_text}</span>
+                <StatusBadge status={notesModalDemo.status} />
+              </div>
+            )}
+          </DialogHeader>
+
+          <div className="p-5 space-y-4">
+            <div className="rounded-xl border border-border/80 bg-muted/20 p-3.5 max-h-[270px] overflow-y-auto">
+              <div className="flex items-center justify-between mb-3">
+                <span className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                  <History className="h-3.5 w-3.5 text-indigo-600" />
+                  Remark History
+                </span>
+                {isLoadingNotes && (
+                  <span className="text-[11px] text-muted-foreground">Syncing...</span>
+                )}
+              </div>
+
+              {modalTimeline.length === 0 ? (
+                <p className="text-xs text-muted-foreground py-6 text-center">
+                  No notes or remarks recorded for this demo yet.
+                </p>
+              ) : (
+                <div className="relative pl-4 space-y-3 border-l-2 border-indigo-200/80 dark:border-indigo-800/60">
+                  {modalTimeline.map((entry, idx) => {
+                    const dt = formatCreatedAtIst(entry.created_at);
+                    const isLatest = idx === modalTimeline.length - 1;
+                    const author = entry.created_by_name || 'Agent';
+                    return (
+                      <div key={entry.id} className="relative">
+                        <span
+                          className={`absolute -left-[21px] top-2.5 h-2.5 w-2.5 rounded-full border-2 border-background ${
+                            isLatest ? 'bg-indigo-600 dark:bg-indigo-400' : 'bg-muted-foreground/45'
+                          }`}
+                        />
+                        <div
+                          className={`rounded-lg p-3 border ${
+                            isLatest
+                              ? 'bg-indigo-50/60 border-indigo-200/80 dark:bg-indigo-950/35 dark:border-indigo-800/60'
+                              : 'bg-background border-border/70'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 mb-1.5">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-200 text-[10px] font-bold">
+                                {author.charAt(0).toUpperCase()}
+                              </span>
+                              <span className="text-[11px] font-semibold text-foreground truncate">
+                                {author}
+                                {entry.created_by_team ? (
+                                  <span className="font-normal text-muted-foreground"> ({entry.created_by_team})</span>
+                                ) : null}
+                              </span>
+                              {isLatest && (
+                                <span className="px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 text-[9px] font-semibold shrink-0">
+                                  Latest
+                                </span>
+                              )}
+                            </div>
+                            {dt && (
+                              <span className="text-[10px] text-muted-foreground whitespace-nowrap shrink-0">
+                                {dt.date} · {dt.time}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-foreground leading-relaxed whitespace-pre-wrap">
+                            {entry.note_text}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {canEdit && (
+              <form onSubmit={handleSaveDemoNote} className="space-y-3">
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Add / Update Note or Remark</Label>
+                  <Textarea
+                    rows={3}
+                    value={newNoteText}
+                    onChange={(e) => setNewNoteText(e.target.value)}
+                    placeholder="Enter new follow-up note, client discussion summary, or remark..."
+                    required
+                  />
+                </div>
+                <DialogFooter>
+                  <Button type="button" variant="outline" onClick={() => setNotesModalDemo(null)}>
+                    Close
+                  </Button>
+                  <Button
+                    type="submit"
+                    disabled={isSavingNote || !newNoteText.trim()}
+                    className="bg-indigo-600 hover:bg-indigo-700 text-white"
+                  >
+                    {isSavingNote ? 'Saving...' : 'Update Note / Remark'}
+                  </Button>
+                </DialogFooter>
+              </form>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

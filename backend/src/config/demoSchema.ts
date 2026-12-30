@@ -43,6 +43,18 @@ export async function ensureDemoSchema(force = false): Promise<void> {
           ALTER TABLE demos ADD client_type NVARCHAR(50) NULL;
         END
 
+        IF OBJECT_ID('demo_notes', 'U') IS NULL
+        BEGIN
+          CREATE TABLE demo_notes (
+            id UNIQUEIDENTIFIER PRIMARY KEY DEFAULT NEWID(),
+            demo_id UNIQUEIDENTIFIER NOT NULL,
+            note_text NVARCHAR(MAX) NOT NULL,
+            created_by UNIQUEIDENTIFIER NULL,
+            created_at DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+          );
+          CREATE INDEX idx_demo_notes_demo_created ON demo_notes (demo_id, created_at ASC);
+        END
+
         -- Ensure Event source exists & deactivate legacy Demo side source in lead_sources
         IF OBJECT_ID('lead_sources', 'U') IS NOT NULL
         BEGIN
