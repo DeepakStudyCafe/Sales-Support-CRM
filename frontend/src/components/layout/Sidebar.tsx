@@ -273,7 +273,7 @@ export const menuItems: MenuItem[] = [
     ],
   },
   {
-    title: 'Agent Management',
+    title: 'Employees Management',
     icon: Users,
     module: 'users',
     children: [

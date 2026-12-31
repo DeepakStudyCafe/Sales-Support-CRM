@@ -37,6 +37,13 @@ export function getNotificationTargetUrl(notif: any): string | null {
   const type = String(notif?.type || '').toLowerCase();
   const rawUrl = typeof data?.url === 'string' ? data.url : '';
   if (
+    type.includes('task') ||
+    data?.entityType === 'crm_task' ||
+    rawUrl.startsWith('/task-tracker')
+  ) {
+    return rawUrl || '/task-tracker';
+  }
+  if (
     type.includes('followup') ||
     data?.entityType === 'followup' ||
     data?.entityType === 'lead' ||
@@ -123,6 +130,21 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     }
   }, []);
 
+  const markAsRead = useCallback(async (id: string) => {
+    try {
+      await notificationService.markAsRead(id);
+      setNotifications((prev) => {
+        const target = prev.find((n) => n.id === id);
+        if (target && !target.isRead) {
+          setUnreadCount((c) => Math.max(0, c - 1));
+        }
+        return prev.map((n) => (n.id === id ? { ...n, isRead: true } : n));
+      });
+    } catch {
+      // Ignore
+    }
+  }, []);
+
   useEffect(() => {
     if (!socket) return;
 
@@ -137,7 +159,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
           ? {
               label: 'View',
               onClick: () => {
-                if (notif.id) void removeNotification(notif.id);
+                if (notif.id) void markAsRead(notif.id);
                 router.push(targetUrl);
               },
             }
@@ -150,19 +172,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     return () => {
       socket.off('notification:new', handleNewNotification);
     };
-  }, [socket, router, removeNotification]);
-
-  const markAsRead = async (id: string) => {
-    try {
-      await notificationService.markAsRead(id);
-      setNotifications((prev) =>
-        prev.map((n) => (n.id === id ? { ...n, isRead: true } : n))
-      );
-      setUnreadCount((prev) => Math.max(0, prev - 1));
-    } catch {
-      // Ignore
-    }
-  };
+  }, [socket, router, markAsRead]);
 
   const markAllAsRead = async () => {
     try {

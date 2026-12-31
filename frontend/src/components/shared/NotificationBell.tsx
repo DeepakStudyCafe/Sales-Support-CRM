@@ -18,10 +18,12 @@ import Link from 'next/link';
 
 export function NotificationBell() {
   const router = useRouter();
-  const { notifications, unreadCount, markAllAsRead, removeNotification } = useNotifications();
+  const { notifications, unreadCount, markAsRead, markAllAsRead } = useNotifications();
 
   const handleNotificationClick = async (n: any) => {
-    await removeNotification(n.id);
+    if (!n.isRead && n.id) {
+      await markAsRead(n.id);
+    }
     const targetUrl = getNotificationTargetUrl(n);
     if (targetUrl) {
       router.push(targetUrl);

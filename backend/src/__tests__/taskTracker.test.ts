@@ -3,6 +3,7 @@ import request from 'supertest';
 import taskTrackerRoutes from '../routes/taskTracker.routes';
 import { getPool } from '../config/database';
 import { ensureTaskTrackerSchema } from '../config/taskTrackerSchema';
+import { notificationService } from '../services/notification.service';
 
 jest.mock('../config/database', () => ({
   getPool: jest.fn(),
@@ -261,5 +262,139 @@ describe('Task Tracker Module API (Isolated from Sales Management)', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.data.remarks).toBe('Checked logs');
+  });
+
+  test('GET /api/v1/task-tracker supports dateField=created_at, due_at, and both with dateFrom/dateTo', async () => {
+    const executedSql: string[] = [];
+    const mockReq = {
+      input: jest.fn().mockReturnThis(),
+      query: jest.fn().mockImplementation((q: string) => {
+        executedSql.push(q);
+        if (q.includes('COUNT(*)')) return Promise.resolve({ recordset: [{ total: 0 }] });
+        return Promise.resolve({ recordset: [] });
+      }),
+    };
+    mockedGetPool.mockReturnValue({ request: () => mockReq });
+
+    const app = buildApp('Admin');
+
+    await request(app).get('/api/v1/task-tracker').query({
+      dateField: 'created_at',
+      dateFrom: '2026-12-01',
+      dateTo: '2026-12-31',
+    });
+    expect(executedSql.some((q) => q.includes('t.created_at >= @dateFrom AND t.created_at <= @dateTo'))).toBe(true);
+
+    executedSql.length = 0;
+    await request(app).get('/api/v1/task-tracker').query({
+      dateField: 'both',
+      dateFrom: '2026-12-01',
+      dateTo: '2026-12-31',
+    });
+    expect(
+      executedSql.some((q) =>
+        q.includes('(t.due_at >= @dateFrom AND t.due_at <= @dateTo) OR (t.created_at >= @dateFrom AND t.created_at <= @dateTo)')
+      )
+    ).toBe(true);
+  });
+
+  test('All Task Tracker filters apply across full dataset and stats endpoint uniformly', async () => {
+    const executedQueries: Array<{ sql: string; inputs: Record<string, any> }> = [];
+    mockedGetPool.mockReturnValue({
+      request: () => {
+        const inputs: Record<string, any> = {};
+        const reqObj: any = {
+          input: jest.fn((name: string, _type: any, val: any) => {
+            inputs[name] = val;
+            return reqObj;
+          }),
+          query: jest.fn((q: string) => {
+            executedQueries.push({ sql: q, inputs: { ...inputs } });
+            if (q.includes('COUNT(*)')) return Promise.resolve({ recordset: [{ total: 3 }] });
+            if (q.includes('AS all_count')) {
+              return Promise.resolve({
+                recordset: [{ all_count: 3, today_count: 1, upcoming_count: 1, overdue_count: 1, completed_count: 0, in_progress_count: 2 }],
+              });
+            }
+            return Promise.resolve({ recordset: [] });
+          }),
+        };
+        return reqObj;
+      },
+    });
+
+    const app = buildApp('Super Admin');
+    const query = {
+      filter: 'all',
+      search: 'SSL',
+      assignedTo: OTHER_USER_ID,
+      status: 'In Progress',
+      category: 'IT & Systems',
+      dateField: 'created_at',
+      dateFrom: '2026-12-01',
+      dateTo: '2026-12-31',
+    };
+
+    const listRes = await request(app).get('/api/v1/task-tracker').query(query);
+    expect(listRes.status).toBe(200);
+
+    const countQuery = executedQueries.find((q) => q.sql.includes('COUNT(*)'));
+    const dataQuery = executedQueries.find((q) => q.sql.includes('OFFSET @offset'));
+    expect(countQuery?.inputs.search).toBe('%SSL%');
+    expect(countQuery?.inputs.filterAssignedTo).toBe(OTHER_USER_ID);
+    expect(countQuery?.inputs.filterStatus).toBe('In Progress');
+    expect(countQuery?.inputs.filterCategory).toBe('IT & Systems');
+    expect(countQuery?.sql).toContain('t.created_at >= @dateFrom AND t.created_at <= @dateTo');
+    expect(dataQuery?.sql).toContain('t.created_at >= @dateFrom AND t.created_at <= @dateTo');
+    expect(dataQuery?.inputs.filterAssignedTo).toBe(OTHER_USER_ID);
+
+    executedQueries.length = 0;
+    const statsRes = await request(app).get('/api/v1/task-tracker/stats').query(query);
+    expect(statsRes.status).toBe(200);
+    expect(executedQueries[0].sql).toContain('t.created_at >= @dateFrom AND t.created_at <= @dateTo');
+    expect(executedQueries[0].inputs.filterAssignedTo).toBe(OTHER_USER_ID);
+    expect(executedQueries[0].inputs.filterStatus).toBe('In Progress');
+  });
+
+  test('Any role creating/assigning a task sends task_assigned notification to assigned user', async () => {
+    for (const creatorRole of ['Support', 'Sales', 'Admin', 'Super Admin']) {
+      jest.clearAllMocks();
+      const capturedInputs: Record<string, any> = {};
+      const mockReq: any = {
+        input: jest.fn((k: string, _t: any, v: any) => {
+          capturedInputs[k] = v;
+          return mockReq;
+        }),
+        query: jest.fn().mockImplementation((q: string) => {
+          if (q.includes('INSERT INTO crm_tasks')) {
+            return Promise.resolve({
+              recordset: [{ id: TASK_ID, title: 'Verify Backup', assigned_to: OTHER_USER_ID }],
+            });
+          }
+          return Promise.resolve({ recordset: [{ full_name: `${creatorRole} User` }] });
+        }),
+      };
+      mockedGetPool.mockReturnValue({ request: () => mockReq });
+
+      const res = await request(buildApp(creatorRole, TEST_USER_ID))
+        .post('/api/v1/task-tracker')
+        .send({
+          title: 'Verify Backup',
+          category: 'IT & Systems',
+          dueAt: '2026-12-31T10:00:00.000Z',
+          assignedTo: OTHER_USER_ID,
+        });
+
+      expect(res.status).toBe(201);
+      expect(capturedInputs.assigned_to).toBe(OTHER_USER_ID);
+      expect(notificationService.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: OTHER_USER_ID,
+          type: 'task_assigned',
+          title: 'New Task Assigned: Verify Backup',
+          data: expect.objectContaining({ url: '/task-tracker', entityType: 'crm_task' }),
+        })
+      );
+    }
   });
 });

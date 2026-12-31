@@ -473,10 +473,10 @@ export default function AllUsersPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        title="Agent Management Hub"
+        title="Employees Management Hub"
         subtitle="Manage agents, teams, departments, permissions, and IVR extensions"
         breadcrumbs={[
-          { label: 'Agent Management', href: '/users' },
+          { label: 'Employees Management', href: '/users' },
           { label: 'All Agents' },
         ]}
         actions={

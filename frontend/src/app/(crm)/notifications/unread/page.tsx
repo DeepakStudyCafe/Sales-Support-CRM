@@ -10,6 +10,7 @@ import {
   CheckCheck,
   Check,
   Calendar,
+  CalendarCheck,
   AlertCircle,
   PhoneCall,
   Headphones,
@@ -19,9 +20,11 @@ import {
 import api from '@/services/api';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
+import { getNotificationTargetUrl, useNotifications } from '@/contexts/NotificationContext';
 
 export default function UnreadNotificationsPage() {
   const router = useRouter();
+  const { markAsRead: syncMarkAsRead, markAllAsRead: syncMarkAllAsRead } = useNotifications();
   const [notifications, setNotifications] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isMarkingAll, setIsMarkingAll] = useState(false);
@@ -44,22 +47,13 @@ export default function UnreadNotificationsPage() {
     fetchUnread();
   }, [fetchUnread]);
 
-  const handleMarkAsRead = async (notif: any) => {
-    try {
-      await api.patch(`/notifications/${notif.id}/read`);
-      setNotifications((prev) => prev.filter((n) => n.id !== notif.id));
-    } catch {
-      // ignore
-    }
-
-    if (notif.data) {
-      try {
-        const parsed = typeof notif.data === 'string' ? JSON.parse(notif.data) : notif.data;
-        if (parsed.url) {
-          router.push(parsed.url);
-        }
-      } catch {
-        // ignore
+  const handleMarkAsRead = async (notif: any, navigate = true) => {
+    setNotifications((prev) => prev.filter((n) => n.id !== notif.id));
+    await syncMarkAsRead(notif.id);
+    if (navigate) {
+      const targetUrl = getNotificationTargetUrl(notif);
+      if (targetUrl) {
+        router.push(targetUrl);
       }
     }
   };
@@ -67,11 +61,9 @@ export default function UnreadNotificationsPage() {
   const handleMarkAllRead = async () => {
     setIsMarkingAll(true);
     try {
-      const res = await api.patch('/notifications/mark-all-read');
-      if (res.data.success) {
-        toast.success('All notifications marked as read');
-        setNotifications([]);
-      }
+      await syncMarkAllAsRead();
+      toast.success('All notifications marked as read');
+      setNotifications([]);
     } catch {
       toast.error('Failed to mark all as read');
     } finally {
@@ -81,6 +73,8 @@ export default function UnreadNotificationsPage() {
 
   const getIcon = (type: string) => {
     switch (type) {
+      case 'task_assigned':
+        return <CalendarCheck className="h-5 w-5 text-indigo-600" />;
       case 'followup_due':
       case 'followup_reminder':
         return <Calendar className="h-5 w-5 text-blue-500" />;
@@ -169,7 +163,7 @@ export default function UnreadNotificationsPage() {
                 className="h-7 w-7 text-muted-foreground hover:text-foreground shrink-0"
                 onClick={(e) => {
                   e.stopPropagation();
-                  handleMarkAsRead(notif);
+                  void handleMarkAsRead(notif, false);
                 }}
                 title="Mark as read"
               >

@@ -284,7 +284,7 @@ function CreateAgentForm() {
             : 'Create an agent with Department, Team, password, and granular permissions'
         }
         breadcrumbs={[
-          { label: 'Agent Management', href: '/users' },
+          { label: 'Employees Management', href: '/users' },
           { label: isEditMode ? 'Edit Agent' : 'Create Agent' },
         ]}
         actions={

@@ -529,45 +529,41 @@ export default function DemoStatusPage() {
             : typeKey === 'existing'
               ? 'text-violet-700 bg-violet-50/80 border-violet-200/80 dark:text-violet-300 dark:bg-violet-950/40 dark:border-violet-800/60'
               : 'text-sky-700 bg-sky-50/80 border-sky-200/80 dark:text-sky-300 dark:bg-sky-950/40 dark:border-sky-800/60';
-        return (
-          <div className="flex items-center whitespace-nowrap gap-2">
-            <span className="font-semibold text-foreground">
-              {row.client_name}
-            </span>
-            {row.client_type && (
-              <span
-                className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-semibold tracking-wide leading-none ${typeTone}`}
-              >
-                {row.client_type}
-              </span>
-            )}
-          </div>
-        );
-      },
-    },
-    {
-      key: 'client_contact',
-      header: 'Client Contact',
-      cell: (row) => {
         const formattedContact = formatUniformDemoContact(row.client_contact);
         const hasContact = formattedContact !== '-';
         return (
-          <div className="flex items-center gap-1.5 whitespace-nowrap">
-            <span className="font-mono tabular-nums text-foreground">{formattedContact}</span>
-            {hasContact && (
-              <button
-                type="button"
-                onClick={(e) => handleCopyContact(e, formattedContact, row.id)}
-                title="Copy client contact"
-                className="p-0.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
-              >
-                {copiedKey === row.id ? (
-                  <Check className="h-3 w-3 text-emerald-600" />
-                ) : (
-                  <Copy className="h-3 w-3" />
-                )}
-              </button>
-            )}
+          <div className="flex flex-col gap-0.5 leading-tight whitespace-nowrap">
+            <div className="flex items-center gap-2">
+              <span className="font-semibold text-foreground">
+                {row.client_name}
+              </span>
+              {row.client_type && (
+                <span
+                  className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-semibold tracking-wide leading-none ${typeTone}`}
+                >
+                  {row.client_type}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 text-xs">
+              <span className="font-mono tabular-nums text-muted-foreground">
+                {formattedContact}
+              </span>
+              {hasContact && (
+                <button
+                  type="button"
+                  onClick={(e) => handleCopyContact(e, formattedContact, row.id)}
+                  title="Copy client contact"
+                  className="p-0.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
+                >
+                  {copiedKey === row.id ? (
+                    <Check className="h-3 w-3 text-emerald-600" />
+                  ) : (
+                    <Copy className="h-3 w-3" />
+                  )}
+                </button>
+              )}
+            </div>
           </div>
         );
       },

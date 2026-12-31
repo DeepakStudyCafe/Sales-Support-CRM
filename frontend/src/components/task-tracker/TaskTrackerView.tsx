@@ -4,6 +4,9 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import * as XLSX from 'xlsx';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { DataTable, ColumnDef } from '@/components/tables/DataTable';
+import { TablePagination } from '@/components/tables/TablePagination';
+import { BulkActionToolbar } from '@/components/shared/BulkActionToolbar';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { StatusBadge } from '@/components/shared/StatusBadge';
@@ -35,6 +38,10 @@ import {
   Undo2,
   X,
   ShieldAlert,
+  LayoutGrid,
+  Table2,
+  Search,
+  Calendar,
 } from 'lucide-react';
 
 export interface TaskTrackerViewProps {
@@ -104,6 +111,91 @@ function getIstDateOffsetYmd(offsetDays: number): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(d);
 }
 
+function getIstMonthStartYmd(): string {
+  const nowStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+  return `${nowStr.slice(0, 7)}-01`;
+}
+
+interface CardColorTheme {
+  cardBorder: string;
+  hoverBorder: string;
+  badge: string;
+  avatar: string;
+  noteBar: string;
+  softPanel: string;
+}
+
+const CATEGORY_CARD_THEMES: Record<string, CardColorTheme> = {
+  Operations: {
+    cardBorder: 'border-indigo-300 dark:border-indigo-800/80',
+    hoverBorder: 'hover:border-indigo-500 dark:hover:border-indigo-500',
+    badge: 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800',
+    avatar: 'bg-indigo-600 text-white',
+    noteBar: 'bg-indigo-500',
+    softPanel: 'bg-indigo-50/60 border-indigo-100 dark:bg-indigo-950/25 dark:border-indigo-900/50',
+  },
+  Support: {
+    cardBorder: 'border-emerald-300 dark:border-emerald-800/80',
+    hoverBorder: 'hover:border-emerald-500 dark:hover:border-emerald-500',
+    badge: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800',
+    avatar: 'bg-emerald-600 text-white',
+    noteBar: 'bg-emerald-500',
+    softPanel: 'bg-emerald-50/60 border-emerald-100 dark:bg-emerald-950/25 dark:border-emerald-900/50',
+  },
+  'IT & Systems': {
+    cardBorder: 'border-sky-300 dark:border-sky-800/80',
+    hoverBorder: 'hover:border-sky-500 dark:hover:border-sky-500',
+    badge: 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-800',
+    avatar: 'bg-sky-600 text-white',
+    noteBar: 'bg-sky-500',
+    softPanel: 'bg-sky-50/60 border-sky-100 dark:bg-sky-950/25 dark:border-sky-900/50',
+  },
+  'HR & Admin': {
+    cardBorder: 'border-violet-300 dark:border-violet-800/80',
+    hoverBorder: 'hover:border-violet-500 dark:hover:border-violet-500',
+    badge: 'bg-violet-50 text-violet-700 border-violet-200 dark:bg-violet-950/40 dark:text-violet-300 dark:border-violet-800',
+    avatar: 'bg-violet-600 text-white',
+    noteBar: 'bg-violet-500',
+    softPanel: 'bg-violet-50/60 border-violet-100 dark:bg-violet-950/25 dark:border-violet-900/50',
+  },
+  Marketing: {
+    cardBorder: 'border-rose-300 dark:border-rose-800/80',
+    hoverBorder: 'hover:border-rose-500 dark:hover:border-rose-500',
+    badge: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800',
+    avatar: 'bg-rose-600 text-white',
+    noteBar: 'bg-rose-500',
+    softPanel: 'bg-rose-50/60 border-rose-100 dark:bg-rose-950/25 dark:border-rose-900/50',
+  },
+  Finance: {
+    cardBorder: 'border-amber-300 dark:border-amber-800/80',
+    hoverBorder: 'hover:border-amber-500 dark:hover:border-amber-500',
+    badge: 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800',
+    avatar: 'bg-amber-600 text-white',
+    noteBar: 'bg-amber-500',
+    softPanel: 'bg-amber-50/60 border-amber-100 dark:bg-amber-950/25 dark:border-amber-900/50',
+  },
+  'Client Delivery': {
+    cardBorder: 'border-teal-300 dark:border-teal-800/80',
+    hoverBorder: 'hover:border-teal-500 dark:hover:border-teal-500',
+    badge: 'bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-950/40 dark:text-teal-300 dark:border-teal-800',
+    avatar: 'bg-teal-600 text-white',
+    noteBar: 'bg-teal-500',
+    softPanel: 'bg-teal-50/60 border-teal-100 dark:bg-teal-950/25 dark:border-teal-900/50',
+  },
+  General: {
+    cardBorder: 'border-blue-300 dark:border-blue-800/80',
+    hoverBorder: 'hover:border-blue-500 dark:hover:border-blue-500',
+    badge: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800',
+    avatar: 'bg-blue-600 text-white',
+    noteBar: 'bg-blue-500',
+    softPanel: 'bg-blue-50/60 border-blue-100 dark:bg-blue-950/25 dark:border-blue-900/50',
+  },
+};
+
+function getCategoryCardTheme(category?: string): CardColorTheme {
+  return CATEGORY_CARD_THEMES[category || 'General'] || CATEGORY_CARD_THEMES.General;
+}
+
 const EMPTY_FORM = {
   title: '',
   description: '',
@@ -153,17 +245,65 @@ export function TaskTrackerView({
     completed: 0,
   });
 
+  // View mode (Table vs Cards)
+  const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
+
   // Filters
+  const [showFilters, setShowFilters] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState<string>('all');
-  const [priorityFilter, setPriorityFilter] = useState<string>('all');
-  const [statusFilter, setStatusFilter] = useState<string>('all');
   const [assignedToFilter, setAssignedToFilter] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [dateField, setDateField] = useState<'created_at' | 'due_at' | 'both'>('created_at');
   const [datePreset, setDatePreset] = useState<string>('all');
   const [dateFrom, setDateFrom] = useState<string>('');
   const [dateTo, setDateTo] = useState<string>('');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
 
-  const [agents, setAgents] = useState<any[]>([]);
+  const [employees, setEmployees] = useState<any[]>([]);
+
+  // Hover Progress Note Popover
+  const [hoveredNote, setHoveredNote] = useState<{
+    task: any;
+    top: number;
+    left: number;
+    placeAbove: boolean;
+  } | null>(null);
+  const hoverNoteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (hoverNoteTimerRef.current) clearTimeout(hoverNoteTimerRef.current);
+    };
+  }, []);
+
+  const cancelCloseHoverNote = useCallback(() => {
+    if (hoverNoteTimerRef.current) {
+      clearTimeout(hoverNoteTimerRef.current);
+      hoverNoteTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleCloseHoverNote = useCallback(() => {
+    cancelCloseHoverNote();
+    hoverNoteTimerRef.current = setTimeout(() => {
+      setHoveredNote(null);
+    }, 150);
+  }, [cancelCloseHoverNote]);
+
+  const openHoverNote = useCallback(
+    (e: React.MouseEvent<HTMLElement>, task: any) => {
+      if (!String(task?.remarks || '').trim()) return;
+      cancelCloseHoverNote();
+      const rect = e.currentTarget.getBoundingClientRect();
+      const cardWidth = 360;
+      const left = Math.max(12, Math.min(rect.left, window.innerWidth - cardWidth - 16));
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const placeAbove = spaceBelow < 250 && rect.top > 250;
+      const top = placeAbove ? rect.top - 8 : rect.bottom + 8;
+      setHoveredNote({ task, top, left, placeAbove });
+    },
+    [cancelCloseHoverNote]
+  );
 
   // Create / Edit Modal
   const [formOpen, setFormOpen] = useState(false);
@@ -179,7 +319,7 @@ export function TaskTrackerView({
 
   // Bulk & Delete Dialogs
   const [isBulkAssignOpen, setIsBulkAssignOpen] = useState(false);
-  const [targetAgentId, setTargetAgentId] = useState('');
+  const [targetEmployeeId, setTargetEmployeeId] = useState('');
   const [isBulkDeleteOpen, setIsBulkDeleteOpen] = useState(false);
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
 
@@ -192,15 +332,15 @@ export function TaskTrackerView({
   }, [lockedFilter]);
 
   useEffect(() => {
-    if (!isAdminOrSuperAdmin) return;
+    if (!canCreate && !isAdminOrSuperAdmin) return;
     api
       .get('/users/assignable')
       .then((res) => {
         const list = res.data?.data || res.data || [];
-        setAgents(Array.isArray(list) ? list : []);
+        setEmployees(Array.isArray(list) ? list : []);
       })
       .catch(() => {});
-  }, [isAdminOrSuperAdmin]);
+  }, [canCreate, isAdminOrSuperAdmin]);
 
   const handleDatePresetChange = (preset: string) => {
     setDatePreset(preset);
@@ -211,13 +351,23 @@ export function TaskTrackerView({
       const ymd = getIstDateOffsetYmd(0);
       setDateFrom(ymd);
       setDateTo(ymd);
+    } else if (preset === 'yesterday') {
+      const ymd = getIstDateOffsetYmd(-1);
+      setDateFrom(ymd);
+      setDateTo(ymd);
     } else if (preset === 'tomorrow') {
       const ymd = getIstDateOffsetYmd(1);
       setDateFrom(ymd);
       setDateTo(ymd);
+    } else if (preset === 'last7') {
+      setDateFrom(getIstDateOffsetYmd(-6));
+      setDateTo(getIstDateOffsetYmd(0));
     } else if (preset === 'week') {
       setDateFrom(getIstDateOffsetYmd(0));
       setDateTo(getIstDateOffsetYmd(6));
+    } else if (preset === 'this_month') {
+      setDateFrom(getIstMonthStartYmd());
+      setDateTo(getIstDateOffsetYmd(0));
     }
     setPagination((prev) => ({ ...prev, page: 1 }));
   };
@@ -228,9 +378,9 @@ export function TaskTrackerView({
     };
     if (searchQuery.trim()) params.search = searchQuery.trim();
     if (categoryFilter !== 'all') params.category = categoryFilter;
-    if (priorityFilter !== 'all') params.priority = priorityFilter;
     if (statusFilter !== 'all') params.status = statusFilter;
     if (isAdminOrSuperAdmin && assignedToFilter !== 'all') params.assignedTo = assignedToFilter;
+    if (dateFrom || dateTo) params.dateField = dateField;
     if (dateFrom) params.dateFrom = dateFrom;
     if (dateTo) params.dateTo = dateTo;
     return params;
@@ -239,10 +389,10 @@ export function TaskTrackerView({
     activeTab,
     searchQuery,
     categoryFilter,
-    priorityFilter,
     statusFilter,
     isAdminOrSuperAdmin,
     assignedToFilter,
+    dateField,
     dateFrom,
     dateTo,
   ]);
@@ -341,7 +491,7 @@ export function TaskTrackerView({
         dueAt: dueIso,
         remarks: formData.remarks.trim() || null,
       };
-      if (isAdminOrSuperAdmin && formData.assignedTo) {
+      if (formData.assignedTo) {
         payload.assignedTo = formData.assignedTo;
       }
 
@@ -429,7 +579,7 @@ export function TaskTrackerView({
       setSelectedIds([]);
       setIsBulkAssignOpen(false);
       setIsBulkDeleteOpen(false);
-      setTargetAgentId('');
+      setTargetEmployeeId('');
       await fetchTasks({ silent: true });
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to run bulk action');
@@ -483,23 +633,20 @@ export function TaskTrackerView({
     }
   };
 
-  const hasActiveFilters = Boolean(
-    searchQuery.trim() ||
-      categoryFilter !== 'all' ||
-      priorityFilter !== 'all' ||
-      statusFilter !== 'all' ||
-      assignedToFilter !== 'all' ||
-      datePreset !== 'all' ||
-      dateFrom ||
-      dateTo
-  );
+  const activeFilterCount =
+    (isAdminOrSuperAdmin && assignedToFilter !== 'all' ? 1 : 0) +
+    (statusFilter !== 'all' ? 1 : 0) +
+    (categoryFilter !== 'all' ? 1 : 0) +
+    (datePreset !== 'all' || dateFrom || dateTo ? 1 : 0);
+
+  const hasActiveFilters = Boolean(searchQuery.trim() || activeFilterCount > 0);
 
   const resetFilters = () => {
     setSearchQuery('');
     setCategoryFilter('all');
-    setPriorityFilter('all');
     setStatusFilter('all');
     setAssignedToFilter('all');
+    setDateField('created_at');
     setDatePreset('all');
     setDateFrom('');
     setDateTo('');
@@ -511,7 +658,7 @@ export function TaskTrackerView({
       key: 'title',
       header: 'Task Details',
       render: (row) => (
-        <div className="min-w-[230px] max-w-[360px] space-y-1">
+        <div className="min-w-[230px] max-w-[340px] space-y-1">
           <div className="flex items-start gap-2">
             <span className="font-semibold text-sm text-foreground leading-snug">{row.title}</span>
           </div>
@@ -522,21 +669,21 @@ export function TaskTrackerView({
       ),
     },
     {
-      key: 'category',
-      header: 'Category',
+      key: 'assigned_to_name',
+      header: 'Assigned Employees',
       render: (row) => (
-        <Badge
-          variant="outline"
-          className="text-xs font-medium bg-indigo-50/70 text-indigo-700 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800 whitespace-nowrap"
-        >
-          {row.category || 'General'}
-        </Badge>
+        <div className="min-w-[155px] space-y-0.5">
+          <div className="text-xs font-semibold text-foreground">
+            {row.assigned_to_name || 'Unassigned'}
+            {row.assigned_to_team ? (
+              <span className="font-normal text-muted-foreground"> ({row.assigned_to_team})</span>
+            ) : null}
+          </div>
+          {row.created_by_name ? (
+            <div className="text-[11px] text-muted-foreground">By: {row.created_by_name}</div>
+          ) : null}
+        </div>
       ),
-    },
-    {
-      key: 'priority',
-      header: 'Priority',
-      render: (row) => <PriorityBadge priority={row.priority || 'Medium'} />,
     },
     {
       key: 'status',
@@ -573,32 +720,43 @@ export function TaskTrackerView({
       },
     },
     {
-      key: 'assigned_to_name',
-      header: 'Assigned Agent',
-      render: (row) => (
-        <div className="min-w-[150px] space-y-0.5">
-          <div className="text-xs font-semibold text-foreground">
-            {row.assigned_to_name || 'Unassigned'}
-            {row.assigned_to_team ? (
-              <span className="font-normal text-muted-foreground"> ({row.assigned_to_team})</span>
-            ) : null}
+      key: 'remarks',
+      header: 'Progress Note',
+      render: (row) => {
+        const noteStr = String(row.remarks || '').trim();
+        if (!noteStr) {
+          return <span className="text-xs text-muted-foreground/70">—</span>;
+        }
+        return (
+          <div
+            className="min-w-[160px] max-w-[235px] cursor-default"
+            onMouseEnter={(e) => openHoverNote(e, row)}
+            onMouseLeave={scheduleCloseHoverNote}
+          >
+            <div className="flex items-center gap-1.5 text-xs text-foreground/90 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors">
+              <span className="w-0.5 h-3.5 rounded-full bg-indigo-500/80 shrink-0" />
+              <span className="truncate leading-snug">{noteStr}</span>
+            </div>
           </div>
-          {row.created_by_name ? (
-            <div className="text-[11px] text-muted-foreground">By: {row.created_by_name}</div>
-          ) : null}
-        </div>
+        );
+      },
+    },
+    {
+      key: 'category',
+      header: 'Category',
+      render: (row) => (
+        <Badge
+          variant="outline"
+          className="text-xs font-medium bg-indigo-50/70 text-indigo-700 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800 whitespace-nowrap"
+        >
+          {row.category || 'General'}
+        </Badge>
       ),
     },
     {
-      key: 'remarks',
-      header: 'Progress Note',
-      render: (row) => (
-        <div className="min-w-[160px] max-w-[240px]">
-          <span className="text-xs text-muted-foreground line-clamp-2">
-            {row.remarks || '—'}
-          </span>
-        </div>
-      ),
+      key: 'priority',
+      header: 'Priority',
+      render: (row) => <PriorityBadge priority={row.priority || 'Medium'} />,
     },
     {
       key: 'created_at',
@@ -697,7 +855,7 @@ export function TaskTrackerView({
           ...(isAdminOrSuperAdmin
             ? [
                 {
-                  label: 'Assign Agent',
+                  label: 'Assign Employees',
                   icon: <UserCheck className="h-3.5 w-3.5" />,
                   variant: 'secondary' as const,
                   onClick: () => setIsBulkAssignOpen(true),
@@ -717,6 +875,139 @@ export function TaskTrackerView({
         ]
       : []),
   ];
+
+  const filterControls = (
+    <div className="flex flex-wrap items-center gap-2">
+      <SlidersHorizontal className="h-3.5 w-3.5 text-muted-foreground hidden sm:block" />
+
+      {isAdminOrSuperAdmin && (
+        <Select
+          value={assignedToFilter}
+          onValueChange={(v) => {
+            setAssignedToFilter(v);
+            setPagination((prev) => ({ ...prev, page: 1 }));
+          }}
+        >
+          <SelectTrigger className="h-9 w-[170px] text-xs">
+            <SelectValue placeholder="All Employees" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All Employees</SelectItem>
+            {employees.map((a) => (
+              <SelectItem key={a.id} value={a.id}>
+                {`${a.first_name || ''} ${a.last_name || ''}`.trim()}
+                {a.team_name || a.role_name ? ` (${a.team_name || a.role_name})` : ''}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
+
+      <Select
+        value={statusFilter}
+        onValueChange={(v) => {
+          setStatusFilter(v);
+          setPagination((prev) => ({ ...prev, page: 1 }));
+        }}
+      >
+        <SelectTrigger className="h-9 w-[135px] text-xs">
+          <SelectValue placeholder="All Status" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="all">All Status</SelectItem>
+          {TASK_STATUSES.map((s) => (
+            <SelectItem key={s} value={s}>
+              {s}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+
+      <Select
+        value={dateField}
+        onValueChange={(v: 'both' | 'due_at' | 'created_at') => {
+          setDateField(v);
+          if (dateFrom || dateTo) {
+            setPagination((prev) => ({ ...prev, page: 1 }));
+          }
+        }}
+      >
+        <SelectTrigger className="h-9 w-[165px] text-xs">
+          <SelectValue placeholder="Date Type" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="both">Created &amp; Due Dates</SelectItem>
+          <SelectItem value="due_at">Due Date &amp; Time</SelectItem>
+          <SelectItem value="created_at">Created Date &amp; Time</SelectItem>
+        </SelectContent>
+      </Select>
+
+      <Select value={datePreset} onValueChange={handleDatePresetChange}>
+        <SelectTrigger className="h-9 w-[135px] text-xs">
+          <SelectValue placeholder="All Dates" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="all">All Dates</SelectItem>
+          <SelectItem value="today">Today</SelectItem>
+          <SelectItem value="yesterday">Yesterday</SelectItem>
+          <SelectItem value="tomorrow">Tomorrow</SelectItem>
+          <SelectItem value="last7">Last 7 Days</SelectItem>
+          <SelectItem value="week">Next 7 Days</SelectItem>
+          <SelectItem value="this_month">This Month</SelectItem>
+          <SelectItem value="custom">Custom Range</SelectItem>
+        </SelectContent>
+      </Select>
+
+      <div className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-2 h-9">
+        <Calendar className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+        <input
+          type="date"
+          value={dateFrom}
+          onChange={(e) => {
+            const val = e.target.value;
+            setDateFrom(val);
+            setDatePreset(val || dateTo ? 'custom' : 'all');
+            setPagination((prev) => ({ ...prev, page: 1 }));
+          }}
+          className="bg-transparent text-xs text-foreground focus:outline-none w-[112px]"
+          aria-label="From date"
+        />
+        <span className="text-[11px] text-muted-foreground">to</span>
+        <input
+          type="date"
+          value={dateTo}
+          onChange={(e) => {
+            const val = e.target.value;
+            setDateTo(val);
+            setDatePreset(dateFrom || val ? 'custom' : 'all');
+            setPagination((prev) => ({ ...prev, page: 1 }));
+          }}
+          className="bg-transparent text-xs text-foreground focus:outline-none w-[112px]"
+          aria-label="To date"
+        />
+      </div>
+
+      <Select
+        value={categoryFilter}
+        onValueChange={(v) => {
+          setCategoryFilter(v);
+          setPagination((prev) => ({ ...prev, page: 1 }));
+        }}
+      >
+        <SelectTrigger className="h-9 w-[140px] text-xs">
+          <SelectValue placeholder="Category" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="all">All Categories</SelectItem>
+          {TASK_CATEGORIES.map((c) => (
+            <SelectItem key={c} value={c}>
+              {c}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
 
   if (!authLoading && !canView) {
     return (
@@ -755,173 +1046,480 @@ export function TaskTrackerView({
         }
       />
 
-      {!lockedFilter && (
-        <div className="flex flex-wrap items-center gap-2">
-          {tabItems.map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.key;
-            return (
-              <button
-                key={tab.key}
-                type="button"
-                onClick={() => {
-                  setActiveTab(tab.key);
-                  setPagination((prev) => ({ ...prev, page: 1 }));
-                }}
-                className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
-                  active
-                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
-                    : 'bg-card text-muted-foreground border-border hover:bg-muted/60 hover:text-foreground'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                <span>{tab.label}</span>
-                <span
-                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
-                    active ? 'bg-white/20 text-white' : 'bg-muted text-foreground'
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {!lockedFilter ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {tabItems.map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(tab.key);
+                    setPagination((prev) => ({ ...prev, page: 1 }));
+                  }}
+                  className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                    active
+                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                      : 'bg-card text-muted-foreground border-border hover:bg-muted/60 hover:text-foreground'
                   }`}
                 >
-                  {tab.count}
-                </span>
-              </button>
-            );
-          })}
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{tab.label}</span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                      active ? 'bg-white/20 text-white' : 'bg-muted text-foreground'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div />
+        )}
+
+        {/* Layout Switcher Icons (Far Right of Tabs Bar) */}
+        <div className="inline-flex items-center gap-1 rounded-lg border border-border bg-card p-1 shadow-xs ml-auto">
+          <button
+            type="button"
+            onClick={() => setViewMode('table')}
+            className={`inline-flex items-center justify-center rounded-md p-1.5 transition-all duration-200 ${
+              viewMode === 'table'
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'text-muted-foreground hover:bg-muted/70 hover:text-foreground'
+            }`}
+            title="Table View"
+            aria-label="Table View"
+          >
+            <Table2 className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('cards')}
+            className={`inline-flex items-center justify-center rounded-md p-1.5 transition-all duration-200 ${
+              viewMode === 'cards'
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'text-muted-foreground hover:bg-muted/70 hover:text-foreground'
+            }`}
+            title="Cards View"
+            aria-label="Cards View"
+          >
+            <LayoutGrid className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Unified Search + Collapsible Filters Section */}
+      <div className="rounded-xl border border-border bg-card p-2.5 shadow-xs space-y-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative w-full sm:w-80 shrink-0">
+            <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setPagination((prev) => ({ ...prev, page: 1 }));
+              }}
+              placeholder="Search task title, category, description, or note..."
+              className="pl-8 h-9 text-xs bg-background"
+            />
+          </div>
+
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => setShowFilters((prev) => !prev)}
+            className={`h-9 px-3 text-xs gap-1.5 font-medium transition-colors shadow-xs ${
+              showFilters
+                ? 'bg-blue-700 hover:bg-blue-800 text-white border border-blue-700'
+                : 'bg-blue-600 hover:bg-blue-700 text-white border border-blue-600'
+            }`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span>Filters</span>
+            {activeFilterCount > 0 && (
+              <span className="ml-0.5 rounded-full px-1.5 py-0.2 text-[10px] font-bold bg-white/20 text-white">
+                {activeFilterCount}
+              </span>
+            )}
+          </Button>
+
+          {hasActiveFilters && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={resetFilters}
+              className="h-9 px-2.5 text-xs gap-1 text-rose-600 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+            >
+              <X className="h-3.5 w-3.5" />
+              Clear
+            </Button>
+          )}
+        </div>
+
+        {showFilters && (
+          <div className="pt-2.5 border-t border-border/70 animate-in fade-in-0 slide-in-from-top-1 duration-150">
+            {filterControls}
+          </div>
+        )}
+      </div>
+
+      {viewMode === 'table' ? (
+        <DataTable
+          columns={columns}
+          data={tasks}
+          pagination={pagination}
+          isLoading={isLoading}
+          onPageChange={(page) => setPagination((prev) => ({ ...prev, page }))}
+          onLimitChange={(limit) => setPagination((prev) => ({ ...prev, page: 1, limit }))}
+          selectedIds={selectedIds}
+          onSelectChange={setSelectedIds}
+          bulkActions={bulkActions}
+          tableWrapperRef={tableWrapperRef}
+          tableWrapperClassName="max-h-[calc(100vh-300px)] min-h-[380px] overflow-auto"
+          hideToolbar={true}
+          emptyState={{
+            icon: ListTodo,
+            title: 'No tasks found',
+            description: 'Create an internal task to track team deliverables and deadlines.',
+            ...(canCreate ? { actionLabel: 'Create Task', onAction: openCreateModal } : {}),
+          }}
+        />
+      ) : (
+        <div className="space-y-3">
+          {selectedIds.length > 0 && bulkActions.length > 0 && (
+            <BulkActionToolbar
+              selectedCount={selectedIds.length}
+              onClearSelection={() => setSelectedIds([])}
+              actions={bulkActions}
+            />
+          )}
+
+          {isLoading ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-2.5">
+              {Array.from({ length: 10 }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className="h-36 rounded-lg border border-border bg-card animate-pulse p-2.5 space-y-2"
+                >
+                  <div className="flex justify-between">
+                    <div className="h-4 w-14 rounded-full bg-muted" />
+                    <div className="h-4 w-12 rounded-full bg-muted" />
+                  </div>
+                  <div className="h-3 w-3/4 rounded bg-muted" />
+                  <div className="h-6 w-full rounded-md bg-muted" />
+                </div>
+              ))}
+            </div>
+          ) : tasks.length === 0 ? (
+            <div className="rounded-xl border border-border bg-card p-10 text-center space-y-2">
+              <ListTodo className="h-10 w-10 mx-auto text-muted-foreground/50" />
+              <p className="text-sm font-semibold text-foreground">No tasks found</p>
+              <p className="text-xs text-muted-foreground">
+                Create an internal task to track team deliverables and deadlines.
+              </p>
+              {canCreate && (
+                <Button
+                  size="sm"
+                  onClick={openCreateModal}
+                  className="mt-2 bg-indigo-600 hover:bg-indigo-700 text-white"
+                >
+                  <Plus className="h-4 w-4 mr-1" /> Create Task
+                </Button>
+              )}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-2.5">
+              {tasks.map((row) => {
+                const theme = getCategoryCardTheme(row.category);
+                const isOverdue =
+                  row.due_at &&
+                  new Date(row.due_at).getTime() < Date.now() &&
+                  !['Completed', 'Cancelled'].includes(row.status);
+                const dueParts = formatIstDateTimeParts(row.due_at);
+                const createdParts = formatIstDateTimeParts(row.created_at);
+                const assigneeName = row.assigned_to_name || 'Unassigned';
+                const initials = assigneeName
+                  .split(/\s+/)
+                  .filter(Boolean)
+                  .slice(0, 2)
+                  .map((p: string) => p[0]?.toUpperCase())
+                  .join('') || 'E';
+                const isSelected = selectedIds.includes(row.id);
+
+                return (
+                  <div
+                    key={row.id}
+                    className={`group relative flex flex-col justify-between rounded-lg border-[1.5px] ${theme.cardBorder} ${theme.hoverBorder} bg-card p-2.5 shadow-xs transition-all duration-300 ease-out hover:-translate-y-1 hover:shadow-md animate-in fade-in-0 zoom-in-95 ${
+                      isSelected ? 'ring-2 ring-indigo-500 border-indigo-500' : ''
+                    }`}
+                  >
+                    <div className="space-y-1.5">
+                      {/* Card Top Strip: Checkbox, Category, Priority, Status */}
+                      <div className="flex items-start justify-between gap-1">
+                        <div className="flex items-center gap-1 flex-wrap min-w-0">
+                          <Checkbox
+                            checked={isSelected}
+                            onCheckedChange={(checked) => {
+                              if (checked) {
+                                setSelectedIds((prev) => (prev.includes(row.id) ? prev : [...prev, row.id]));
+                              } else {
+                                setSelectedIds((prev) => prev.filter((id) => id !== row.id));
+                              }
+                            }}
+                            aria-label={`Select ${row.title}`}
+                          />
+                          <span
+                            className={`inline-flex items-center px-1.5 py-0.2 rounded border text-[9.5px] font-semibold transition-transform duration-200 group-hover:scale-[1.03] ${theme.badge}`}
+                          >
+                            {row.category || 'General'}
+                          </span>
+                          <PriorityBadge priority={row.priority || 'Medium'} />
+                        </div>
+
+                        <div className="flex flex-col items-end gap-0.5 shrink-0">
+                          <StatusBadge status={row.status || 'Pending'} />
+                          {isOverdue && (
+                            <span className="inline-flex items-center gap-0.5 px-1 py-0.2 rounded bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800 text-[9px] font-semibold">
+                              <AlertTriangle className="h-2.5 w-2.5" /> Overdue
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Title & Description */}
+                      <div>
+                        <h3 className="text-xs font-semibold text-foreground leading-snug line-clamp-1 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors duration-200">
+                          {row.title}
+                        </h3>
+                        {row.description ? (
+                          <p className="text-[10.5px] text-muted-foreground line-clamp-1 leading-tight mt-0.5">
+                            {row.description}
+                          </p>
+                        ) : null}
+                      </div>
+
+                      {/* Assigned Employee Chip */}
+                      <div className={`flex items-center gap-1.5 rounded-md border px-1.5 py-1 ${theme.softPanel}`}>
+                        <span
+                          className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[8.5px] font-bold transition-transform duration-200 group-hover:scale-105 ${theme.avatar}`}
+                        >
+                          {initials}
+                        </span>
+                        <div className="min-w-0 flex-1 flex items-baseline gap-1">
+                          <span className="text-[10.5px] font-semibold text-foreground truncate">
+                            {assigneeName}
+                          </span>
+                          {row.assigned_to_team && (
+                            <span className="text-[9.5px] text-muted-foreground truncate">
+                              ({row.assigned_to_team})
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Due & Created Timestamps */}
+                      <div className="grid grid-cols-2 gap-1 text-[10px]">
+                        <div className="rounded border border-border/60 bg-muted/30 px-1.5 py-1">
+                          <span className="block text-[9px] font-semibold uppercase tracking-wide text-muted-foreground">
+                            Due
+                          </span>
+                          <span className={`font-semibold ${isOverdue ? 'text-rose-600 dark:text-rose-400' : 'text-foreground'}`}>
+                            {dueParts ? `${dueParts.dateStr}` : '—'}
+                          </span>
+                          {dueParts && (
+                            <span className="block text-[9px] text-muted-foreground">
+                              {dueParts.timeStr}
+                            </span>
+                          )}
+                        </div>
+                        <div className="rounded border border-border/60 bg-muted/30 px-1.5 py-1">
+                          <span className="block text-[9px] font-semibold uppercase tracking-wide text-muted-foreground">
+                            Created
+                          </span>
+                          <span className="font-semibold text-foreground">
+                            {createdParts ? `${createdParts.dateStr}` : '—'}
+                          </span>
+                          {createdParts && (
+                            <span className="block text-[9px] text-muted-foreground">
+                              {createdParts.timeStr}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Progress Note Preview (Hover for full note) */}
+                      {String(row.remarks || '').trim() ? (
+                        <div
+                          className="flex items-center gap-1 rounded border border-border/70 bg-muted/35 px-1.5 py-1 text-[10.5px] text-foreground/90 cursor-default hover:border-indigo-300 dark:hover:border-indigo-700 transition-colors"
+                          onMouseEnter={(e) => openHoverNote(e, row)}
+                          onMouseLeave={scheduleCloseHoverNote}
+                        >
+                          <span className={`w-0.5 h-3 rounded-full shrink-0 ${theme.noteBar}`} />
+                          <span className="truncate">{row.remarks}</span>
+                        </div>
+                      ) : null}
+                    </div>
+
+                    {/* Card Footer */}
+                    <div className="mt-1.5 pt-1.5 border-t border-border/70 flex items-center justify-between gap-1">
+                      <span className="text-[9.5px] text-muted-foreground truncate">
+                        {row.created_by_name ? `By: ${row.created_by_name}` : 'Internal Task'}
+                      </span>
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        {canUpdateProgress && (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => openNoteModal(row)}
+                              className="h-5 w-5 p-0 text-indigo-600 hover:text-indigo-700 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition-transform duration-150 hover:scale-110"
+                              title="Update Progress Note"
+                            >
+                              <MessageSquare className="h-3 w-3" />
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => handleToggleComplete(row)}
+                              className={`h-5 w-5 p-0 transition-transform duration-150 hover:scale-110 ${
+                                row.status === 'Completed'
+                                  ? 'text-amber-600 hover:text-amber-700 hover:bg-amber-50 dark:hover:bg-amber-950/40'
+                                  : 'text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/40'
+                              }`}
+                              title={row.status === 'Completed' ? 'Reopen task' : 'Mark complete'}
+                            >
+                              {row.status === 'Completed' ? (
+                                <Undo2 className="h-3 w-3" />
+                              ) : (
+                                <CheckCircle2 className="h-3 w-3" />
+                              )}
+                            </Button>
+                          </>
+                        )}
+                        {canEdit && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => openEditModal(row)}
+                            className="h-5 w-5 p-0 text-slate-600 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition-transform duration-150 hover:scale-110"
+                            title="Edit task"
+                          >
+                            <Pencil className="h-3 w-3" />
+                          </Button>
+                        )}
+                        {canDelete && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setDeleteTargetId(row.id)}
+                            className="h-5 w-5 p-0 text-rose-600 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-transform duration-150 hover:scale-110"
+                            title="Delete task"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {tasks.length > 0 && (
+            <div className="rounded-xl border border-border bg-card overflow-hidden">
+              <TablePagination
+                page={pagination.page}
+                limit={pagination.limit}
+                total={pagination.total}
+                totalPages={pagination.totalPages}
+                itemCount={tasks.length}
+                isLoading={isLoading}
+                onPageChange={(page) => setPagination((prev) => ({ ...prev, page }))}
+                onLimitChange={(limit) => setPagination((prev) => ({ ...prev, page: 1, limit }))}
+              />
+            </div>
+          )}
         </div>
       )}
 
-      <DataTable
-        columns={columns}
-        data={tasks}
-        pagination={pagination}
-        isLoading={isLoading}
-        onPageChange={(page) => setPagination((prev) => ({ ...prev, page }))}
-        onLimitChange={(limit) => setPagination((prev) => ({ ...prev, page: 1, limit }))}
-        selectedIds={selectedIds}
-        onSelectChange={setSelectedIds}
-        bulkActions={bulkActions}
-        tableWrapperRef={tableWrapperRef}
-        tableWrapperClassName="max-h-[calc(100vh-300px)] min-h-[380px] overflow-auto"
-        search={{
-          value: searchQuery,
-          onChange: (value) => {
-            setSearchQuery(value);
-            setPagination((prev) => ({ ...prev, page: 1 }));
-          },
-          placeholder: 'Search task title, category, description, or note...',
-        }}
-        filterSlot={
-          <div className="flex flex-wrap items-center gap-2">
-            <SlidersHorizontal className="h-3.5 w-3.5 text-muted-foreground hidden sm:block" />
-            <Select
-              value={categoryFilter}
-              onValueChange={(v) => {
-                setCategoryFilter(v);
-                setPagination((prev) => ({ ...prev, page: 1 }));
-              }}
-            >
-              <SelectTrigger className="h-9 w-[140px] text-xs">
-                <SelectValue placeholder="Category" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Categories</SelectItem>
-                {TASK_CATEGORIES.map((c) => (
-                  <SelectItem key={c} value={c}>
-                    {c}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-
-            <Select
-              value={priorityFilter}
-              onValueChange={(v) => {
-                setPriorityFilter(v);
-                setPagination((prev) => ({ ...prev, page: 1 }));
-              }}
-            >
-              <SelectTrigger className="h-9 w-[130px] text-xs">
-                <SelectValue placeholder="Priority" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Priorities</SelectItem>
-                {TASK_PRIORITIES.map((p) => (
-                  <SelectItem key={p} value={p}>
-                    {p}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-
-            <Select
-              value={statusFilter}
-              onValueChange={(v) => {
-                setStatusFilter(v);
-                setPagination((prev) => ({ ...prev, page: 1 }));
-              }}
-            >
-              <SelectTrigger className="h-9 w-[135px] text-xs">
-                <SelectValue placeholder="Status" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Statuses</SelectItem>
-                {TASK_STATUSES.map((s) => (
-                  <SelectItem key={s} value={s}>
-                    {s}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-
-            {isAdminOrSuperAdmin && (
-              <Select
-                value={assignedToFilter}
-                onValueChange={(v) => {
-                  setAssignedToFilter(v);
-                  setPagination((prev) => ({ ...prev, page: 1 }));
-                }}
-              >
-                <SelectTrigger className="h-9 w-[165px] text-xs">
-                  <SelectValue placeholder="All Agents" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Agents</SelectItem>
-                  {agents.map((a) => (
-                    <SelectItem key={a.id} value={a.id}>
-                      {`${a.first_name || ''} ${a.last_name || ''}`.trim()}
-                      {a.team_name || a.role_name ? ` (${a.team_name || a.role_name})` : ''}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
-
-            <Select value={datePreset} onValueChange={handleDatePresetChange}>
-              <SelectTrigger className="h-9 w-[130px] text-xs">
-                <SelectValue placeholder="Due Window" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Dates</SelectItem>
-                <SelectItem value="today">Today</SelectItem>
-                <SelectItem value="tomorrow">Tomorrow</SelectItem>
-                <SelectItem value="week">Next 7 Days</SelectItem>
-              </SelectContent>
-            </Select>
-
-            {hasActiveFilters && (
-              <Button variant="ghost" size="sm" onClick={resetFilters} className="h-9 px-2.5 text-xs gap-1">
-                <X className="h-3.5 w-3.5" />
-                Clear
-              </Button>
-            )}
+      {/* Progress Note Hover Popover */}
+      {hoveredNote && (
+        <div
+          onMouseEnter={cancelCloseHoverNote}
+          onMouseLeave={scheduleCloseHoverNote}
+          style={{
+            top: hoveredNote.top,
+            left: hoveredNote.left,
+            transform: hoveredNote.placeAbove ? 'translateY(-100%)' : undefined,
+          }}
+          className="fixed z-[100] w-[360px] rounded-xl border border-border/80 bg-popover text-popover-foreground shadow-2xl overflow-hidden"
+        >
+          <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 bg-muted/60 border-b border-border/70">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-indigo-100 text-indigo-600 dark:bg-indigo-950/70 dark:text-indigo-300 shrink-0">
+                <MessageSquare className="h-3.5 w-3.5" />
+              </span>
+              <span className="text-xs font-semibold text-foreground truncate">
+                Progress Note Details
+              </span>
+            </div>
+            <StatusBadge status={hoveredNote.task.status || 'Pending'} />
           </div>
-        }
-        emptyState={{
-          icon: ListTodo,
-          title: 'No tasks found',
-          description: 'Create an internal task to track team deliverables and deadlines.',
-          ...(canCreate ? { actionLabel: 'Create Task', onAction: openCreateModal } : {}),
-        }}
-      />
+
+          <div className="p-3.5 space-y-2.5 text-xs">
+            <div>
+              <div className="font-semibold text-foreground leading-snug">
+                {hoveredNote.task.title}
+              </div>
+              <div className="flex items-center justify-between gap-2 mt-1 text-[11px] text-muted-foreground">
+                <span className="truncate">
+                  Employee:{' '}
+                  <strong className="text-foreground/90">
+                    {hoveredNote.task.assigned_to_name || 'Unassigned'}
+                  </strong>
+                  {hoveredNote.task.assigned_to_team ? ` (${hoveredNote.task.assigned_to_team})` : ''}
+                </span>
+                {hoveredNote.task.category && (
+                  <span className="shrink-0 px-1.5 py-0.5 rounded bg-muted text-foreground/80 text-[10px] font-medium">
+                    {hoveredNote.task.category}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-border/70 bg-muted/35 p-2.5 max-h-56 overflow-y-auto">
+              <p className="text-xs text-foreground leading-relaxed whitespace-pre-wrap break-words">
+                {hoveredNote.task.remarks}
+              </p>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-0.5 text-[10.5px] text-muted-foreground">
+              <span>
+                Due:{' '}
+                {(() => {
+                  const p = formatIstDateTimeParts(hoveredNote.task.due_at);
+                  return p ? `${p.dateStr} · ${p.timeStr}` : '—';
+                })()}
+              </span>
+              <span>
+                Created:{' '}
+                {(() => {
+                  const p = formatIstDateTimeParts(hoveredNote.task.created_at);
+                  return p ? `${p.dateStr} · ${p.timeStr}` : '—';
+                })()}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Create / Edit Task Dialog */}
       <Dialog open={formOpen} onOpenChange={setFormOpen}>
@@ -1011,18 +1609,18 @@ export function TaskTrackerView({
               </div>
             </div>
 
-            {isAdminOrSuperAdmin && (
+            {(!editingTaskId || isAdminOrSuperAdmin) && (
               <div className="space-y-1.5">
-                <Label>Assign To</Label>
+                <Label>Assign To (Employee / Admin / Super Admin)</Label>
                 <Select
                   value={formData.assignedTo || currentUser?.id || ''}
                   onValueChange={(v) => setFormData((prev) => ({ ...prev, assignedTo: v }))}
                 >
                   <SelectTrigger>
-                    <SelectValue placeholder="Select team member" />
+                    <SelectValue placeholder="Select employee" />
                   </SelectTrigger>
                   <SelectContent>
-                    {agents.map((a) => (
+                    {employees.map((a) => (
                       <SelectItem key={a.id} value={a.id}>
                         {`${a.first_name || ''} ${a.last_name || ''}`.trim()}
                         {a.team_name || a.role_name ? ` (${a.team_name || a.role_name})` : ''}
@@ -1118,13 +1716,13 @@ export function TaskTrackerView({
             <DialogTitle>Assign Selected Tasks ({selectedIds.length})</DialogTitle>
           </DialogHeader>
           <div className="space-y-3 py-2">
-            <Label>Select Agent</Label>
-            <Select value={targetAgentId} onValueChange={setTargetAgentId}>
+            <Label>Select Employees</Label>
+            <Select value={targetEmployeeId} onValueChange={setTargetEmployeeId}>
               <SelectTrigger>
-                <SelectValue placeholder="Choose assignee" />
+                <SelectValue placeholder="Choose employee" />
               </SelectTrigger>
               <SelectContent>
-                {agents.map((a) => (
+                {employees.map((a) => (
                   <SelectItem key={a.id} value={a.id}>
                     {`${a.first_name || ''} ${a.last_name || ''}`.trim()}
                     {a.team_name || a.role_name ? ` (${a.team_name || a.role_name})` : ''}
@@ -1138,8 +1736,8 @@ export function TaskTrackerView({
               Cancel
             </Button>
             <Button
-              disabled={!targetAgentId}
-              onClick={() => handleBulkAction('assign', { assignedTo: targetAgentId })}
+              disabled={!targetEmployeeId}
+              onClick={() => handleBulkAction('assign', { assignedTo: targetEmployeeId })}
               className="bg-indigo-600 hover:bg-indigo-700 text-white"
             >
               Assign Tasks

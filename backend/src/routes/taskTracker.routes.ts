@@ -105,17 +105,31 @@ function appendScopeAndFilters(
     request.input('filterCategory', sql.NVarChar, category);
   }
 
+  const rawDateField = typeof req.query.dateField === 'string' ? req.query.dateField.trim() : 'due_at';
+  const dateField = rawDateField === 'created_at' || rawDateField === 'both' ? rawDateField : 'due_at';
   const dateFrom = typeof req.query.dateFrom === 'string' ? req.query.dateFrom.trim() : '';
   const dateTo = typeof req.query.dateTo === 'string' ? req.query.dateTo.trim() : '';
   const parsedFrom = dateFrom ? parseDateFrom(dateFrom) : null;
   const parsedTo = dateTo ? parseDateTo(dateTo) : null;
-  if (parsedFrom) {
-    where.push('t.due_at >= @dateFrom');
-    request.input('dateFrom', sql.DateTime2, parsedFrom);
-  }
-  if (parsedTo) {
-    where.push('t.due_at <= @dateTo');
-    request.input('dateTo', sql.DateTime2, parsedTo);
+
+  if (parsedFrom || parsedTo) {
+    if (parsedFrom) request.input('dateFrom', sql.DateTime2, parsedFrom);
+    if (parsedTo) request.input('dateTo', sql.DateTime2, parsedTo);
+
+    const buildColRange = (col: string) => {
+      const conds: string[] = [];
+      if (parsedFrom) conds.push(`${col} >= @dateFrom`);
+      if (parsedTo) conds.push(`${col} <= @dateTo`);
+      return `(${conds.join(' AND ')})`;
+    };
+
+    if (dateField === 'created_at') {
+      where.push(buildColRange('t.created_at'));
+    } else if (dateField === 'both') {
+      where.push(`(${buildColRange('t.due_at')} OR ${buildColRange('t.created_at')})`);
+    } else {
+      where.push(buildColRange('t.due_at'));
+    }
   }
 
   if (options.includeTabFilter) {
@@ -281,8 +295,7 @@ router.post('/', requirePermission('task-tracker', 'all', 'create'), async (req:
       return;
     }
 
-    const isAdmin = ['Super Admin', 'Admin'].includes(req.user.roleName);
-    const assignedTo = isAdmin && isUuid(data.assignedTo) ? data.assignedTo : req.user.userId;
+    const assignedTo = isUuid(data.assignedTo) ? data.assignedTo : req.user.userId;
     const completedAt = data.status === 'Completed' ? new Date() : null;
     const completedBy = data.status === 'Completed' ? req.user.userId : null;
 
@@ -312,24 +325,32 @@ router.post('/', requirePermission('task-tracker', 'all', 'create'), async (req:
       `);
 
     const created = result.recordset[0];
-    if (assignedTo !== req.user.userId) {
-      await notificationService
-        .create({
-          userId: assignedTo,
-          type: 'task_assigned',
-          title: `New Task: ${data.title}`,
-          body: `${data.category} • Due ${new Intl.DateTimeFormat('en-IN', {
-            timeZone: 'Asia/Kolkata',
-            day: '2-digit',
-            month: 'short',
-            hour: '2-digit',
-            minute: '2-digit',
-            hour12: true,
-          }).format(dueDate)}`,
-          data: { url: '/task-tracker', entityType: 'crm_task', entityId: created?.id },
-        })
-        .catch(() => {});
-    }
+    const creatorRes = await pool
+      .request()
+      .input('uid', sql.UniqueIdentifier, req.user.userId)
+      .query<{ full_name?: string }>(
+        "SELECT LTRIM(RTRIM(CONCAT(first_name, ' ', ISNULL(last_name, '')))) AS full_name FROM users WHERE id = @uid"
+      )
+      .catch(() => null);
+    const creatorName = creatorRes?.recordset?.[0]?.full_name?.trim() || req.user.email || 'Team member';
+    const dueLabel = new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    }).format(dueDate);
+
+    await notificationService
+      .create({
+        userId: assignedTo,
+        type: 'task_assigned',
+        title: `New Task Assigned: ${data.title}`,
+        body: `Assigned by ${creatorName} • ${data.category || 'General'} • Due ${dueLabel}`,
+        data: { url: '/task-tracker', entityType: 'crm_task', entityId: created?.id },
+      })
+      .catch(() => {});
 
     sendSuccess(res, created, 'Task created successfully', 201);
   } catch (err) {
@@ -427,7 +448,31 @@ router.put('/:id', requirePermission('task-tracker', 'all', 'edit'), async (req:
       WHERE id = @id AND deleted_at IS NULL
     `);
 
-    sendSuccess(res, updatedRes.recordset[0], 'Task updated successfully');
+    const updated = updatedRes.recordset[0];
+    if (d.assignedTo !== undefined && isAdmin && isUuid(d.assignedTo) && d.assignedTo !== existing.assigned_to) {
+      const effectiveDue = d.dueAt ? new Date(d.dueAt) : existing.due_at ? new Date(existing.due_at) : new Date();
+      const dueLabel = !Number.isNaN(effectiveDue.getTime())
+        ? new Intl.DateTimeFormat('en-IN', {
+            timeZone: 'Asia/Kolkata',
+            day: '2-digit',
+            month: 'short',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: true,
+          }).format(effectiveDue)
+        : '';
+      await notificationService
+        .create({
+          userId: d.assignedTo,
+          type: 'task_assigned',
+          title: `Task Assigned: ${updated?.title || existing.title}`,
+          body: `${updated?.category || existing.category || 'General'}${dueLabel ? ` • Due ${dueLabel}` : ''}`,
+          data: { url: '/task-tracker', entityType: 'crm_task', entityId: req.params.id },
+        })
+        .catch(() => {});
+    }
+
+    sendSuccess(res, updated, 'Task updated successfully');
   } catch (err) {
     sendError(res, (err as Error).message, 500);
   }
@@ -583,7 +628,7 @@ router.post('/bulk', requirePermission('task-tracker', 'all', 'view'), async (re
     return;
   }
   if (action === 'assign' && !assignedTo) {
-    sendError(res, 'Target agent is required', 400);
+    sendError(res, 'Target employee is required', 400);
     return;
   }
   if (action === 'status' && !status) {
@@ -617,6 +662,15 @@ router.post('/bulk', requirePermission('task-tracker', 'all', 'view'), async (re
     } else if (action === 'assign') {
       reqDb.input('assignedTo', sql.UniqueIdentifier, assignedTo!);
       await reqDb.query(`UPDATE crm_tasks SET assigned_to = @assignedTo, updated_at = GETUTCDATE() WHERE id IN (${idParams.join(', ')}) AND deleted_at IS NULL`);
+      await notificationService
+        .create({
+          userId: assignedTo!,
+          type: 'task_assigned',
+          title: `${ids.length} Task${ids.length > 1 ? 's' : ''} Assigned to You`,
+          body: `You have been assigned ${ids.length} task${ids.length > 1 ? 's' : ''} in Task Tracker.`,
+          data: { url: '/task-tracker', entityType: 'crm_task' },
+        })
+        .catch(() => {});
     } else if (action === 'status') {
       reqDb.input('nextStatus', sql.NVarChar, status!);
       if (status === 'Completed') {

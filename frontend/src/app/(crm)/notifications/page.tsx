@@ -10,20 +10,26 @@ import {
   CheckCheck,
   Check,
   Calendar,
+  CalendarCheck,
   AlertCircle,
   PhoneCall,
   Headphones,
   UserCheck,
-  RefreshCw
+  RefreshCw,
+  Trash2,
 } from 'lucide-react';
 import api from '@/services/api';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
-import { getNotificationTargetUrl } from '@/contexts/NotificationContext';
+import { getNotificationTargetUrl, useNotifications } from '@/contexts/NotificationContext';
 
 export default function NotificationsPage() {
   const router = useRouter();
+  const {
+    markAsRead: syncMarkAsRead,
+    markAllAsRead: syncMarkAllAsRead,
+    removeNotification: syncRemoveNotification,
+  } = useNotifications();
   const [notifications, setNotifications] = useState<any[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
@@ -50,32 +56,34 @@ export default function NotificationsPage() {
     fetchNotifications();
   }, [fetchNotifications]);
 
-  const handleMarkAsRead = async (notif: any) => {
-    const targetUrl = getNotificationTargetUrl(notif);
-    setNotifications((prev) => prev.filter((n) => n.id !== notif.id));
+  const handleMarkAsRead = async (notif: any, navigate = false) => {
+    const targetUrl = navigate ? getNotificationTargetUrl(notif) : null;
     if (!notif.is_read) {
+      setNotifications((prev) => prev.map((n) => (n.id === notif.id ? { ...n, is_read: true } : n)));
       setUnreadCount((c) => Math.max(0, c - 1));
+      await syncMarkAsRead(notif.id);
     }
-    try {
-      await api.delete(`/notifications/${notif.id}`);
-    } catch {
-      // ignore
-    }
-
     if (targetUrl) {
       router.push(targetUrl);
     }
   };
 
+  const handleDeleteNotification = async (notif: any) => {
+    setNotifications((prev) => prev.filter((n) => n.id !== notif.id));
+    if (!notif.is_read) {
+      setUnreadCount((c) => Math.max(0, c - 1));
+    }
+    await syncRemoveNotification(notif.id);
+    toast.success('Notification deleted');
+  };
+
   const handleMarkAllRead = async () => {
     setIsMarkingAll(true);
     try {
-      const res = await api.patch('/notifications/mark-all-read');
-      if (res.data.success) {
-        toast.success('All notifications marked as read');
-        setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
-        setUnreadCount(0);
-      }
+      await syncMarkAllAsRead();
+      toast.success('All notifications marked as read');
+      setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+      setUnreadCount(0);
     } catch {
       toast.error('Failed to mark all as read');
     } finally {
@@ -85,6 +93,8 @@ export default function NotificationsPage() {
 
   const getIcon = (type: string) => {
     switch (type) {
+      case 'task_assigned':
+        return <CalendarCheck className="h-5 w-5 text-indigo-600" />;
       case 'followup_due':
       case 'followup_reminder':
         return <Calendar className="h-5 w-5 text-blue-500" />;
@@ -155,7 +165,7 @@ export default function NotificationsPage() {
           {notifications.map((notif) => (
             <div
               key={notif.id}
-              onClick={() => handleMarkAsRead(notif)}
+              onClick={() => void handleMarkAsRead(notif, true)}
               className={`rounded-lg border p-4 cursor-pointer transition-all flex items-start justify-between gap-4 ${
                 !notif.is_read
                   ? 'bg-primary/5 border-primary/30 shadow-sm'
@@ -184,20 +194,34 @@ export default function NotificationsPage() {
                 </div>
               </div>
 
-              {!notif.is_read && (
+              <div className="flex items-center gap-1 shrink-0">
+                {!notif.is_read && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-7 w-7 text-muted-foreground hover:text-indigo-600"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void handleMarkAsRead(notif, false);
+                    }}
+                    title="Mark as read"
+                  >
+                    <Check className="h-4 w-4" />
+                  </Button>
+                )}
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="h-7 w-7 text-muted-foreground hover:text-foreground shrink-0"
+                  className="h-7 w-7 text-muted-foreground hover:text-rose-600"
                   onClick={(e) => {
                     e.stopPropagation();
-                    handleMarkAsRead(notif);
+                    void handleDeleteNotification(notif);
                   }}
-                  title="Mark as read"
+                  title="Delete notification"
                 >
-                  <Check className="h-4 w-4" />
+                  <Trash2 className="h-4 w-4" />
                 </Button>
-              )}
+              </div>
             </div>
           ))}
         </div>

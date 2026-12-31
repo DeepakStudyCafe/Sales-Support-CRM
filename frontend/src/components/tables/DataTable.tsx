@@ -90,6 +90,7 @@ export interface DataTableProps<T> {
   bulkActions?: BulkActionItem[];
   onSelectAllFiltered?: () => void;
   isAllFilteredSelected?: boolean;
+  hideToolbar?: boolean;
 }
 
 export function DataTable<T extends Record<string, any>>({
@@ -117,6 +118,7 @@ export function DataTable<T extends Record<string, any>>({
   bulkActions = [],
   onSelectAllFiltered,
   isAllFilteredSelected = false,
+  hideToolbar = false,
 }: DataTableProps<T>) {
   const [internalSearch, setInternalSearch] = useState('');
   const [sortCol, setSortCol] = useState<string | null>(null);
@@ -239,52 +241,54 @@ export function DataTable<T extends Record<string, any>>({
   return (
     <div className="space-y-4">
       {/* Search and Filters Bar */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-        <div
-          className={
-            singleLineToolbar
-              ? 'flex flex-1 items-center gap-2 flex-nowrap overflow-x-auto pb-0.5 min-w-0'
-              : 'flex flex-1 items-center gap-2 flex-wrap'
-          }
-        >
-          {search ? (
-            <div className={`relative shrink-0 ${searchWidthClassName || 'w-64 sm:w-80'}`}>
-              <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-              <Input
-                placeholder={search.placeholder || searchPlaceholder}
-                value={search.value}
-                onChange={(e) => search.onChange(e.target.value)}
-                className="pl-9 h-9 text-xs"
-              />
-            </div>
-          ) : onSearch ? (
-            <div className={`relative shrink-0 ${searchWidthClassName || 'w-64 sm:w-80'}`}>
-              <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-              <Input
-                placeholder={searchPlaceholder}
-                value={internalSearch}
-                onChange={(e) => setInternalSearch(e.target.value)}
-                className="pl-9 h-9 text-xs"
-              />
-            </div>
-          ) : null}
-          {filterSlot && (
-            <div className={singleLineToolbar ? 'flex items-center gap-2 flex-nowrap shrink-0' : 'flex items-center gap-2 flex-wrap min-w-0'}>
-              {filterSlot}
-            </div>
-          )}
-        </div>
+      {!hideToolbar && (
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+          <div
+            className={
+              singleLineToolbar
+                ? 'flex flex-1 items-center gap-2 flex-nowrap overflow-x-auto pb-0.5 min-w-0'
+                : 'flex flex-1 items-center gap-2 flex-wrap'
+            }
+          >
+            {search ? (
+              <div className={`relative shrink-0 ${searchWidthClassName || 'w-64 sm:w-80'}`}>
+                <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                <Input
+                  placeholder={search.placeholder || searchPlaceholder}
+                  value={search.value}
+                  onChange={(e) => search.onChange(e.target.value)}
+                  className="pl-9 h-9 text-xs"
+                />
+              </div>
+            ) : onSearch ? (
+              <div className={`relative shrink-0 ${searchWidthClassName || 'w-64 sm:w-80'}`}>
+                <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                <Input
+                  placeholder={searchPlaceholder}
+                  value={internalSearch}
+                  onChange={(e) => setInternalSearch(e.target.value)}
+                  className="pl-9 h-9 text-xs"
+                />
+              </div>
+            ) : null}
+            {filterSlot && (
+              <div className={singleLineToolbar ? 'flex items-center gap-2 flex-nowrap shrink-0' : 'flex items-center gap-2 flex-wrap min-w-0'}>
+                {filterSlot}
+              </div>
+            )}
+          </div>
 
-        <div className="flex items-center gap-2">
-          {extraActionsSlot}
-          {onExport && (
-            <Button variant="outline" size="sm" onClick={onExport} className="h-9 gap-1.5 text-xs">
-              <Download className="h-3.5 w-3.5" />
-              Export
-            </Button>
-          )}
+          <div className="flex items-center gap-2">
+            {extraActionsSlot}
+            {onExport && (
+              <Button variant="outline" size="sm" onClick={onExport} className="h-9 gap-1.5 text-xs">
+                <Download className="h-3.5 w-3.5" />
+                Export
+              </Button>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Cross-page selection notification banner */}
       {isAllSelected && pagination.total > data.length && onSelectAllFiltered && (

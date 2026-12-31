@@ -104,7 +104,7 @@ const MODULE_UI_META: Record<string, { name: string; description: string; icon: 
     icon: Rocket,
   },
   users: {
-    name: 'Agent Management',
+    name: 'Employees Management',
     description: 'All Agents, Create Agent, and Teams & Departments',
     icon: Users,
   },

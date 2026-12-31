@@ -12,6 +12,9 @@ const updateSettingsSchema = z.record(z.string(), z.string());
 router.get('/', async (req: Request, res: Response) => {
   if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
   const isTheme = req.query.category === 'theme';
+  if (req.query.category === 'notifications') {
+    return requirePermission('notifications', 'all', 'view')(req, res, () => fetchSettings(req, res));
+  }
   if (!isTheme && !['Super Admin', 'Admin'].includes(req.user.roleName)) {
     // Only admins can view general system settings
     return requirePermission('settings', 'general', 'view')(req, res, () => fetchSettings(req, res));
@@ -50,6 +53,9 @@ async function fetchSettings(req: Request, res: Response) {
 router.put('/:category', async (req: Request, res: Response) => {
   if (!req.user) { sendError(res, 'Not authenticated', 401); return; }
   const category = req.params.category;
+  if (category === 'notifications') {
+    return requirePermission('notifications', 'all', 'edit')(req, res, () => saveSettings(req, res));
+  }
   if (category !== 'theme' && !['Super Admin', 'Admin'].includes(req.user.roleName)) {
     return requirePermission('settings', 'general', 'edit')(req, res, () => saveSettings(req, res));
   }

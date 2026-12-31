@@ -40,6 +40,8 @@ import {
   UserCheck,
   Phone,
   MessageCircle,
+  MessageSquare,
+  Tag,
   BarChart3,
 } from 'lucide-react';
 
@@ -137,23 +139,6 @@ const formatYmdToDdMmYy = (ymd?: string): string => {
   if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return '';
   const [y, m, d] = ymd.split('-');
   return `${d}/${m}/${y.slice(-2)}`;
-};
-
-const formatIvrCallTime = (dateStr?: string | null): string => {
-  if (!dateStr) return '-';
-  const d = new Date(dateStr);
-  if (isNaN(d.getTime())) return '-';
-  const parts = new Intl.DateTimeFormat('en-IN', {
-    timeZone: 'Asia/Kolkata',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: true,
-    day: '2-digit',
-    month: 'long',
-  }).formatToParts(d);
-  const get = (type: string) => parts.find((p) => p.type === type)?.value || '';
-  const dayPeriod = get('dayPeriod').toLowerCase().replace(/\s+/g, '');
-  return `${get('hour')}:${get('minute')}${dayPeriod} ${get('day')} ${get('month')}`;
 };
 
 const formatFollowupBadge = (dateStr?: string | null): string => {
@@ -262,6 +247,70 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
 
   const [timelineModalOpen, setTimelineModalOpen] = useState(false);
   const [timelineData, setTimelineData] = useState<any>(null);
+
+  const [hoveredNoteCard, setHoveredNoteCard] = useState<{
+    callId: string | number;
+    outcome: string;
+    callTag: string;
+    notes: string;
+    followupText: string;
+    contactLabel: string;
+    agentLabel: string;
+    top: number;
+    left: number;
+    placeAbove: boolean;
+  } | null>(null);
+  const hoverNoteTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (hoverNoteTimerRef.current) clearTimeout(hoverNoteTimerRef.current);
+    };
+  }, []);
+
+  const cancelCloseHoverNoteCard = useCallback(() => {
+    if (hoverNoteTimerRef.current) {
+      clearTimeout(hoverNoteTimerRef.current);
+      hoverNoteTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleCloseHoverNoteCard = useCallback(() => {
+    cancelCloseHoverNoteCard();
+    hoverNoteTimerRef.current = setTimeout(() => {
+      setHoveredNoteCard(null);
+    }, 150);
+  }, [cancelCloseHoverNoteCard]);
+
+  const openHoverNoteCard = useCallback(
+    (
+      e: React.MouseEvent<HTMLElement>,
+      payload: {
+        callId: string | number;
+        outcome: string;
+        callTag: string;
+        notes: string;
+        followupText: string;
+        contactLabel: string;
+        agentLabel: string;
+      }
+    ) => {
+      cancelCloseHoverNoteCard();
+      const rect = e.currentTarget.getBoundingClientRect();
+      const cardWidth = 350;
+      const left = Math.max(12, Math.min(rect.left, window.innerWidth - cardWidth - 16));
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const placeAbove = spaceBelow < 240 && rect.top > 240;
+      const top = placeAbove ? rect.top - 8 : rect.bottom + 8;
+      setHoveredNoteCard({
+        ...payload,
+        top,
+        left,
+        placeAbove,
+      });
+    },
+    [cancelCloseHoverNoteCard]
+  );
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -827,6 +876,145 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
     );
   };
 
+  const renderCallTimeCell = (callTimestamp?: string | null) => {
+    const datePart = formatDateShort(callTimestamp);
+    const timePart = formatTimeShort(callTimestamp);
+    if (!callTimestamp || datePart === '-') {
+      return <span className="text-xs text-muted-foreground">-</span>;
+    }
+    return (
+      <div className="inline-flex flex-col leading-tight tabular-nums">
+        <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+          {datePart}
+        </span>
+        {timePart && (
+          <span className="text-[11px] font-medium text-indigo-600 dark:text-indigo-400 mt-0.5">
+            {timePart}
+          </span>
+        )}
+      </div>
+    );
+  };
+
+  const getOutcomeBadgeStyle = (outcome: string) => {
+    const o = outcome.toLowerCase();
+    if (/(interest|convert|closed|done|qualif|paid|demo|confirm|hot|resolv)/.test(o)) {
+      return {
+        pill: 'bg-emerald-50/90 text-emerald-700 border-emerald-200/80 hover:bg-emerald-100/90 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/60',
+        dot: 'bg-emerald-500',
+      };
+    }
+    if (/(follow|call\s*back|callback|schedul|warm|ring|pending)/.test(o)) {
+      return {
+        pill: 'bg-indigo-50/90 text-indigo-700 border-indigo-200/80 hover:bg-indigo-100/90 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800/60',
+        dot: 'bg-indigo-500',
+      };
+    }
+    if (/(not|busy|no\s*answer|rnr|invalid|wrong|dnd|reject|lost|fail)/.test(o)) {
+      return {
+        pill: 'bg-rose-50/90 text-rose-700 border-rose-200/80 hover:bg-rose-100/90 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800/60',
+        dot: 'bg-rose-500',
+      };
+    }
+    return {
+      pill: 'bg-amber-50/90 text-amber-800 border-amber-200/80 hover:bg-amber-100/90 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60',
+      dot: 'bg-amber-500',
+    };
+  };
+
+  const renderNoteStatusCell = (
+    c: any,
+    followupText: string,
+    contactLabel: string,
+    agentLabel: string
+  ) => {
+    const outcomeText = String(c.outcome || '').trim();
+    const tagText = String(c.call_tag || '').trim();
+    const rawNotes = String(c.notes || '').trim();
+    const normalizedNote = rawNotes.replace(/\s+/g, ' ').trim();
+    const maxPreviewLen = 40;
+    const notePreview =
+      normalizedNote.length > maxPreviewLen
+        ? `${normalizedNote.slice(0, maxPreviewLen).trimEnd()}…`
+        : normalizedNote;
+    const hasHoverDetails = Boolean(outcomeText || tagText || rawNotes || followupText);
+
+    if (!hasHoverDetails) {
+      return (
+        <button
+          type="button"
+          onClick={() => openNoteModal(c)}
+          className="group/add inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground/75 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
+          title="Set Note Status"
+        >
+          <Edit3 className="h-3 w-3 opacity-60 group-hover/add:opacity-100 transition-opacity" />
+          <span>Add note</span>
+        </button>
+      );
+    }
+
+    const badgeStyle = outcomeText ? getOutcomeBadgeStyle(outcomeText) : null;
+
+    return (
+      <div
+        className="inline-flex flex-col items-start gap-1 max-w-[225px]"
+        onMouseEnter={(e) => {
+          openHoverNoteCard(e, {
+            callId: c.id,
+            outcome: outcomeText,
+            callTag: tagText,
+            notes: rawNotes,
+            followupText,
+            contactLabel,
+            agentLabel,
+          });
+        }}
+        onMouseLeave={scheduleCloseHoverNoteCard}
+      >
+        {(outcomeText || tagText) && (
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {outcomeText && badgeStyle && (
+              <button
+                type="button"
+                onClick={() => openNoteModal(c)}
+                className={`group/pill inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10.5px] font-semibold tracking-tight border transition-colors ${badgeStyle.pill}`}
+                title="Click to update Note Status"
+              >
+                <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${badgeStyle.dot}`} />
+                <span>{outcomeText}</span>
+                <Edit3 className="h-2.5 w-2.5 opacity-0 group-hover/pill:opacity-75 transition-opacity" />
+              </button>
+            )}
+            {tagText && (
+              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-fuchsia-50/80 text-fuchsia-700 border border-fuchsia-200/70 dark:bg-fuchsia-950/40 dark:text-fuchsia-300 dark:border-fuchsia-800/60">
+                {tagText}
+              </span>
+            )}
+          </div>
+        )}
+
+        {rawNotes && (
+          <button
+            type="button"
+            onClick={() => openNoteModal(c)}
+            className="group/note flex items-center gap-1.5 max-w-[220px] text-left text-xs text-slate-700 dark:text-slate-200 hover:text-indigo-700 dark:hover:text-indigo-300 transition-colors"
+            title="Hover for full note or click to edit"
+          >
+            <span className="w-0.5 h-3.5 rounded-full bg-indigo-400/75 group-hover/note:bg-indigo-600 shrink-0 transition-colors" />
+            <span className="truncate leading-snug">{notePreview}</span>
+          </button>
+        )}
+
+        {followupText && (
+          <div className="inline-flex items-center gap-1 text-[10.5px] font-medium text-sky-600 dark:text-sky-400">
+            <Clock className="h-3 w-3 shrink-0" />
+            <span className="truncate">{followupText}</span>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-3">
       <PageHeader
@@ -1293,14 +1481,11 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
                   const analysis = parseAnalysisJson(c.analysis_json);
                   const analysisScore = analysis?.AgentPerformance?.Score ?? analysis?.qualityScore;
                   const hasTranscript = Boolean(c.transcript && String(c.transcript).trim());
-                  const datePart = formatDateShort(callTimestamp);
-                  const timePart = formatTimeShort(callTimestamp);
                   const emailPreview = c.contact_email
                     ? c.contact_email.length > 20
                       ? `${c.contact_email.slice(0, 17)}...`
                       : c.contact_email
                     : '';
-                  const ivrCallTimeText = formatIvrCallTime(callTimestamp);
                   const followupText = formatFollowupBadge(c.followup_at);
                   const waDigits = String(phone || '').replace(/\D/g, '');
                   const waNumber = waDigits.length === 10 ? `91${waDigits}` : waDigits;
@@ -1381,46 +1566,17 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
                         <td className="py-2.5 px-3 whitespace-nowrap">{renderStatusCell(c)}</td>
 
                         {/* 4. Call Time */}
-                        <td className="py-2.5 px-3 whitespace-nowrap font-medium text-foreground">
-                          {ivrCallTimeText}
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          {renderCallTimeCell(callTimestamp)}
                         </td>
 
                         {/* 5. Note Status */}
                         <td className="py-2.5 px-3">
-                          <div className="flex items-center gap-1.5 whitespace-nowrap">
-                            {c.outcome ? (
-                              <button
-                                type="button"
-                                onClick={() => openNoteModal(c)}
-                                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide border bg-amber-100/80 text-amber-800 border-amber-200 hover:bg-amber-200/70 transition-colors"
-                              >
-                                {c.outcome}
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => openNoteModal(c)}
-                                className="text-xs text-muted-foreground hover:text-indigo-600"
-                                title="Set Note Status"
-                              >
-                                -
-                              </button>
-                            )}
-                            {c.call_tag && (
-                              <Badge variant="outline" className="bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200 text-[10px]">
-                                {c.call_tag}
-                              </Badge>
-                            )}
-                          </div>
-                          {c.notes && (
-                            <div className="text-[11px] text-muted-foreground mt-0.5 max-w-[280px] whitespace-pre-line break-words leading-snug">
-                              {c.notes}
-                            </div>
-                          )}
-                          {followupText && (
-                            <div className="text-[11px] text-blue-600 mt-0.5 flex items-center gap-1">
-                              <Clock className="h-3 w-3" /> {followupText}
-                            </div>
+                          {renderNoteStatusCell(
+                            c,
+                            followupText,
+                            c.contact_name ? `${c.contact_name} (${phone || '-'})` : phone || '-',
+                            resolvedAgentDisplay
                           )}
                         </td>
 
@@ -1645,47 +1801,18 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
                         {renderStatusCell(c)}
                       </td>
 
-                      {/* 4. Call Time (Exact IVR format: 05:14pm 14 December) */}
-                      <td className="py-2.5 px-3 whitespace-nowrap font-medium text-foreground">
-                        {ivrCallTimeText}
+                      {/* 4. Call Time */}
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        {renderCallTimeCell(callTimestamp)}
                       </td>
 
-                      {/* 5. Note Status (Exact IVR Note Status pill + full Remark + Follow-up timestamp) */}
+                      {/* 5. Note Status */}
                       <td className="py-2.5 px-3">
-                        <div className="flex items-center gap-1.5 whitespace-nowrap">
-                          {c.outcome ? (
-                            <button
-                              type="button"
-                              onClick={() => openNoteModal(c)}
-                              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide border bg-amber-100/80 text-amber-800 border-amber-200 hover:bg-amber-200/70 transition-colors"
-                            >
-                              {c.outcome}
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => openNoteModal(c)}
-                              className="text-xs text-muted-foreground hover:text-indigo-600"
-                              title="Set Note Status"
-                            >
-                              -
-                            </button>
-                          )}
-                          {c.call_tag && (
-                            <Badge variant="outline" className="bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200 text-[10px]">
-                              {c.call_tag}
-                            </Badge>
-                          )}
-                        </div>
-                        {c.notes && (
-                          <div className="text-[11px] text-muted-foreground mt-0.5 max-w-[280px] whitespace-pre-line break-words leading-snug">
-                            {c.notes}
-                          </div>
-                        )}
-                        {followupText && (
-                          <div className="text-[11px] text-blue-600 mt-0.5 flex items-center gap-1">
-                            <Clock className="h-3 w-3" /> {followupText}
-                          </div>
+                        {renderNoteStatusCell(
+                          c,
+                          followupText,
+                          c.contact_name ? `${c.contact_name} (${phone || '-'})` : phone || '-',
+                          resolvedAgentDisplay
                         )}
                       </td>
 
@@ -1820,6 +1947,86 @@ export function CallLogsHub({ mode, initialTab }: CallLogsHubProps) {
           onLimitChange={(newLimit) => setPagination((prev) => ({ ...prev, limit: newLimit, page: 1 }))}
         />
       </div>
+
+      {/* Note Status Hover Preview Card */}
+      {hoveredNoteCard && (
+        <div
+          onMouseEnter={cancelCloseHoverNoteCard}
+          onMouseLeave={scheduleCloseHoverNoteCard}
+          style={{
+            top: hoveredNoteCard.top,
+            left: hoveredNoteCard.left,
+            transform: hoveredNoteCard.placeAbove ? 'translateY(-100%)' : undefined,
+          }}
+          className="fixed z-[100] w-[350px] rounded-xl border border-slate-200/90 dark:border-slate-700/80 bg-popover text-popover-foreground shadow-2xl overflow-hidden"
+        >
+          <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 bg-gradient-to-r from-indigo-50/90 via-slate-50/80 to-white dark:from-indigo-950/60 dark:via-slate-900 dark:to-slate-900 border-b border-border/70">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-indigo-100 text-indigo-600 dark:bg-indigo-900/70 dark:text-indigo-300 shrink-0">
+                <MessageSquare className="h-3.5 w-3.5" />
+              </span>
+              <span className="text-xs font-semibold text-foreground truncate">
+                Note Status &amp; Details
+              </span>
+            </div>
+            {hoveredNoteCard.outcome && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide border bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/60 shrink-0">
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                {hoveredNoteCard.outcome}
+              </span>
+            )}
+          </div>
+
+          <div className="p-3.5 space-y-2.5 text-xs">
+            <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+              <span className="truncate font-medium text-foreground/85">
+                {hoveredNoteCard.contactLabel}
+              </span>
+              {hoveredNoteCard.agentLabel && hoveredNoteCard.agentLabel !== '-' && (
+                <span className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-muted text-muted-foreground text-[10px] font-medium">
+                  <UserCheck className="h-2.5 w-2.5 text-indigo-500" />
+                  {hoveredNoteCard.agentLabel}
+                </span>
+              )}
+            </div>
+
+            {hoveredNoteCard.callTag && (
+              <div className="flex items-center gap-1.5">
+                <Tag className="h-3 w-3 text-fuchsia-600 dark:text-fuchsia-400 shrink-0" />
+                <Badge
+                  variant="outline"
+                  className="bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200 dark:bg-fuchsia-950/40 dark:text-fuchsia-300 dark:border-fuchsia-800/60 text-[10px]"
+                >
+                  {hoveredNoteCard.callTag}
+                </Badge>
+              </div>
+            )}
+
+            {hoveredNoteCard.notes ? (
+              <div className="rounded-lg border border-border/70 bg-muted/35 dark:bg-slate-900/60 p-2.5 max-h-56 overflow-y-auto">
+                <p className="text-xs text-foreground leading-relaxed whitespace-pre-wrap break-words">
+                  {hoveredNoteCard.notes}
+                </p>
+              </div>
+            ) : (
+              <div className="rounded-lg border border-dashed border-border/70 bg-muted/20 px-2.5 py-2 text-[11px] text-muted-foreground italic">
+                No additional remark added.
+              </div>
+            )}
+
+            {hoveredNoteCard.followupText && (
+              <div className="flex items-center gap-1.5 rounded-lg border border-sky-200/70 dark:border-sky-800/60 bg-sky-50/80 dark:bg-sky-950/40 px-2.5 py-1.5 text-[11px] font-medium text-sky-700 dark:text-sky-300">
+                <Clock className="h-3 w-3 shrink-0" />
+                <span>Follow-up: {hoveredNoteCard.followupText}</span>
+              </div>
+            )}
+
+            <div className="pt-0.5 text-[10px] text-muted-foreground flex items-center justify-between">
+              <span>Click status badge to update note</span>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Edit Note Dialog */}
       <Dialog open={noteModalOpen} onOpenChange={setNoteModalOpen}>

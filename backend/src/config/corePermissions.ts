@@ -32,6 +32,7 @@ export async function ensureCoreCrmPermissions(force = false): Promise<void> {
           ('users', 'teams', 'view', 'View teams and departments'),
           ('users', 'teams', 'create', 'Create teams and departments'),
           ('users', 'teams', 'edit', 'Edit teams and departments'),
+          ('users', 'teams', 'delete', 'Delete teams and departments'),
           ('users', 'permissions', 'view', 'View permissions'),
           ('users', 'permissions', 'edit', 'Edit permissions'),
           ('users', 'activity', 'view', 'View user login activity'),
